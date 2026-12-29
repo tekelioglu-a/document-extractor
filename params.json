@@ -1,6 +1,7 @@
 {
     "paragraph": {
-        "minimum_relative_font_size_difference": 0.02
+        "minimum_relative_font_size_difference": 0.02,
+        "heading_prominent_size_difference": 0.15
     },
     "scripts": {
         "minimum_relative_baseline_displacement": 0.02
@@ -13,6 +14,7 @@
     },
     "geometry": {
         "baseline_tolerance": 0.02,
+    "block_line_band_em": 0.6,
     "layout_min_run_fraction": 0.22,
     "layout_min_gutter_rows": 3,
     "layout_margin_size_ratio": 0.15,

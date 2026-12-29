@@ -213,7 +213,7 @@ is printed once per run. Unresolved painted glyphs appear as red question
 marks in Recognised view; Original PDF preserves their actual ink.
 An identified glyph needs no approval. Successful OCR identities are reused;
 explicit reviewer decisions, including an explicit unknown, take precedence.
-Pix2tex is not called by Stage A; mathematical delimiter verification is
+Pix2tex is not called by Stage B3; mathematical delimiter verification is
 reserved for the maths-recognition stage.
 
 ### 2.3 Options
@@ -248,13 +248,13 @@ option.
 | `glyph-reference` | Yes | Build or incrementally update installed-font reference database |
 | `run` | Yes | Process manifest, extract physical data, associate glyphs, populate catalogue, index physical page byte ranges and recognise page layout |
 | `glyph-review` | Yes | Unified document, glyph and page-layout review interface |
-| `page-layout` | Yes (Stage A) | Recognise page regions, columns, running margins, separators and footnote sections from existing physical JSON |
+| `page-layout` | Yes (Stage B4/B5) | Recognise page regions, columns, headings, paragraphs, figures, tables and their subcomponents, running margins, separators and footnote sections from existing physical JSON |
 | `glyph-audit` | No | Planned audit of identified/unidentified document glyphs |
 | `relabel` | Yes | Apply stored corrections without repeating physical extraction |
 
 ### 2.5 Example invocations
 
-#### Page layout (Stage A repair)
+#### Page layout (Stage B4/B5)
 
 For a fresh extraction and review:
 
@@ -294,13 +294,25 @@ The command writes one `page-layout.json` beside each `physical.json`, using
 atomic replacement. It prints one completion line per processed document;
 errors are reported and cause a nonzero return code. The file contains the
 recognised page-level grammar hierarchy, displayed-coordinate bounding boxes,
-original physical object IDs, and explicit unassigned IDs. Stage A intentionally
-stops at the column boundary: column and footnote section nodes retain their
-physical IDs with `contents_deferred: true`. Header and footer nodes contain
-deferred text runs and identifiable page numbers. Paragraphs,
-tables, figures, captions, lists, individual footnotes and maths are not
-classified in this stage. They will be parsed within their parent scopes
-in later stages; the original glyphs and graphics remain visible.
+original physical object IDs, and explicit unassigned IDs. Stage B4/B5
+recognises headings, paragraphs, figures and tables inside each column. A paragraph
+can contain multiple lines, including a hanging first line; minor font-size
+differences and inline emphasis do not alone start another paragraph.
+Figures contain one or more subfigures, original image/scene references,
+optional panel markers, positioned text labels and an optional caption.
+Captions use the same paragraph recogniser as body text, with no line-count
+limit. Use the existing figure, subfigure, marker, label and caption
+classes in the reviewer to check the boundaries and original PDF together.
+The existing ten-colour, eight-pattern and opacity preferences are unchanged.
+Header, footer and footnote recognition is unchanged. Tables include
+logical rows and separately scoped cells, with optional titles and notes.
+Ruled cells retain their actual bounds, including merged cells. Text-based
+tables use repeating alignments, column corridors and local line pitch;
+individual physical lines do not automatically create new rows. Residual
+unrecognised graphics may remain on the column with contents_deferred: true.
+Detailed maths, list structure and individual footnotes remain inactive.
+Physical geometry and text identity still come from physical.json.
+No additional runtime extraction library is required.
 
 To review a document from an earlier run, regenerate its sidecar using
 `./dex page-layout`; there is no need to repeat physical extraction. A
@@ -568,19 +580,33 @@ Open the existing reviewer and select Document Review. In the same page
 panel, use the **Page-layout classes** drop-down. Its **All** checkbox
 selects or clears all classes; a mixed selection is indicated by the
 indeterminate state. Each class has a separate visibility checkbox and
-expandable pastel colour palette. Select a colour to apply it immediately.
-Click anywhere outside the drop-down to close it; clicking inside its class
-list or colour controls leaves it open. All existing class preferences remain
-available, but only page-level classes have backgrounds in Stage A.
-The settings are saved through the authenticated localhost reviewer API
-in `dex.conf` and restored when the reviewer restarts.
+separate expandable colour and pattern selectors, fixed on the left.
+The names form a grammar-derived tree with deeper nesting, vertical branches
+and T-shaped connectors. The grammatical sequence takes priority; equivalent
+alternatives are alphabetised. Shared productions are shown once at their
+shallowest rank. There are ten choices: pastel red,
+orange, yellow, green, turquoise, blue, violet and pink, plus light grey
+and grey. Existing saved colours remain unchanged until explicitly selected.
+
+Choose no pattern or one of eight black patterns: dots, circles, herringbone,
+pinstripe, diagonal, broken pinstripe, broken diagonal and crosses. The
+independent pattern opacity slider runs from 0–100%, default 35%; a low
+opacity keeps the original content legible. Colour, pattern and opacity
+preview immediately. Click outside the drop-down to close it; clicking
+inside its controls leaves it open. Visibility, colour, pattern and opacity
+are saved in dex.conf and restored on restart. Older preference records
+without pattern or opacity are treated as none and 35% respectively.
+When installing this source update over an existing copy, retain your local
+dex.conf to keep your input/output paths and reviewer selections; the old
+preference format is accepted without a manual migration.
 
 The backgrounds are drawn over the authoritative scene in a multiply-blended
-layer. Specific descendants are painted after their ancestors so nested
-backgrounds do not accumulate opacity. The layer does not capture mouse
-events; normal glyph selection, original outlines and glyph boxes remain
-available. With no current layout sidecar the existing physical review is
-still available. Preference-save errors are reported in the control area.
+layer. Each pattern includes an opaque base colour, so specific descendants
+replace ancestor backgrounds rather than accumulating their patterns. The
+layer does not capture mouse events; normal glyph selection, original
+outlines, glyph boxes and logical-page navigation remain available. With no
+current layout sidecar the existing physical review is still available.
+Preference-save errors are reported in the control area.
 
 The browser does not perform recognition and never edits the logical tree.
 The layout classification is currently a read-only diagnostic view.
@@ -853,17 +879,17 @@ the byte index and file metadata. It never calls PDF extraction or generates
 HTML. An unchanged second invocation does not rewrite the document.
 Undo becomes effective in JSON after relabel.
 
-#### Stage A recursive page-layout implementation
+#### Recursive page-layout implementation (Stage A through Stage B4/B5)
 
 | File | Responsibility |
 | --- | --- |
 | `grammar.txt` | Human-readable grammar with document → physical_page+ and physical_page → page or page page; not read at runtime. |
 | `params.json` | Shared tolerances and all 22 protected maths operator definitions; loaded once per run or page-layout command. |
-| `src/parser.py` | Direct page-level productions, neutral geometry lookahead, and retained below-column productions. |
-| `src/parser_context.py` | Physical ID ownership, sibling scopes, transaction journal, boundary state. Legacy combinators remain for isolated below-column tests only. |
+| `src/parser.py` | Direct page-level productions, column/block repetition, heading, paragraph and figure recognition, neutral geometry lookahead, and retained detailed productions. |
+| `src/parser_context.py` | Physical ID ownership, sibling scopes, transaction journal, boundary state and shared transactional helpers. Detailed isolated productions retain the existing repetition combinators. |
 | `src/geometry.py` | Coordinate transforms, candidate baseline bands, bounds, distances, gap expansion and extraction-time measurement of glyph outlines and bitmap rectangles. |
 | `src/emitter.py` | Unchanged structural node creation, MathML serialization and atomic JSON output. |
-| `tests/test_page_layout.py` | Page-level regression fixtures and isolated legacy below-column tests. |
+| `tests/test_page_layout.py` | Nine general test groups covering the active grammar, physical extraction and reviewer behaviour. Dormant detailed recognition is tested when activated. |
 
 The grammar remains hard-coded, with every named nonterminal represented
 by a function in parser.py. Before physical_page(), document() intersects
@@ -920,16 +946,84 @@ params.json, including the revised margin and thin-rule tolerances. The
 agreed 2% typography, script displacement and table-alignment rules and the
 three-times-gap factor remain unchanged.
 
-Column() deliberately does not call block() during Stage A. It claims all
-physical objects in the current sibling scope and emits a deferred column.
-Header and footer text runs are deferred; footnote contents are deferred too.
-The existing functions for paragraphs (default
-planned block), tables, lists, figures, captions and maths remain in the
-same parser.py; their recognition is not part of the active page parser.
-The legacy block separator is retained separately as a helper for isolated
-below-column tests. Nothing is inferred about individual table cells or
-subfigure ownership at this stage. The protected maths operators remain
-in params.json, not a separate maths file.
+Stage B4/B5 preserves column → block* and the earlier PAGE, physical_page
+and layout_region productions. column() obtains candidate baseline bands
+only from its scope. block_rows() anchors longer bands first and attaches
+nearby displaced ink to the nearest original anchor; a script fragment
+cannot bridge independent text lines. No original baseline or glyph box
+is changed. normal_spacing() uses the observed baseline gaps, including
+the existing extended range for bitmap fonts. The column keeps its
+original bounding box.
+
+column() repeats block() with a progress check. block() transactionally
+tries table(), figure(), heading(), then paragraph() as the default.
+There is no preliminary graphic or caption classification in column().
+A failed table attempt consumes no objects. Table and figure proposals
+operate only on remaining occurrences in the current column.
+A table may occupy a full column only on positive evidence; there is
+no whole-page fallback.
+
+table_rules() uses visible orthogonal segments and simple rectangular
+rules from physical JSON. geometry.ruled_cells() snaps and joins segments
+using local font-relative tolerance, enumerates actual joints, and finds
+the smallest supported closed rectangles. A complete grid takes precedence
+over inferred text lines. An outer frame alone is not a cell grid.
+table_text_plan() seeks repeated two-dimensional alignments, derives
+column corridors from compatible runs, and distinguishes successive logical
+row starts from continuation lines using measured local pitch and style.
+Crossing runs are not silently split. Empty positions emit empty cells.
+Titles and notes use paragraph recognition. table() opens distinct
+table_row() and table_cell() scopes before recursive block recognition.
+Unrecognised or ambiguous proposals roll back. Weak alignment-only networks
+reject rotated labels, wholly unidentified glyph bands and equation-like
+rows; a genuine frame or title is stronger evidence. No per-document rules are used.
+Cell rectangles preserve merged geometry; borderless spanning inference is
+conservative. A separate rowspan/colspan serialization is not introduced.
+
+heading_rows() requires whole-line typography and isolation, not a mere
+2% size difference or a bold inline phrase. Prominent size contrast,
+uniform bold style, line lengths and the end of the candidate text band
+are considered together. Contiguous same-style title lines are recognised
+together. A clear numeric heading prefix is emitted as heading_number.
+paragraph_extent() uses actual line spacing, continuation indentation,
+item evidence, strong heading transitions and intervening graphics. A
+font change alone is not a boundary. A parenthesised reference at the
+start of a continuation line does not by itself start another paragraph.
+paragraph() emits deferred text and line_break nodes in physical order.
+
+figure() recognises a leading graphic band in the current sibling scope,
+using graphic extent, existing three-times-gap grouping and caption
+evidence. For uncaptioned graphics, geometry.region_proposal() filters
+expansion at intervening broad prose obstacles, using only current
+column candidates. Captioned bands preserve the caption-anchored grouping;
+labels are limited horizontally to the graphic envelope plus local relative
+spacing. Graphic strokes, raster components and text are not recreated.
+A frame containing repeated aligned cell text is not a figure solely
+because the frame is large. A caption identifier can have multiple
+numeric components separated by dots, dashes or slashes.
+An explicit panel marker or repeated prominent isolated letter supports
+subfigure partitioning; an unmarked compound illustration is kept as
+one subfigure. The image() production retains physical scene IDs and
+scene_crop in displayed physical-sheet coordinates; subfigure_marker() emits text, figure_text_label() emits text
+and coordinates relative to that subfigure's image bounds. Rotated labels
+are grouped by PDF sequence and direction. Labels and graphic objects
+are assigned to exactly one subfigure. figure_caption() repeats the
+same paragraph() production until the bounded caption is consumed.
+There is no separate caption paragraph algorithm or maximum line count.
+Subfigure segmentation, especially without explicit panel markers,
+remains geometry-based rather than image-understanding classification.
+
+The ownership validator checks figure and table child-production order.
+Residual graphics remain owned once by column; recognised text, tables
+and figures own their original occurrence IDs. No child can consume from
+another column or reserved margin; cells own disjoint occurrence IDs.
+Detailed maths, lists and individual footnotes remain inactive.
+All protected maths operators and tolerances remain in params.json.
+No new parser module, configuration file or alternative page parser
+was introduced. THIRD_PARTY_LICENSES.txt records the adapted algorithms
+and their source notices for PDFFigures 2.0, Camelot, pdfplumber and
+Tabula; Nurminen's thesis is the academic reference. The source does not
+depend on any of these extraction engines at runtime.
 
 Both run and page-layout use the same write_layout() routine. run invokes
 it after successful extraction, catalogue recognition and relabel, before printing
@@ -945,8 +1039,13 @@ unassigned IDs. `outside_layout` records marginal/off-page objects without
 silently deleting them. This checks ownership integrity, not semantic accuracy.
 
 The reviewer serves the physical scene and matching sidecar together.
+layout_tree() projects grammar.txt onto the configured visible classes
+using shallowest rank for shared productions, alphabetising alternatives.
+The separate left-hand controls preserve the same preference schema.
 The existing authenticated preference GET/POST endpoint preserves visibility,
-All, and pastel colours in dex.conf. The outside pointer event collapses
+All, pastel colours, patterns and opacity in dex.conf. Legacy preference
+records are normalized on reading. scene.js defines the eight SVG patterns
+once for both the swatches and the page layer. The outside pointer event collapses
 the classes drop-down without intercepting the clicked page control.
 The same SVG scene continues to render the glyphs and layout backgrounds.
 
@@ -1752,14 +1851,172 @@ so these are API and DOM checks rather than visual browser acceptance testing.
 The parser, physical extractor, grammar, version and preferences are unchanged.
 
 
-This is a bounded Stage A repair, not a finished layout engine. In
-particular, borderless tables with long balanced cells can resemble page
-columns; headers and footnotes without positive boundary evidence can be
-ambiguous, and unusual multi-region layouts, clipped or rotated content,
-and complete semantic partitioning require further validation. Stage B
-will activate block() and implement paragraph default, lists, tables,
-figures and their own subgrammar incrementally. No final standalone
-HTML, RAG export or complete maths interpretation is delivered.
+### 3.8 Stage B1/B2 source provenance and validation (historical)
+
+The base is dex_v0.1_Stage_A_Logical_Page_Review_Source.zip
+(SHA-256 81ecd5f8bea24ef956e0958b3a44022d728fcd0b4607387d956a9928d1ffb978).
+Version 0.1, grammar.txt, physical extraction, parser_context.py, emitter.py,
+and the established page-level productions are unchanged. No GitHub changes
+or commits are made.
+
+The 45-test regression suite with the supplied 6424 physical JSON passed,
+including active paragraph grouping, unmarked and marked hanging items,
+numbered headings, 2% font threshold, bitmap baseline fragments, deferred
+graphic/table evidence, page ownership and the full prior isolated maths,
+figure, table and list tests. New reviewer HTTP tests check the old config
+format, all nine pattern states, persistence and invalid opacity rejection.
+A Node.js DOM harness also verified the ten colours, eight pattern
+definitions, swatches, opacity, parent/child paint order, persistence queue,
+All and outside-click collapse. Python compilation and JavaScript syntax
+checks passed. Chromium has no installed executable in the test environment,
+so real-browser visual acceptance remains for the local review.
+
+All five supplied physical JSON archives were also parsed with both the
+original Logical Page Review parser and the final Stage B1/B2 parser.
+Page geometry and original occurrence IDs were retained; nonessential scene
+payloads were omitted from memory for text pages, and the original scene
+was retained for scan-only sheets. No physical JSON was rewritten or OCR
+performed. The comparison checked physical and logical page sequences,
+header/footer/note and column bounds, recursive column and margin ID sets,
+outside-layout IDs and the full ownership validator.
+
+| Document | Physical sheets | Logical pages | Headings | Paragraphs | Stage A structure/ownership |
+| --- | ---: | ---: | ---: | ---: | --- |
+| 6424.pdf | 7 | 7 | 23 | 138 | Identical |
+| abdi.primer.pdf | 36 | 36 | 105 | 501 | Identical |
+| bullier04rivage.pdf | 78 | 78 | 264 | 729 | Identical |
+| wallis96model.pdf | 32 | 32 | 85 | 296 | Identical |
+| IntroCyb.pdf | 156 | 297 | 96 | 3266 | Identical |
+| Total | 309 | 450 | 573 | 4930 | Pass |
+
+Abdi retains 35 running headers; Bullier retains 73 headers and 72
+footers; Wallis retains 32 footers; IntroCyb retains 297 logical pages.
+These are structural/integrity regressions, not a verified annotation of
+every heading or paragraph. On 6424 pages 4 and 5, the upper graphic
+regions remain deferred and paragraphs are emitted in both lower columns;
+on page 3, parts of the long figure caption still appear as three provisional
+paragraphs in the upper region. Full caption recognition belongs to the
+figure stage. Page 1's table remains deferred. No live GPU or OCR model
+benchmark was performed.
+
+This is an incremental parser, not a fully classified document. Where
+positive evidence is incomplete (particularly bitmap/unknown glyphs,
+borderless tables, complex figures, captions and displayed maths), headings,
+paragraph boundaries and deferred candidates may need review. The preserved
+physical IDs allow subsequent stages to refine them. Table cells, figures
+and subfigures, list structure, individual footnotes and maths productions
+were not activated in Stage B1/B2. Stage B3 activates figures (see below).
+No final standalone HTML, RAG export or complete maths interpretation was delivered.
+
+
+### 3.9 Stage B3 source provenance and validation
+
+The source base is dex_v0.1_Stage_B1_B2_Source.zip
+(SHA-256 bd4fb53ec66c2634de749338ae221cc31b5474728335df68f85f87e3c115e1ea).
+Version 0.1, grammar.txt, page-level productions, physical extraction,
+glyph catalogue and correction rules, reviewer code/preferences,
+params.json, parser_context.py and emitter.py remain unchanged.
+No GitHub changes or commits are made.
+
+The nine executable test groups cover grammar ownership/transactions,
+physical/logical pages, margins/footnotes, region/column geometry,
+headings, paragraphs, figures, physical extraction/glyph identity/fast mode,
+and reviewer navigation/preferences. The 45 former test methods were
+consolidated into these groups: 31 useful scenario checks retained or
+updated, 14 redundant, obsolete or inactive-stage checks removed, and
+four general scenario sets added. Inactive maths, table-cell and list
+recognition is not asserted as working in the active parser.
+Figure tests use the real page-layout entry point and include one, five,
+twenty and forty caption lines, multiple caption paragraphs, vector and
+raster components, label coordinates including right-hand portrait viewports, panel ownership and a following prose
+paragraph. All nine groups pass without a skip.
+
+In the supplied 6424 physical JSON, physical page 2's two title lines form
+one heading, its bold abstract is a paragraph, and the quoted continuation,
+inline emphasis and numbered prose fragments are not headings. On page 3,
+the figure's complete caption has 15 extracted text lines in one paragraph;
+pages 4 and 5 each have one seven-line caption paragraph and two and five
+subfigures respectively. Page 1's framed table is not a figure; its
+logo may be recognised as a figure. No per-document production rules are
+used.
+
+All five supplied physical JSON archives were parsed with the Stage B1/B2
+baseline and Stage B3. The comparison checks physical/logical page order,
+region and column bounds, margin and column occurrence-ID sets, outside
+layout IDs and full ownership validation. The source physical JSON was
+not rewritten; nonessential page-scene payloads were omitted in memory
+for text pages, but scan-only page scenes were retained for spread detection.
+
+| Document | Physical sheets | Logical pages | Headings | Paragraphs | Figures | Subfigures | Captions | Page structure and ownership |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | --- |
+| 6424.pdf | 7 | 7 | 8 | 121 | 4 | 9 | 3 | Identical |
+| abdi.primer.pdf | 36 | 36 | 8 | 480 | 16 | 19 | 0 | Identical |
+| bullier04rivage.pdf | 78 | 78 | 26 | 920 | 27 | 29 | 0 | Identical |
+| wallis96model.pdf | 32 | 32 | 10 | 278 | 27 | 31 | 0 | Identical |
+| IntroCyb.pdf | 156 | 297 | 57 | 2679 | 135 | 135 | 9 | Identical |
+| Total | 309 | 450 | 109 | 4478 | 209 | 223 | 12 | Pass |
+
+The recognised caption counts are parser outputs, not a count of all
+actual captions in each publication. Abdi retains 35 headers; Bullier
+retains 73 headers and 72 footers; Wallis retains 32 footers, and IntroCyb
+retains 297 logical pages. The Stage B3 source archive also passes Python
+compilation and all nine test groups.
+
+The corpus check establishes structural and physical ownership integrity,
+not a human annotation of every heading, caption or panel. Some visually
+ambiguous headings (including author lines), unmarked composite diagrams,
+caption layouts outside the supported geometric evidence (including captions preceding graphics), drawings made only of small disconnected strokes and unresolved
+glyphs still require review. OCR and GPU inference were not benchmarked;
+no real-browser visual acceptance test was performed. Table cells, lists,
+individual footnotes and detailed maths remain for subsequent stages.
+
+
+### 3.10 Stage B4/B5 source provenance and validation
+
+Cumulative source: Stage B3, version 0.1 (SHA-256
+25a53ec7d2b1328936f66ff0b66ba272f710c94754f2b2d135037045fac0f785).
+The physical extraction, parameter registry, grammar, preference defaults,
+CLI and parser context are unchanged. The new table and region algorithms
+use original physical IDs in the current production. Superseded deferred
+table recognition was removed. No external library is required at runtime;
+THIRD_PARTY_LICENSES.txt contains the upstream references and notices.
+
+The nine consolidated test groups pass, including independent ruled
+merged-header and multiline-cell fixtures, borderless continuation rows,
+figure/caption ownership, rejected weak graph/equation candidates, and
+unaffected neighbouring scopes. Ruled tables, borderless tables and figures
+were tested at 0.5, 1 and 2 times their original scale. Captions of 1, 5,
+20 and 40 lines remain supported. Python compilation, reviewer JavaScript
+syntax, configuration migration and preference endpoint tests pass.
+
+The five supplied physical.json archives were parsed and validated for
+page order, grammar and physical object ownership. The benchmark reader
+omitted unused physical payload fields in memory, keeping the input archives
+unchanged; it did not re-extract the original PDFs.
+
+| Document | Sheets | Pages | Regions | Columns | Headers | Footers | Tables | Figures | Captions | Paragraphs |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| 6424 | 7 | 7 | 11 | 17 | 0 | 6 | 1 | 4 | 3 | 133 |
+| abdi.primer | 36 | 36 | 36 | 36 | 35 | 0 | 1 | 13 | 0 | 482 |
+| bullier04rivage | 78 | 78 | 78 | 78 | 73 | 72 | 0 | 27 | 0 | 920 |
+| wallis96model | 32 | 32 | 32 | 32 | 0 | 32 | 0 | 27 | 0 | 279 |
+| IntroCyb | 156 | 297 | 297 | 297 | 117 | 217 | 31 | 143 | 9 | 2840 |
+| Total | 309 | 450 | 454 | 460 | 225 | 327 | 33 | 214 | 12 | 4654 |
+
+The six two-cell rows on 6424 page 1 are recognised inside the original
+frame. Its page 3, 4 and 5 captions have 15, 7 and 7 text lines.
+Visual checks rejected a graph-label candidate in Wallis and an
+equation-fragment candidate in Bullier. These are general weak-network
+rejections, not filename or page-specific production rules.
+
+The corpus counts are recognition outputs, not ground truth. The reduced
+figure count in Abdi and increased figure count in IntroCyb require visual
+review; no claim is made that every candidate is correct. Borderless
+horizontal spans and uncertain row boundaries are conservative; aligned
+index/definition entries can resemble tables. The original PDFs for all five
+were not available; checks used the supplied physical archives and available
+original pages. Live browser visual acceptance and real OCR/GPU inference
+were not performed. No GitHub changes or commits were made.
 
 [link-1]: #1-purpose-operating-principles-and-intended-use
 [link-2]: #2-user-interface-and-operating-examples

@@ -125,6 +125,64 @@ def corridors(boxes, axis):
     return out
 
 
+def contains(outer, inner, tolerance=0):
+    return all(outer[a]-tolerance<=inner[a] and inner[a+2]<=outer[a+2]+tolerance for a in (0,1))
+
+
+def ruled_cells(segments, tolerance):
+    """Snap, join and reconstruct the smallest closed rectangles.
+
+    Segments are (axis, position, start, end), axis 0 for vertical.
+    Adapted from pdfplumber's edge/intersection and cell algorithms.
+    """
+    edges=[{},{}]
+    for axis,pos,a,b in sorted(segments):
+        group=edges[axis]
+        key=next((k for k in group if abs(k-pos)<=tolerance),pos)
+        group.setdefault(key,[]).append((a,b))
+    for group in edges:
+        for key,spans in group.items():
+            joined=[]
+            for a,b in sorted(spans):
+                if joined and a<=joined[-1][1]+tolerance:
+                    joined[-1][1]=max(joined[-1][1],b)
+                else:
+                    joined.append([a,b])
+            group[key]=joined
+    def connects(axis,pos,a,b):
+        return any(x-tolerance<=a<=b<=y+tolerance for x,y in edges[axis][pos])
+    # Enumerate actual joints first, not the Cartesian product of all
+    # coordinates in a complex drawing.
+    joints=set()
+    for x,vs in edges[0].items():
+        for y,hs in edges[1].items():
+            if any(a-tolerance<=y<=b+tolerance for a,b in vs) and any(a-tolerance<=x<=b+tolerance for a,b in hs):
+                joints.add((x,y))
+    columns={}; rows={}
+    for x,y in sorted(joints):
+        columns.setdefault(x,[]).append(y)
+        rows.setdefault(y,[]).append(x)
+    cells=[]
+    for x,y in sorted(joints):
+        found=next(([x,y,X,Y] for Y in columns[x] if Y>y and connects(0,x,y,Y)
+                    for X in rows[y] if X>x and connects(1,y,x,X)
+                    and (X,Y) in joints and connects(0,X,y,Y) and connects(1,Y,x,X)),None)
+        if found:
+            cells.append(found)
+    return cells
+
+
+def region_proposal(seed, graphics, obstacles, distance, multiplier):
+    """Grow a graphic envelope inside the caller's scope, not through prose.
+    Inspired by PDFFigures 2.0's obstacle-bounded region proposals.
+    """
+    candidates=[g for g in graphics if gap(seed['bbox'],g['bbox'],1)<=distance
+                and not any(o[1]<g['bbox'][1] and seed['bbox'][3]<=o[1]
+                            and o[3]<=g['bbox'][1] and overlap(o,g['bbox'],0)>0
+                            for o in obstacles)]
+    return expand(seed,candidates,multiplier)
+
+
 def measure_glyphs(page):
     """Displayed ink bounds from uniquely associated glyph uses.
 

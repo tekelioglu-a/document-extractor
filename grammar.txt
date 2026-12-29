@@ -87,7 +87,7 @@ block
 HEADINGS, PARAGRAPHS AND TEXT
 
 heading
-    : heading_number? text_content+
+    : heading_number? (text | line_break)+
     ;
 
 paragraph

@@ -146,16 +146,48 @@ function recognisedScene(svg,page,{value,select,ambiguous}) {
 // rectangles replace parent colours instead of accumulating alpha. White
 // PDF fills cannot hide the backgrounds, and black original ink stays black.
 // The visual layer never participates in glyph hit-testing.
+// One definition for both the page and the colour-selector samples.
+const layoutPatterns={
+    dots:['M2 2h.01 M8 8h.01','round'],
+    circles:['M1 4a3 3 0 1 0 6 0a3 3 0 1 0 -6 0','round'],
+    herringbone:['M0 0l6 6 6 -6 M0 6l6 6 6 -6'],
+    pinstripe:['M3 0v12'],
+    diagonal:['M-3 3l6 -6 M0 12L12 0 M9 15l6 -6'],
+    'broken-pinstripe':['M3 1v4 M9 7v4'],
+    'broken-diagonal':['M1 5l4 -4 M7 11l4 -4'],
+    crosses:['M2 2l5 5 M7 2L2 7']
+};
+let layoutPatternSerial=0;
+function layoutFill(defs,pref){
+    if(!layoutPatterns[pref.pattern])return pref.color;
+    const id='dex-layout-pattern-'+(++layoutPatternSerial);
+    const tile=svgNode('pattern',{id,patternUnits:'userSpaceOnUse',width:12,height:12});
+    tile.append(svgNode('rect',{width:12,height:12,fill:pref.color}));
+    const [d,cap]=layoutPatterns[pref.pattern];
+    tile.append(svgNode('path',{d,fill:'none',stroke:'#000','stroke-width':pref.pattern==='dots'?1.8:.65,
+        'stroke-linecap':cap||'butt','stroke-opacity':(pref.opacity??35)/100}));
+    defs.append(tile);
+    return 'url(#'+id+')';
+}
+function layoutSwatch(pref){
+    const svg=svgNode('svg',{viewBox:'0 0 48 30',width:48,height:30,'aria-hidden':'true'});
+    const defs=svgNode('defs');
+    svg.append(defs,svgNode('rect',{width:48,height:30,fill:layoutFill(defs,pref)}));
+    return svg;
+}
 function renderLayoutBackgrounds(svg, layout, preferences) {
     svg.querySelector('[data-layout-backgrounds]')?.remove();
     if (!layout) return;
     const layer=svgNode('g',{'data-layout-backgrounds':'true','pointer-events':'none'});
     layer.style.mixBlendMode='multiply';
+    const defs=svgNode('defs'),fills=new Map();
+    layer.append(defs);
     function visit(n) {
         const pref=preferences[n.type];
         if(pref?.enabled && n.bbox) {
             const [x,y,X,Y]=n.bbox;
-            if(X>x&&Y>y) layer.append(svgNode('rect',{x,y,width:X-x,height:Y-y,fill:pref.color,'pointer-events':'none'}));
+            if(!fills.has(n.type))fills.set(n.type,layoutFill(defs,pref));
+            if(X>x&&Y>y) layer.append(svgNode('rect',{x,y,width:X-x,height:Y-y,fill:fills.get(n.type),'pointer-events':'none'}));
         }
         for(const c of n.children||[]) visit(c);
     }

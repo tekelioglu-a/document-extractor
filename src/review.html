@@ -40,11 +40,15 @@ details{margin:10px 0}pre{white-space:pre-wrap;overflow-wrap:anywhere}#assignCha
 #docStats{margin:4px 0;font-size:12px}
 #context .example{padding:8px;border-bottom:1px solid #d5dce5}#context .example:last-child{border-bottom:0}
 #layoutMenu{position:relative}
-#layoutOptions{position:absolute;z-index:10;top:100%;left:0;width:300px;max-height:65vh;overflow:auto;background:white;border:1px solid #a7b5c6;border-radius:6px;padding:8px;box-shadow:0 5px 18px #0002}
-.layoutOption{display:flex;align-items:center;justify-content:space-between;gap:4px;margin:2px 0}
-.layoutOption button{padding:3px 7px}.swatch{display:inline-block;width:24px;height:15px;border:1px solid #a7b5c6;vertical-align:middle}
-.layoutPalette{display:grid;grid-template-columns:repeat(6,1fr);gap:4px;margin:3px 0 6px}
-.layoutPalette button{height:25px;padding:1px}
+#layoutOptions{position:absolute;z-index:10;top:100%;left:0;width:min(460px,85vw);max-height:65vh;overflow:auto;background:white;border:1px solid #a7b5c6;border-radius:6px;padding:8px;box-shadow:0 5px 18px #0002}
+.layoutOption{display:flex;align-items:center;justify-content:flex-start;gap:4px;margin:2px 0}
+.layoutOption button{padding:3px 5px;flex:none}.layoutTreeLabel{white-space:pre;display:flex;align-items:center;gap:3px}.layoutBranch{font-family:monospace;white-space:pre;color:#64748b}.layoutOption input{flex:none}.swatch{display:inline-block;width:24px;height:15px;border:1px solid #a7b5c6;vertical-align:middle;overflow:hidden}
+.layoutPalette{margin:3px 0 6px;border-bottom:1px solid #d5dce5;padding:4px}
+.layoutChoices{display:grid;grid-template-columns:repeat(5,1fr);gap:4px;margin:4px 0}
+.layoutChoices svg,.swatch svg{width:100%;height:100%;display:block}
+.layoutChoices button[aria-pressed=true]{outline:2px solid #175eaa}
+.layoutOpacity{display:flex;align-items:center;gap:6px}.layoutOpacity input{min-width:0;flex:1}
+.layoutPalette button{height:25px;padding:1px}.layoutPalette [hidden]{display:none!important}
 [hidden]{display:none!important}@media(max-width:1000px){main{grid-template-columns:1fr;padding:10px}}
 </style>
 </head>
@@ -297,7 +301,7 @@ function selectOccurrence(g,scroll=false){
 // Layout preferences are independent of recognition and saved in dex.conf
 // through the existing authenticated localhost reviewer.
 let layoutPrefs={}, layoutSave=Promise.resolve();
-const pastels=['#c5dafa','#d7edc8','#ffe0b5','#e3d3f5','#f4d8ed','#fff1b3','#f8d0d0','#bcece7','#dce4ed','#e8e8e8','#f5d6ba','#cce6f4','#f0e5c8','#d6f0e7','#fbe4cd','#e4e0f7','#fff6d0','#f6dce0'];
+const pastels={'Red':'#F5B5B5','Orange':'#FFD0A0','Yellow':'#FFF29A','Green':'#BCE6AC','Turquoise':'#A2E5DB','Blue':'#B1D2FA','Violet':'#D0B9F1','Pink':'#F2B6DF','Light grey':'#E8E8E8','Grey':'#C5C5C5'};
 function updateLayoutAll(){
  const values=Object.values(layoutPrefs),n=values.filter(v=>v.enabled).length;
  $('layoutAll').checked=values.length>0&&n===values.length;
@@ -314,22 +318,51 @@ function refreshLayout(){
  if(svg&&documentData)renderLayoutBackgrounds(svg,documentData.layout,layoutPrefs);
  saveLayoutPreferences();
 }
+const layoutTree=__LAYOUT_TREE__;
+function* treeRows(nodes,prefix=''){
+ for(const [i,n] of nodes.entries()){
+  const last=i===nodes.length-1;
+  yield [n.name,prefix+(last?'└─ ':'├─ ')];
+  yield* treeRows(n.children,prefix+(last?'   ':'│  '));
+ }
+}
 function buildLayoutOptions(){
  $('layoutClasses').replaceChildren();
- for(const [name,value] of Object.entries(layoutPrefs)){
+ for(const [name,branch] of treeRows(layoutTree)){
+  const value=layoutPrefs[name];if(!value)continue;
   const row=text('div','','layoutOption'),label=text('label',''),cb=document.createElement('input');
   cb.type='checkbox';cb.checked=value.enabled;cb.onchange=()=>{value.enabled=cb.checked;refreshLayout()};
-  label.append(cb,document.createTextNode(name==='mathml_expression'?'Maths':name.replaceAll('_',' ').replace(/^./,s=>s.toUpperCase())));
-  const swatch=text('span','','swatch');swatch.style.backgroundColor=value.color;
-  const chooser=text('button','','');chooser.type='button';chooser.append(swatch,document.createTextNode(' ▾'));chooser.setAttribute('aria-label','Select colour for '+name);chooser.setAttribute('aria-expanded','false');
+  label.className='layoutTreeLabel';label.append(text('span',branch,'layoutBranch'),document.createTextNode(name==='mathml_expression'?'Maths':name.replaceAll('_',' ').replace(/^./,s=>s.toUpperCase())));cb.id='layout-class-'+name;label.htmlFor=cb.id;
+  const swatch=text('span','','swatch'),patternSwatch=text('span','','swatch');
+  const chooser=text('button','','');chooser.type='button';chooser.append(swatch);chooser.setAttribute('aria-label','Select colour for '+name);chooser.setAttribute('aria-expanded','false');
+  const patternChooser=text('button','');patternChooser.type='button';patternChooser.append(patternSwatch);
+  patternChooser.setAttribute('aria-label','Select pattern for '+name);patternChooser.setAttribute('aria-expanded','false');
   const palette=text('div','','layoutPalette');palette.hidden=true;
-  chooser.onclick=()=>{palette.hidden=!palette.hidden;chooser.setAttribute('aria-expanded',String(!palette.hidden))};
-  for(const color of pastels){
-   const b=text('button','');b.type='button';b.style.backgroundColor=color;b.title=color;b.setAttribute('aria-label',color);
-   b.onclick=()=>{value.color=color;swatch.style.backgroundColor=color;palette.hidden=true;chooser.setAttribute('aria-expanded','false');refreshLayout()};
-   palette.append(b);
+  function show(which){const open=palette.hidden||palette.dataset.kind!==which;palette.hidden=!open;palette.dataset.kind=which;
+   colors.hidden=which!=='colour';patterns.hidden=which!=='pattern';opacityLabel.hidden=which!=='pattern';
+   chooser.setAttribute('aria-expanded',String(open&&which==='colour'));patternChooser.setAttribute('aria-expanded',String(open&&which==='pattern'))}
+  chooser.onclick=()=>show('colour');patternChooser.onclick=()=>show('pattern');
+  const colors=text('div','','layoutChoices'),patterns=text('div','','layoutChoices');
+  const opacity=document.createElement('input');opacity.type='range';opacity.min=0;opacity.max=100;opacity.step=5;opacity.value=value.opacity;
+  opacity.setAttribute('aria-label','Pattern opacity for '+name);
+  const amount=text('span',value.opacity+'%'),opacityLabel=text('label','','layoutOpacity');
+  opacityLabel.append(document.createTextNode('Opacity'),opacity,amount);
+  function sampleButton(label,container,apply){
+   const b=text('button','');b.type='button';b.title=label;b.setAttribute('aria-label',label+' for '+name);b.onclick=()=>{apply();preview();refreshLayout()};container.append(b);return b;
   }
-  row.append(label,chooser);$('layoutClasses').append(row,palette);
+  const colorButtons=Object.entries(pastels).map(([label,color])=>[color,sampleButton(label,colors,()=>value.color=color)]);
+  const patternButtons=['none',...Object.keys(layoutPatterns)].map(pattern=>[pattern,sampleButton(pattern.replaceAll('-',' '),patterns,()=>value.pattern=pattern)]);
+  function preview(){
+   swatch.replaceChildren(layoutSwatch({...value,pattern:'none'}));patternSwatch.replaceChildren(layoutSwatch(value));
+   for(const [color,b] of colorButtons){b.replaceChildren(layoutSwatch({...value,color,pattern:'none'}));b.setAttribute('aria-pressed',String(color.toLowerCase()===value.color.toLowerCase()))}
+   for(const [pattern,b] of patternButtons){b.replaceChildren(layoutSwatch({...value,pattern}));b.setAttribute('aria-pressed',String(pattern===value.pattern))}
+   amount.textContent=value.opacity+'%';
+  }
+  opacity.oninput=()=>{value.opacity=Number(opacity.value);preview();const svg=$('paper').querySelector('svg');if(svg&&documentData)renderLayoutBackgrounds(svg,documentData.layout,layoutPrefs)};
+  opacity.onchange=()=>refreshLayout();
+  palette.append(colors,patterns,opacityLabel);
+  preview();
+  row.append(cb,chooser,patternChooser,label);$('layoutClasses').append(row,palette);
  }
  updateLayoutAll();
 }

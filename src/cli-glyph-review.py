@@ -117,6 +117,30 @@ def review_navigation(db, document):
     return dict(views=views,occurrences=rows,distinct=len({r['glyph'] for r in rows}))
 
 
+def layout_tree(grammar, classes):
+    """Project the grammar onto visible classes at their shallowest rank."""
+    productions={name:body for name,body in re.findall(r'^([a-z_]+)\s*\n\s*:(.*?);',grammar,re.M|re.S)}
+    def children(name,trail=()):
+        body=productions.get(name,'')
+        names=re.findall(r'[a-z_]+',body)
+        if '|' in body and all(len(re.findall(r'[a-z_]+',part))==1 for part in body.split('|')):
+            names.sort()
+        for n in names:
+            if n in classes:
+                yield n
+            elif n not in trail:
+                yield from children(n,(*trail,name))
+    root=dict(name='page',children=[])
+    queue=[root]; seen=set()
+    for parent in queue:
+        for name in children(parent['name']):
+            if name not in seen:
+                seen.add(name)
+                node=dict(name=name,children=[])
+                parent['children'].append(node);queue.append(node)
+    return root['children']+[dict(name=name,children=[]) for name in sorted(set(classes)-seen)]
+
+
 def glyph_review(directory, output, config_path=None):
     """Serve the existing dictionary; retrieve page context only on request."""
     database=catalogue.database_path(directory)
@@ -136,21 +160,27 @@ def glyph_review(directory, output, config_path=None):
         with config_lock:
             config=json.loads(config_path.read_text(encoding='utf-8'))
             classes=config.get('reviewer',{}).get('layout_classes',{})
+            def normalized(value):
+                if not isinstance(value,dict) or not {'enabled','color'}<=set(value) or set(value)-{'enabled','color','pattern','opacity'}:
+                    raise ValueError('Invalid layout preference')
+                value={'pattern':'none','opacity':35,**value}
+                if type(value['enabled']) is not bool or not re.fullmatch(r'#[0-9a-fA-F]{6}',str(value['color'])):
+                    raise ValueError('Invalid layout preference')
+                if min(int(value['color'][i:i+2],16) for i in (1,3,5))<150:
+                    raise ValueError('Select a light colour')
+                if value['pattern'] not in ('none','dots','circles','herringbone','pinstripe','diagonal','broken-pinstripe','broken-diagonal','crosses') or type(value['opacity']) is not int or not 0<=value['opacity']<=100:
+                    raise ValueError('Invalid layout pattern or opacity')
+                return value
             if update is not None:
                 if not isinstance(update,dict) or set(update)!=set(classes):
                     raise ValueError('Unknown layout class')
-                for value in update.values():
-                    if not isinstance(value,dict) or set(value)!={'enabled','color'} or type(value['enabled']) is not bool or not re.fullmatch(r'#[0-9a-fA-F]{6}',str(value['color'])):
-                        raise ValueError('Invalid layout preference')
-                    rgb=[int(value['color'][i:i+2],16) for i in (1,3,5)]
-                    if min(rgb)<160:
-                        raise ValueError('Select a pastel colour (each RGB component at least 160)')
-                config.setdefault('reviewer',{})['layout_classes']=update
+                classes={name:normalized(value) for name,value in update.items()}
+                config.setdefault('reviewer',{})['layout_classes']=classes
                 atomic_json(config_path,config)
-                classes=update
-            return classes
+            return {name:normalized(value) for name,value in classes.items()}
     source=Path(__file__).parent
-    html=(source/'review.html').read_text(encoding='utf-8').replace('__SCENE_JS__',(source/'scene.js').read_text(encoding='utf-8')).replace('__TOKEN__',token)
+    tree=layout_tree((source.parent/'grammar.txt').read_text(encoding='utf-8'),preferences())
+    html=(source/'review.html').read_text(encoding='utf-8').replace('__LAYOUT_TREE__',json.dumps(tree)).replace('__SCENE_JS__',(source/'scene.js').read_text(encoding='utf-8')).replace('__TOKEN__',token)
 
     class Handler(BaseHTTPRequestHandler):
         def reply(self,data,status=200,kind='application/json; charset=utf-8'):
