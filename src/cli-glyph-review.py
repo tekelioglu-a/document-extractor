@@ -11,6 +11,9 @@ Human corrections and undo history are committed in SQLite, one batch at a time.
 No old recognition code, OCR, formula parsing or automatic regeneration is used.
 """
 import json
+import re
+from threading import Lock
+from emitter import atomic_json
 import secrets
 import sqlite3
 import unicodedata
@@ -53,10 +56,26 @@ def registered_page(db, document, number):
     for label in labels.values():
         label.pop('occurrence')
     return dict(source=document['source'], count=len(offsets),
-                page=read_page(document, offsets[number-1]), identities=identities, labels=labels)
+                page=read_page(document, offsets[number-1]), identities=identities, labels=labels, layout=layout_page(document,number))
 
 
-def glyph_review(directory, output):
+def layout_page(document, number):
+    """Use the sibling sidecar only when it matches the physical revision."""
+    path=Path(document['path']).with_name('page-layout.json')
+    if not path.is_file():
+        return None
+    try:
+        data=json.loads(path.read_text(encoding='utf-8'))
+        if (data.get('format')!='dex-page-layout' or
+                data.get('physical_size')!=document['size'] or
+                data.get('physical_stamp')!=document['stamp']):
+            return None
+        return next((p for p in data['document']['children'] if p.get('type')=='page' and p.get('number')==number),None)
+    except (ValueError,KeyError,OSError):
+        return None
+
+
+def glyph_review(directory, output, config_path=None):
     """Serve the existing dictionary; retrieve page context only on request."""
     database=catalogue.database_path(directory)
     if not database.is_file():
@@ -69,6 +88,25 @@ def glyph_review(directory, output):
     if not active_paths:
         raise ValueError('No catalogued documents in this output; run dex run first')
     token=secrets.token_urlsafe(24)
+    config_path=Path(config_path or Path(__file__).resolve().parent.parent/'dex.conf')
+    config_lock=Lock()
+    def preferences(update=None):
+        with config_lock:
+            config=json.loads(config_path.read_text(encoding='utf-8'))
+            classes=config.get('reviewer',{}).get('layout_classes',{})
+            if update is not None:
+                if not isinstance(update,dict) or set(update)!=set(classes):
+                    raise ValueError('Unknown layout class')
+                for value in update.values():
+                    if not isinstance(value,dict) or set(value)!={'enabled','color'} or type(value['enabled']) is not bool or not re.fullmatch(r'#[0-9a-fA-F]{6}',str(value['color'])):
+                        raise ValueError('Invalid layout preference')
+                    rgb=[int(value['color'][i:i+2],16) for i in (1,3,5)]
+                    if min(rgb)<160:
+                        raise ValueError('Select a pastel colour (each RGB component at least 160)')
+                config.setdefault('reviewer',{})['layout_classes']=update
+                atomic_json(config_path,config)
+                classes=update
+            return classes
     source=Path(__file__).parent
     html=(source/'review.html').read_text(encoding='utf-8').replace('__SCENE_JS__',(source/'scene.js').read_text(encoding='utf-8')).replace('__TOKEN__',token)
 
@@ -104,7 +142,10 @@ def glyph_review(directory, output):
                         body=json.loads(self.rfile.read(size))
                         if url.path=='/api/save': result=catalogue.mutate(db,body['entries'])
                         elif url.path=='/api/undo': result=catalogue.undo(db,body)
+                        elif url.path=='/api/layout-preferences': result=preferences(body)
                         else: raise ValueError('Unknown action')
+                    elif url.path == '/api/layout-preferences':
+                        result=preferences()
                     elif url.path == '/api/documents':
                         result = [dict(id=r['id'], source=r['source'])
                                   for r in catalogued_documents(db, output)]

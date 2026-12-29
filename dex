@@ -11,7 +11,7 @@ import sys
 VERSION = "0.1"
 COMMANDS = (
     "check-tools", "glyph-reference", "manifest", "run",
-    "glyph-review", "glyph-audit", "relabel",
+    "glyph-review", "glyph-audit", "relabel", "page-layout",
 )
 
 
@@ -25,7 +25,11 @@ def main():
     parser.add_argument("-l", metavar="LANGUAGE", help="Language (e.g. en)")
     parser.add_argument("-s", metavar="FONT_SOURCE", help="glyph-reference source: linux, windows, all or font directory")
     parser.add_argument("-j", type=int, metavar="WORKERS", help="workers for run or glyph-reference (default: all logical CPUs)")
+    parser.add_argument("--trace", action="store_true", help="record recursive page-layout diagnostics")
     args = parser.parse_args()
+    if args.trace and args.command != "page-layout":
+        parser.error("--trace requires page-layout")
+    layout_source = args.i
     if args.j is not None and (args.j < 1 or args.command not in ("glyph-reference", "run")):
         parser.error("-j requires run or glyph-reference and a positive worker count")
     if args.s is not None and args.command != "glyph-reference":
@@ -38,7 +42,7 @@ def main():
     try:
         config = json.loads((root / "dex.conf").read_text(encoding="utf-8"))
         keys = {"glyph_directory", "default_input", "default_output"}
-        if not isinstance(config, dict) or set(config) != keys | {"WSL"}:
+        if not isinstance(config, dict) or not keys | {"WSL"} <= set(config) or set(config) - (keys | {"WSL", "reviewer"}):
             raise ValueError("dex.conf must contain glyph_directory, default_input, default_output and WSL")
         if config["WSL"] not in ("Y", "N"):
             raise ValueError("dex.conf: WSL must be Y or N")
@@ -62,7 +66,9 @@ def main():
         if args.command == "glyph-reference":
             return import_module("cli-glyph-reference").glyph_reference(directory, args.s or "all", config["WSL"] == "Y", workers)
         if args.command == "glyph-review":
-            return import_module("cli-glyph-review").glyph_review(directory, args.o)
+            return import_module("cli-glyph-review").glyph_review(directory, args.o, root / "dex.conf")
+        if args.command == "page-layout":
+            return import_module("parser").page_layout(layout_source, args.o, directory, args.trace)
         if args.command == "relabel":
             return import_module("cli-glyph-relabel").relabel(directory, args.o)
         if args.command in ("manifest", "run"):

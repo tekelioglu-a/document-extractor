@@ -150,3 +150,25 @@ function recognisedScene(svg,page,{value,select,ambiguous}) {
     }
     svg.append(group);
 }
+
+// Draw an opaque pastel hierarchy in one transparent multiply layer. Child
+// rectangles replace parent colours instead of accumulating alpha. White
+// PDF fills cannot hide the backgrounds, and black original ink stays black.
+// The visual layer never participates in glyph hit-testing.
+function renderLayoutBackgrounds(svg, layout, preferences) {
+    svg.querySelector('[data-layout-backgrounds]')?.remove();
+    if (!layout) return;
+    const layer=svgNode('g',{'data-layout-backgrounds':'true','pointer-events':'none'});
+    layer.style.mixBlendMode='multiply';
+    function visit(n) {
+        const pref=preferences[n.type];
+        if(pref?.enabled && n.bbox) {
+            const [x,y,X,Y]=n.bbox;
+            if(X>x&&Y>y) layer.append(svgNode('rect',{x,y,width:X-x,height:Y-y,fill:pref.color,'pointer-events':'none'}));
+        }
+        for(const c of n.children||[]) visit(c);
+    }
+    visit(layout);
+    const selection=svg.querySelector('#selectedGlyph');
+    if(selection)svg.insertBefore(layer,selection);else svg.append(layer);
+}
