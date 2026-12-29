@@ -39,6 +39,12 @@ details{margin:10px 0}pre{white-space:pre-wrap;overflow-wrap:anywhere}#assignCha
 #docError:empty{display:none}#docError{margin:3px 0}#docPage{padding:3px}
 #docStats{margin:4px 0;font-size:12px}
 #context .example{padding:8px;border-bottom:1px solid #d5dce5}#context .example:last-child{border-bottom:0}
+#layoutMenu{position:relative}
+#layoutOptions{position:absolute;z-index:10;top:100%;left:0;width:300px;max-height:65vh;overflow:auto;background:white;border:1px solid #a7b5c6;border-radius:6px;padding:8px;box-shadow:0 5px 18px #0002}
+.layoutOption{display:flex;align-items:center;justify-content:space-between;gap:4px;margin:2px 0}
+.layoutOption button{padding:3px 7px}.swatch{display:inline-block;width:24px;height:15px;border:1px solid #a7b5c6;vertical-align:middle}
+.layoutPalette{display:grid;grid-template-columns:repeat(6,1fr);gap:4px;margin:3px 0 6px}
+.layoutPalette button{height:25px;padding:1px}
 [hidden]{display:none!important}@media(max-width:1000px){main{grid-template-columns:1fr;padding:10px}}
 </style>
 </head>
@@ -49,7 +55,10 @@ details{margin:10px 0}pre{white-space:pre-wrap;overflow-wrap:anywhere}#assignCha
 <div class="toolbar"><label>Document <select id="docSelect"></select></label>
 <label>Zoom <input type="range" min="25" max="250" value="100" id="docZoom"></label>
 <label><input type="checkbox" id="docBoxes">Glyph boxes</label>
-<label><input type="checkbox" id="originalOutlines">Original outlines</label></div>
+<label><input type="checkbox" id="originalOutlines">Original outlines</label>
+<div id="layoutMenu"><button type="button" id="layoutToggle" aria-expanded="false" aria-controls="layoutOptions">Page-layout classes ▾</button>
+<div id="layoutOptions" hidden><label><input type="checkbox" id="layoutAll">All</label><hr><div id="layoutClasses"></div></div></div>
+<span id="layoutStatus" class="details" role="status"></span></div>
 <div class="toolbar navline"><label>Pages: <select id="docPage"></select></label>
 <a href="#" id="docIndex">Page Index</a><a href="#" id="docPrev">Previous Page</a><a href="#" id="docNext">Next Page</a></div>
 <div class="toolbar navline"><span>Unresolved Glyphs:</span><a href="#" id="glyphPrev">Previous Glyph</a><a href="#" id="glyphNext">Next Glyph</a><span id="glyphCount"></span></div>
@@ -284,6 +293,49 @@ function selectOccurrence(g,scroll=false){
  if(scroll)r.scrollIntoView({block:'center',inline:'nearest'});
  updateNavigation();
 }
+// Layout preferences are independent of recognition and saved in dex.conf
+// through the existing authenticated localhost reviewer.
+let layoutPrefs={}, layoutSave=Promise.resolve();
+const pastels=['#c5dafa','#d7edc8','#ffe0b5','#e3d3f5','#f4d8ed','#fff1b3','#f8d0d0','#bcece7','#dce4ed','#e8e8e8','#f5d6ba','#cce6f4','#f0e5c8','#d6f0e7','#fbe4cd','#e4e0f7','#fff6d0','#f6dce0'];
+function updateLayoutAll(){
+ const values=Object.values(layoutPrefs),n=values.filter(v=>v.enabled).length;
+ $('layoutAll').checked=values.length>0&&n===values.length;
+ $('layoutAll').indeterminate=n>0&&n<values.length;
+ $('layoutToggle').textContent='Page-layout classes ('+n+'/'+values.length+') ▾';
+}
+function saveLayoutPreferences(){
+ const snapshot=JSON.parse(JSON.stringify(layoutPrefs));
+ layoutSave=layoutSave.catch(()=>{}).then(()=>api('layout-preferences',{},snapshot)).catch(e=>msg('layoutStatus','Preferences not saved: '+e.message,true));
+}
+function refreshLayout(){
+ updateLayoutAll();
+ const svg=$('paper').querySelector('svg');
+ if(svg&&documentData)renderLayoutBackgrounds(svg,documentData.layout,layoutPrefs);
+ saveLayoutPreferences();
+}
+function buildLayoutOptions(){
+ $('layoutClasses').replaceChildren();
+ for(const [name,value] of Object.entries(layoutPrefs)){
+  const row=text('div','','layoutOption'),label=text('label',''),cb=document.createElement('input');
+  cb.type='checkbox';cb.checked=value.enabled;cb.onchange=()=>{value.enabled=cb.checked;refreshLayout()};
+  label.append(cb,document.createTextNode(name==='mathml_expression'?'Maths':name.replaceAll('_',' ').replace(/^./,s=>s.toUpperCase())));
+  const swatch=text('span','','swatch');swatch.style.backgroundColor=value.color;
+  const chooser=text('button','','');chooser.type='button';chooser.append(swatch,document.createTextNode(' ▾'));chooser.setAttribute('aria-label','Select colour for '+name);chooser.setAttribute('aria-expanded','false');
+  const palette=text('div','','layoutPalette');palette.hidden=true;
+  chooser.onclick=()=>{palette.hidden=!palette.hidden;chooser.setAttribute('aria-expanded',String(!palette.hidden))};
+  for(const color of pastels){
+   const b=text('button','');b.type='button';b.style.backgroundColor=color;b.title=color;b.setAttribute('aria-label',color);
+   b.onclick=()=>{value.color=color;swatch.style.backgroundColor=color;palette.hidden=true;chooser.setAttribute('aria-expanded','false');refreshLayout()};
+   palette.append(b);
+  }
+  row.append(label,chooser);$('layoutClasses').append(row,palette);
+ }
+ updateLayoutAll();
+}
+$('layoutToggle').onclick=()=>{const open=$('layoutOptions').hidden;$('layoutOptions').hidden=!open;$('layoutToggle').setAttribute('aria-expanded',String(open))};
+$('layoutAll').onchange=()=>{for(const v of Object.values(layoutPrefs))v.enabled=$('layoutAll').checked;buildLayoutOptions();refreshLayout()};
+api('layout-preferences').then(p=>{layoutPrefs=p;buildLayoutOptions();if(documentData)renderDocument()}).catch(e=>msg('layoutStatus',e.message,true));
+
 function renderDocument(){
  if(!documentData)return;
  const d=documentData,p=d.page, glyphById=new Map(p.glyphs.map(g=>[g.id,g])),
@@ -303,6 +355,8 @@ function renderDocument(){
   if(g)editOccurrence(g);else if(u)ambiguous(u,(u.candidates||[]).map(id=>glyphById.get(id)).filter(Boolean));
   else inspectDocument({id:n.id,tag:n.tag,attributes:n.attributes});
  },$('originalOutlines').checked?null:{value:documentValue,select:editOccurrence,ambiguous});
+ renderLayoutBackgrounds(svg,d.layout,layoutPrefs);
+ msg('layoutStatus',d.layout?'Page layout available; rerun after relabel':'No current page layout; run dex page-layout');
  svg.setAttribute('width',p.width*Number($('docZoom').value)/100);
  svg.setAttribute('height',p.height*Number($('docZoom').value)/100);
  if($('docBoxes').checked){

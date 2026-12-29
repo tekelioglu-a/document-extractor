@@ -1,0 +1,213 @@
+DOCUMENT
+
+document
+    : metadata page+
+    ;
+
+metadata
+    : metadata_item*
+    ;
+
+metadata_item
+    : title
+    | author
+    | publisher
+    | publication_date
+    | identifier
+    | abstract
+    | keywords
+    | subject
+    | category
+    | language
+    | copyright
+    | source_identifier
+    | custom_metadata
+    ;
+
+author
+    : author_name institution* email*
+    ;
+
+author_name
+    : text
+    ;
+
+institution
+    : text
+    ;
+
+email
+    : text
+    ;
+	
+
+PAGE
+
+page
+    : header?
+      separator?
+      layout_region+
+      separator?
+      footnote_section?
+      separator?
+      footer?
+    ;
+
+header
+    : (text | page_number)*
+    ;
+
+footer
+    : (text | page_number)*
+    ;
+
+layout_region
+    : column+
+    ;
+
+column
+    : block*
+    ;
+
+block
+    : heading
+    | paragraph
+    | table
+    | figure
+    | list
+    | separator
+    ;
+
+
+HEADINGS, PARAGRAPHS AND TEXT
+
+heading
+    : heading_number? text_content+
+    ;
+
+paragraph
+    : text_content+
+    ;
+
+text_content
+    : text
+    | mathml_expression
+    | line_break
+    ;
+
+mathml_expression
+    : mathml_element
+    ;
+
+text
+    : text_element+
+    ;
+
+text_element
+    : glyph
+    | decorated_expression
+    ;
+
+decorated_expression
+    : msub
+    | msup
+    | msubsup
+    | mmultiscripts
+    | mover
+    | munder
+    | munderover
+    ;
+
+
+TABLES
+
+table
+    : table_title? table_row+ table_note?
+    ;
+
+table_title
+    : paragraph+
+    ;
+
+table_row
+    : table_cell+
+    ;
+
+table_cell
+    : block*
+    ;
+
+table_note
+    : paragraph+
+    ;
+	
+
+FIGURES AND SUBFIGURES
+
+figure
+    : subfigure+ figure_caption?
+    ;
+
+subfigure
+    : image subfigure_marker? figure_text_label*
+    ;
+
+subfigure_marker
+    : text
+    ;
+
+figure_text_label
+    : text coordinates
+    ;
+
+coordinates
+    : x y width height
+    ;
+
+figure_caption
+    : paragraph+
+    ;
+
+	
+LISTS
+
+list
+    : list_item+
+    ;
+
+list_item
+    : item_marker block+
+    ;
+
+item_marker
+    : bullet
+    | number
+    | letter+
+    | symbol+
+    ;
+	
+
+FOOTNOTES
+
+footnote_section
+    : footnote+
+    ;
+
+footnote
+    : footnote_marker block+
+    ;
+
+footnote_marker
+    : number
+    | letter+
+    | symbol+
+    ;
+	
+
+OTHER
+
+separator
+    : horizontal_bar
+    | whitespace
+    ;
+

@@ -5,11 +5,12 @@ Project: Local LLM — scientific document extraction
 Repository: [tekelioglu-a/document-extractor](https://github.com/tekelioglu-a/document-extractor)  
 Date: 29 December 2026
 
-This manual describes the recognised-character review build of v0.1
-(`dex_v0.1_Recognised_Glyph_Review_Source.zip`). The original development
-history and previously reported benchmarks are retained separately from current
-functionality. Review now runs through one localhost server. The physical JSON
-is authoritative; no duplicate per-page HTML is generated.
+This manual describes the v0.1 page-layout development build. Version 0.1
+is deliberately unchanged. The original development history and previously
+reported benchmarks are retained separately from current functionality.
+Review runs through one localhost server. Physical JSON remains authoritative;
+the new derived `page-layout.json` is not a replacement for it. No duplicate
+per-page HTML is generated.
 
 ## Contents
 
@@ -72,8 +73,9 @@ model at query time rather than changing its trained weights.
 ### 1.2 Lessons from the discarded implementation
 
 The following are design requirements established during development. The
-semantic rules are retained for future implementation, not claimed as working
-features of v0.1.
+semantic rules are design requirements. The current implementation and its
+verified limitations are described in Sections 2 and 3; not every requirement
+is yet fully validated.
 
 - Separate the authoritative physical scene from character identity and semantic
   structure. Never alter the original page appearance merely because recognition
@@ -113,7 +115,7 @@ features of v0.1.
   rule, subject to sibling isolation and separate caption ownership.
 - Preserve nested left and right scripts using the agreed baseline displacement
   of 2% of the immediate parent font size, corroborated by geometry. A visible
-  font-size distinction is proportional to 1 point per 12 points. Hanging
+  font-size distinction is at least 2% of the larger representative body font size. Hanging
   indentation is a paragraph boundary cue, not a bibliography-specific
   classifier.
 - Keep figures as complete rendered images, with separate captions and editable
@@ -166,8 +168,12 @@ the standard glyph database resides at:
 ~/airesearch/glyphs/glyphs.sqlite3
 ```
 
-The configuration currently requires these four exact keys. Do not add
-undocumented settings or change the names without updating the parser. Set the
+The four existing keys remain required. A fifth, optional key, `reviewer`,
+contains `layout_classes`, a mapping from grammatical class name to
+`{"enabled": true, "color": "#d7edc8"}`. The distributed configuration
+contains all 22 class settings. Preserve your local paths when updating the
+configuration. The reviewer writes only its own preference values, retaining
+the existing settings. Do not add undocumented top-level settings. Set the
 appropriate `WSL` , input and output values before running on a native Linux
 computer.
 
@@ -207,6 +213,7 @@ combination without checking compatibility.
 | `-l LANGUAGE` | Requested language, e.g. en | Accepted by CLI; language filtering is not implemented by physical extraction |
 | `-s FONT_SOURCE` | Reference-font source | Used only with glyph-reference |
 | `-j WORKERS` | Positive worker limit | Used with run and glyph-reference; default is all available logical CPUs |
+| `--trace` | Recursive production trace | Only for page-layout; include recognition attempts, consumption and decisions in the sidecar |
 
 The source options are `linux` , `windows` , `all` or a directory path. When
 `-s` is omitted, `all` is selected. With `WSL: "Y"` , this searches Linux and
@@ -222,11 +229,50 @@ option.
 | `manifest` | Yes | Reuse or create the collection inventory |
 | `glyph-reference` | Yes | Build or incrementally update installed-font reference database |
 | `run` | Yes | Process manifest, extract physical data, associate glyphs, populate catalogue and index physical page byte ranges |
-| `glyph-review` | Yes | Unified document and glyph review interface |
+| `glyph-review` | Yes | Unified document, glyph and page-layout review interface |
+| `page-layout` | Yes (initial parser) | Recognise document structure from existing physical JSON |
 | `glyph-audit` | No | Planned audit of identified/unidentified document glyphs |
 | `relabel` | Yes | Apply stored corrections without repeating physical extraction |
 
 ### 2.5 Example invocations
+
+#### Page layout (new)
+
+After extraction and any desired relabel operation:
+
+```bash
+./dex run
+./dex page-layout
+./dex glyph-review
+```
+
+The layout command reads the registered physical documents in the selected
+output corpus (default_output, or `-o OUTPUT`). It does not run extraction,
+OCR, reference matching or the glyph catalogue builder. Without `-i` it
+processes every registered document in that corpus. Optionally specify the
+registered relative PDF path, a physical.json path, an output subdirectory, or
+an absolute original PDF path ending with the registered source path.
+
+```bash
+./dex page-layout -o /path/to/output
+./dex page-layout -o /path/to/output -i paper.pdf --trace
+```
+
+The command writes one `page-layout.json` beside each `physical.json`, using
+atomic replacement. It prints one completion line per processed document;
+errors are reported and cause a nonzero return code. The file contains the
+recognised grammar hierarchy, displayed-coordinate bounding boxes, original
+physical object IDs, MathML where recognised, and explicit unassigned IDs.
+The parser is currently serial. `-j` remains reserved for the pre-existing
+parallel operations.
+
+When a glyph correction is made, run `./dex relabel` then
+`./dex page-layout` to regenerate the logical structure. The reviewer ignores
+a sidecar whose physical size or modification stamp does not match the
+registered physical JSON. The live dictionary preview is not itself the
+parser input.
+
+
 
 Check the version and options:
 
@@ -447,29 +493,55 @@ that page. Only the requested page is sent to the browser. Navigation uses
 existing occurrences joined to dictionary decisions, without a new table.
 No offline review HTML, PDF reopening, OCR or external services are involved.
 
+### 2.9 Page-layout backgrounds in Document Review
+
+Open the existing reviewer and select Document Review. In the same page
+panel, use the **Page-layout classes** drop-down. Its **All** checkbox
+selects or clears all classes; a mixed selection is indicated by the
+indeterminate state. Each class has a separate visibility checkbox and
+expandable pastel colour palette. Select a colour to apply it immediately.
+The settings are saved through the authenticated localhost reviewer API
+in `dex.conf` and restored when the reviewer restarts.
+
+The backgrounds are drawn over the authoritative scene in a multiply-blended
+layer. Specific descendants are painted after their ancestors so nested
+backgrounds do not accumulate opacity. The layer does not capture mouse
+events; normal glyph selection, original outlines and glyph boxes remain
+available. With no current layout sidecar the existing physical review is
+still available. Preference-save errors are reported in the control area.
+
+The browser does not perform recognition and never edits the logical tree.
+The layout classification is currently a read-only diagnostic view.
+
 ## 3. Source code, data structures and development history
 
 ### 3.1 Source tree and module responsibilities
 
 ```text
-doc_extractor/
+document-extractor/
 ├── dex
 ├── dex.conf
+├── dex_manual.md
+├── grammar.txt
+├── params.json
 ├── requirements.txt
 ├── .gitignore
-├── development.md
-├── dex_manual.md
-├── README-glyph-review.md
-└── src/
-    ├── cli-check-tools.py
-    ├── cli-manifest.py
-    ├── cli-glyph-reference.py
-    ├── cli-glyph-review.py
-    ├── cli-glyph-relabel.py
-    ├── glyph-catalogue.py
-    ├── pdf2json.py
-    ├── review.html
-    └── scene.js
+├── src/
+│   ├── cli-check-tools.py
+│   ├── cli-manifest.py
+│   ├── cli-glyph-reference.py
+│   ├── cli-glyph-review.py
+│   ├── cli-glyph-relabel.py
+│   ├── glyph-catalogue.py
+│   ├── pdf2json.py
+│   ├── parser.py
+│   ├── parser_context.py
+│   ├── geometry.py
+│   ├── emitter.py
+│   ├── review.html
+│   └── scene.js
+└── tests/
+    └── test_page_layout.py
 
 glyphs/
 └── glyphs.sqlite3
@@ -698,6 +770,101 @@ by occurrence identity, retains original Unicode and geometry, and refreshes
 the byte index and file metadata. It never calls PDF extraction or generates
 HTML. An unchanged second invocation does not rewrite the document.
 Undo becomes effective in JSON after relabel.
+
+#### New recursive page-layout implementation
+
+| File | Responsibility |
+| --- | --- |
+| `grammar.txt` | Supplied human-readable document grammar; not read in normal parsing. |
+| `params.json` | Initial tolerances and all 22 protected operator definitions; validated and loaded once by page_layout(). |
+| `src/parser.py` | All document and maths productions and the CLI entry point. |
+| `src/parser_context.py` | ParserContext, physical ID ownership, nested scopes, transaction journal, production trace, grammatical combinators. |
+| `src/geometry.py` | Coordinate transforms, candidate baseline bands, bounds, distances, alignment support and shared gap expansion. |
+| `src/emitter.py` | Structural node construction, Presentation MathML serialization and atomic UTF-8 JSON output. |
+| `tests/test_page_layout.py` | Automated grammar correspondence and physical/structural regression fixtures. |
+
+The Python code implements the grammar directly, in recursive-descent style.
+All 38 named document nonterminals are represented by functions in parser.py;
+there is no separate maths parser. Terminal leaves use shared mechanisms.
+The mathematical serialization follows Presentation MathML conventions
+([W3C MathML 3](https://www.w3.org/TR/MathML3/chapter3.html)); recognition of
+positioned glyphs is separate from the standard. Grammar-production names
+including `list()` are retained; built-in list construction uses builtins.list
+where needed.
+
+`document()` calls metadata() and page() for the ordered physical pages.
+Metadata extracts the known fields and retains remaining fields as custom
+metadata. Page recognition reserves candidate margin text and footnotes,
+then calls layout_region(). Candidate recurring gutters between overlapping
+vertical bands identify column scopes. Full-width objects provide region
+boundaries. Column() repeatedly calls block(), which tries positive
+specialised matches before falling back to paragraph(). Paragraph() owns
+its continuation lines, using indentation, spacing, representative font
+and structural clues. It calls text_content(), which selects text and
+mathematical productions. Explicit and geometry-inferred word spaces are
+distinguished; inferred spaces have no original physical ID.
+
+Table() checks repeated horizontal anchors (left, right, centre, decimal),
+with monospace spacing evidence and optional Table title. Table row/cell
+scopes are established before recursive processing; continuation lines can
+remain in an existing cell. Figure() groups candidate graphical objects,
+then calls subfigure(), subfigure_marker(), figure_text_label(),
+coordinates() and figure_caption(). Images are represented by source object
+references and displayed scene-crop coordinates, not a separate PNG export.
+A list item owns its marker and recursively parsed blocks. Footnotes use
+the analogous scoped production. Headers, footers, headings, captions and
+notes use positive but currently heuristic evidence.
+
+Maths productions implemented include msub(), msup(), msubsup(),
+mmultiscripts(), mover(), munder(), munderover(), mrow(), mfrac(), msqrt(),
+mroot(), mtable(), mtr(), and mtd(). The script candidate routine compares
+the baseline of a joining glyph with its immediate parent and does not
+require decreasing font size. The registry protects limits and constraints
+and provides MathML operator attributes. Fenced arrays with repeated
+alignment can be recognised separately from document tables. Recognition
+of arbitrary maths, extensible delimiters, multiple tensor pairs, ambiguous
+equal-size left scripts, and operator operands remains incomplete.
+
+ParserContext converts native coordinates to displayed coordinates without
+changing the input. Its scope() prevents a child production from consuming
+IDs outside its parent-assigned scope; consume() rejects duplicate IDs.
+checkpoint(), commit(), rollback() and production() implement transactions
+with an undo journal. Failed alternatives restore consumption, and
+uncommitted node values are discarded. optional(), alternative(),
+zero_or_more(), one_or_more(), sequence() and terminal() implement reusable
+grammar operators. Repetition stops on a nullable no-progress production.
+Trace output records production entry/accept/reject and object consumption
+counts. The emitter only represents the committed nodes.
+
+Recognition parameters are in params.json. The three independent 2% values
+are the paragraph relative font-size distinction (denominator: larger
+font size), script baseline displacement (immediate parent size), and table
+alignment tolerance (local representative font size). The grouping factor
+is 3; geometry.gap_boundary() compares an external gap with the immediately
+preceding positive internal gap, while expand() grows a candidate in four
+directions subject to the supplied sibling scope. Other experimental
+relative geometry thresholds are documented by their descriptive keys in
+params.json. The registry stores literal symbols, Unicode sequences,
+canonical IDs, original status, family, aliases and ownership/MathML
+properties. No separate maths.json or layout.json exists.
+
+The initial parser calls page_layout() from the CLI. It obtains the
+registered document records from the existing catalogue, verifies the
+physical JSON revision, reads physical data, parses and validates the
+derived tree, checks the revision again, then atomically writes the sidecar.
+The physical input is not changed. Page nodes report all unassigned objects,
+including the subset of unassigned glyphs, and validate() rejects duplicate
+emitted IDs or object-count mismatch. These are integrity checks, not proof
+that a semantic assignment is correct.
+
+The reviewer uses registered_page() and layout_page() to supply the
+physical scene and current layout node together. A session-authenticated
+GET/POST layout-preferences endpoint serves and saves the class settings.
+The POST is validated, locked, and atomically updates dex.conf without
+changing the extraction paths. In review.html the All control, class
+checkboxes and expanding pastel palette control rendering; in scene.js
+renderLayoutBackgrounds() draws the non-interactive hierarchy in the same
+SVG. No independent layout recognition is performed in JavaScript.
 
 ### 3.2 Persistent SQLite database
 
@@ -1351,27 +1518,59 @@ No user's database was modified. No Git push.
 
 These are recorded build tests, not tests rerun during this manual revision.
 
-### 3.7 Source provenance and outstanding work
+### 3.7 Source provenance, current verification and outstanding work
 
-The starting archive was dex_v0.1_Relabel_Source.zip (SHA-256
-eb240b09aab7db6e1063c09ec2cea654e3bb0c39b59f0fdcb02c10fda2fa9fea).
-The unified build was developed from that inspected archive; the prior
-manual and development history were retained. No repository commit was
-made. See TEST_RESULTS.md for the current build verification and limitations.
+This page-layout development build started from GitHub main commit
+`d5f8c3b51b321340010787f9b12e61ec4d5a9fd7`. The exact supplied grammar was
+preserved in grammar.txt. The existing physical extraction and glyph database
+modules were not changed.
 
-For this revision, the attached older manual was compared with the manual
-bundled in `dex_v0.1_Recognised_Glyph_Review_Source.zip` (SHA-256
-`57387e770c8151556373b3d15d3e03e0dfa34e0e6ab43e6c5c4e0995f99df6ba` ). The
-bundled manual was used as the updated baseline. The source archive was opened
-and the current database schema, page-label overlay and SVG rendering code
-inspected directly. The latest build's recorded tests and the explanations of
-deferred relabel and glyph height were added. No fresh extraction, browser test,
-live database inspection or GitHub lookup was performed.
+Current automated tests:
 
-Reference matching, targeted OCR, glyph-audit, semantic layout, MathML
-reconstruction and RAG indexing remain to be developed. The application is a
-physical extraction and glyph-correction foundation, not yet a complete
-scientific semantic extractor.
+```bash
+python -m unittest discover -s tests -v
+python -m py_compile dex src/*.py
+```
+
+The 19 test methods pass, including two independently constructed PDFs
+through the real extractor and catalogue, and isolated fixtures for
+transaction rollback, sibling scopes, paragraph/list continuation,
+staggered columns, borderless and monospace tables, multiline cells,
+figure labels/markers/captions, equal-sized nested scripts, simultaneous
+left/right scripts, operator limits, fractions and fenced arrays.
+The reviewer HTTP API was separately exercised against a temporary real
+catalogue and configuration: current layout and physical scene in the
+same page response, authenticated preference save and restore, and
+preservation of existing settings all passed. The assembled reviewer script
+passes Node.js syntax checking. A live browser interaction test could not
+run because the local Chromium launcher points to a missing binary.
+
+Real-document smoke tests used the following seven selected pages of 6424.pdf,
+bullier04rivage.pdf and wallis96model.pdf, not document-specific production
+rules. No glyph IDs were unassigned; four graphical object IDs were
+unassigned on Bullier page 1.
+
+| Document | Pages | Glyphs | Unassigned glyphs | Unassigned graphics |
+| --- | --- | ---: | ---: | ---: |
+| 6424.pdf | 1, 2 | 7,553 | 0 | 0 |
+| bullier04rivage.pdf | 1, 3, 4 | 4,212 | 0 | 4 |
+| wallis96model.pdf | 1, 2 | 8,752 | 0 | 0 |
+| Total | 7 | 20,517 | 0 | 4 |
+
+ These tests
+check completion and ownership integrity, not exact semantic equivalence
+to a human annotation. Full-corpus and visual review are still required.
+
+This is an initial page-layout implementation, not a production-complete
+scientific extractor. In particular, general complex/mixed page layout,
+merged and nested table recognition, complete figure grouping, full
+Presentation MathML recognition and extensible delimiters, cross-page
+paragraphs, rotated/non-horizontal writing and fully reliable header/footer
+and footnote classification require further validation and development.
+Unassigned graphics remain visible in the physical scene and recorded in
+the sidecar. Final standalone HTML and RAG export are not implemented in
+this build. Reference-font matching, targeted OCR and glyph-audit also
+remain outstanding. The version stays v0.1.
 
 [link-1]: #1-purpose-operating-principles-and-intended-use
 [link-2]: #2-user-interface-and-operating-examples
