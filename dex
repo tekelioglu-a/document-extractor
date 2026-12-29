@@ -1,0 +1,34 @@
+#!/usr/bin/env python3
+"""Document extractor command-line interface."""
+
+import argparse
+from pathlib import Path
+from runpy import run_path
+
+VERSION = "0.1"
+COMMANDS = (
+    "check-tools", "glyph-reference", "manifest", "run",
+    "glyph-review", "glyph-audit", "relabel",
+)
+
+
+def main():
+    """Parse command-line arguments and report the selected function."""
+    parser = argparse.ArgumentParser(description="Document extractor")
+    parser.add_argument("command", choices=COMMANDS)
+    parser.add_argument("-v", action="version", version="Document Extractor Version " + VERSION)
+    parser.add_argument("-i", metavar="SOURCE", help="Input file or directory")
+    parser.add_argument("-o", metavar="OUTPUT", help="Output directory")
+    parser.add_argument("-l", metavar="LANGUAGE", help="Language (e.g. en)")
+    args = parser.parse_args()
+
+    # Print the version before dispatching any command.
+    print("Document Extractor Version " + VERSION, flush=True)
+    if args.command == "check-tools":
+        # Load the requested hyphenated filename without a custom importer.
+        return run_path(str(Path(__file__).resolve().parent / "src" / "cli-check-tools.py"))["check_tools"]()
+    print(args.command.replace("-", "_"))
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
