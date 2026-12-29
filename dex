@@ -27,6 +27,16 @@ def main():
     if args.command == "check-tools":
         # Load the requested hyphenated filename without a custom importer.
         return run_path(str(Path(__file__).resolve().parent / "src" / "cli-check-tools.py"))["check_tools"]()
+    if args.command in ("manifest", "run"):
+        if not args.i:
+            parser.error("-i SOURCE is required")
+        try:
+            # Both commands use the same manifest implementation.
+            run_path(str(Path(__file__).resolve().parent / "src" / "cli-manifest.py"))["manifest"](args.i)
+        except (OSError, ValueError, KeyError, TypeError) as error:
+            parser.error(str(error))
+        if args.command == "manifest":
+            return
     print(args.command.replace("-", "_"))
 
 
