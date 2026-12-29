@@ -113,14 +113,15 @@ def extract(source, output, manifest):
                     target.parent.mkdir(parents=True, exist_ok=True)
                     # Open the final filename directly: create or overwrite.
                     # No temporary file, rename or unlink on the mounted filesystem.
-                    # Close the complete JSON before the review reads it.
+                    # Generate each review from the same page record while streaming
+                    # JSON; no whole-document read or second extraction is needed.
                     with target.open('w', encoding='utf-8') as out:
                         out.write(json.dumps(data,ensure_ascii=False,default=encode)[:-1]+',"pages":[')
                         for i,page in enumerate(pool.map(page_data, ((str(path),i) for i in range(count)))):
                             if i: out.write(',')
                             json.dump(page,out,ensure_ascii=False,default=encode,allow_nan=False)
+                            write_review(target, data['source'], page, count, encode)
                         out.write(']}\n')
-                    write_review(target)
                     print(f'{row["file"]}: {monotonic()-start:.2f} s',flush=True)
                 except Exception as exc:
                     failures += 1
