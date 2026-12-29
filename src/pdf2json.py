@@ -16,10 +16,14 @@ Coordinates in native records are unrotated MuPDF points, top-left origin;
 rotation_matrix maps them to displayed page coordinates. Scene coordinates
 are already rotated. Font data is base64 where extractable. IDs are unique
 within each document. Native trace and SVG nodes do not always correspond
-one-to-one (e.g. Type 3 fonts, invisible text); no guessed links are stored.
+one-to-one (e.g. Type 3 fonts, invisible text); association records link only
+uniquely matched occurrences. Unicode source and raw candidate are separate.
 """
 import base64
 import json
+import math
+import unicodedata
+from collections import Counter, defaultdict
 import os
 import re
 import sys
@@ -28,7 +32,189 @@ from pathlib import Path
 from concurrent.futures import ProcessPoolExecutor
 from time import monotonic
 from xml.etree import ElementTree as ET
+from fontTools import agl
 import pymupdf as pdf
+
+
+def associate_glyphs(doc, page, glyphs, scene, font_records):
+    """Associate the text trace with the actual graphical glyph occurrences.
+
+    The PDF renderer emits reusable glyph definitions (outlines or Type 3
+    graphics) and positioned SVG uses. Its separate text trace provides font,
+    glyph ID, origin, bounding box, direction, size, style and decoded code.
+    Join these two descriptions of the SAME occurrence using glyph ID and
+    transformed origin, not letter recognition or neighbouring text. Keep
+    the original trace and the complete scene unchanged. The only distance
+    tolerance is for floating-point rounding, not for document layout.
+
+    Record a link only when the association is unique in both directions.
+    Preserve ambiguous candidates, unlinked graphics and unlinked text
+    (including invisible text, spaces and possible ligature continuations).
+    A graphical definition may itself contain several paths or images; the
+    whole definition is retained as one reusable occurrence. Do not assume
+    that an arbitrary drawing or an individual path is a character.
+
+    Extract available document Unicode separately from the physical link.
+    MuPDF's decoded code is evidence, not an independently verified mapping
+    or the original PDF content-stream character code. An opaque Type 3
+    encoding can return plausible but false Latin characters: retain those
+    candidates without assigning their identities. Do not guess a missing
+    Unicode value, font reference or association. No dictionary lookup, OCR,
+    typography reconstruction, layout grouping or formula parsing occurs here.
+
+    Args: doc and page are the open MuPDF objects; glyphs is the native trace
+        record list; scene is the visual JSON tree; font_records is the page
+        font resource list. Only additional glyph properties are written.
+    Returns: association records for visual glyph uses, including unmatched
+        and ambiguous ones, with references back to original scene nodes.
+    """
+    # Native trace positions are in unrotated coordinates; SVG is displayed.
+    # 0.001 point absorbs the renderer's decimal serialization roundoff.
+    tolerance = 0.001
+    rotation = page.rotation_matrix
+    positions = defaultdict(list)
+
+    def cell(x, y):
+        return math.floor(x / tolerance), math.floor(y / tolerance)
+
+    # Resolve trace font names against the page resources without mistaking
+    # a subset-prefix for the family name or inventing a font xref.
+    def name(font):
+        return re.sub(r'^[A-Z]{6}\+', '', font)
+
+    fonts = defaultdict(dict)
+    for record in font_records:
+        xref, _, kind, base = record[:4]
+        if xref:
+            cmap = doc.xref_get_key(xref, 'ToUnicode')[0] != 'null'
+            # Type 3 glyph IDs index the character procedures. Where the
+            # document gives a meaningful glyph name in Differences, accept
+            # a decoded value only when the Adobe name agrees with it.
+            named = {}
+            if kind == 'Type3' and not cmap:
+                _, differences = doc.xref_get_key(xref, 'Encoding/Differences')
+                index = None
+                for token in re.findall(r'/[^\s/\[\]]+|\d+', differences):
+                    if token.isdigit():
+                        index = int(token)
+                    elif index is not None:
+                        value = agl.toUnicode(token[1:])
+                        if value:
+                            named[index] = value
+                        index += 1
+            fonts[name(base)][xref] = (kind, cmap, named)
+
+    for g in glyphs:
+        g['font_xref_candidates'] = sorted(fonts[name(g['font'])])
+        g['font_xref'] = (g['font_xref_candidates'][0]
+                          if len(g['font_xref_candidates']) == 1 else None)
+        # Keep the raw integer code even when it cannot represent Unicode.
+        code = g['code']
+        candidate = chr(code) if 0 <= code <= 0x10ffff and not 0xd800 <= code <= 0xdfff else None
+        g['unicode_candidate'] = candidate
+        # Non-printing controls, private-use, replacement and unassigned
+        # codes are not identified characters. Ordinary spaces are valid.
+        usable = (candidate is not None and candidate != '\ufffd'
+                  and unicodedata.category(candidate) not in ('Cc', 'Cs', 'Co', 'Cn'))
+        evidence = fonts[name(g['font'])].values()
+        # If there is no ToUnicode for a Type 3 font, the raw decoded
+        # character may just be its numeric code. Leave it for recognition.
+        opaque = not evidence or any(
+            kind == 'Type3' and not cmap and named.get(g['glyph_id']) != candidate
+            for kind, cmap, named in evidence)
+        g['unicode'] = candidate if usable and not opaque else None
+        g['unicode_source'] = 'Document' if g['unicode'] is not None else 'Unidentified'
+        g['unicode_evidence'] = ('MuPDF decoded PDF character; not independently verified'
+                                 if g['unicode'] is not None else
+                                 'No reliable decoded character' if not usable else
+                                 'Font mapping not established')
+        g['association'] = 'unmatched'
+        g['visual_id'] = None
+        # Invisible text has no visible occurrence, and gid -1 is not a
+        # painted glyph ID (e.g. a continuation of a multi-character mapping).
+        if g['glyph_id'] < 0 or g['type'] == 3:
+            continue
+        x, y = pdf.Point(g['origin']) * rotation
+        if math.isfinite(x) and math.isfinite(y):
+            positions[g['glyph_id'], *cell(x, y)].append((g, x, y))
+
+    definitions, uses = {}, []
+
+    def walk(n, parent, definition=False):
+        a = n['attributes']
+        tag = n['tag'].split('}')[-1]
+        definition = definition or tag in ('defs', 'clipPath', 'mask', 'pattern', 'symbol')
+        if 'id' in a:
+            definitions[a['id']] = n['id']
+        # MuPDF emits SVG matrix transforms. Compose any ancestor matrices
+        # as well; unsupported transform syntax cannot yield a guessed link.
+        transform = parent
+        if 'transform' in a and parent is not None:
+            m = re.fullmatch(r'matrix\(([^()]*)\)', a['transform'])
+            try:
+                values = [float(v) for v in re.split(r'[\s,]+', m[1].strip())] if m else []
+                transform = pdf.Matrix(*values) * parent if len(values) == 6 and all(map(math.isfinite, values)) else None
+            except ValueError:
+                transform = None
+        href = a.get('{http://www.w3.org/1999/xlink}href', a.get('href', ''))
+        match = re.fullmatch(r'#(font_\d+)_(-?\d+)', href)
+        if tag == 'use' and not definition and (match or 'data-text' in a):
+            use = dict(scene_id=n['id'], definition=href[1:] if href.startswith('#') else None,
+                       definition_id=None, svg_font=match[1] if match else None,
+                       glyph_id=int(match[2]) if match else None, data_text=a.get('data-text'),
+                       origin=None, transform=None, glyph_id_ref=None, candidates=[])
+            if transform is not None:
+                try:
+                    # SVG use x/y is a local translation before its transform.
+                    placed = pdf.Matrix(1, 0, 0, 1, float(a.get('x', 0)), float(a.get('y', 0))) * transform
+                    x, y = pdf.Point(0, 0) * placed
+                    if math.isfinite(x) and math.isfinite(y):
+                        use.update(origin=[x, y], transform=list(placed))
+                        if match:
+                            ix, iy = cell(x, y)
+                            for i in range(ix-1, ix+2):
+                                for j in range(iy-1, iy+2):
+                                    for g, gx, gy in positions.get((use['glyph_id'], i, j), ()):
+                                        if abs(x-gx) <= tolerance and abs(y-gy) <= tolerance:
+                                            use['candidates'].append(g['id'])
+                except ValueError:
+                    pass
+            uses.append(use)
+        for child in n['children']:
+            walk(child, transform, definition)
+
+    walk(scene, pdf.Matrix(1, 0, 0, 1, 0, 0))
+    by_id = {g['id']: g for g in glyphs}
+    # Derive a page-local SVG-font-to-trace-font correspondence only from
+    # unambiguous positional evidence. It can resolve otherwise coincident
+    # glyphs of different fonts, but a conflicting correspondence cannot.
+    names = defaultdict(set)
+    for u in uses:
+        if len(u['candidates']) == 1:
+            names[u['svg_font']].add(by_id[u['candidates'][0]]['font'])
+    for u in uses:
+        known = names[u['svg_font']]
+        if len(known) == 1 and len(u['candidates']) > 1:
+            filtered = [gid for gid in u['candidates'] if by_id[gid]['font'] in known]
+            if filtered:
+                u['position_candidates'] = u['candidates']
+                u['candidates'] = filtered
+
+    # Both sides must be unique; no greedy matching of overlapping glyphs.
+    counts = Counter(gid for u in uses for gid in u['candidates'])
+    for u in uses:
+        u['definition_id'] = definitions.get(u['definition'])
+        candidates = u['candidates']
+        matched = len(candidates) == 1 and counts[candidates[0]] == 1 and u['definition_id'] is not None
+        u['association'] = 'matched' if matched else 'ambiguous' if candidates else 'unmatched'
+        if matched:
+            g = by_id[candidates[0]]
+            g.update(association='matched', visual_id=u['scene_id'])
+            u['glyph_id_ref'] = g['id']
+        else:
+            for gid in candidates:
+                by_id[gid]['association'] = 'ambiguous'
+    return uses
 
 
 def page_data(task):
@@ -59,13 +245,15 @@ def page_data(task):
             for code, gid, origin, bbox in span['chars']:
                 glyphs.append(dict(props, id=prefix+f'g{len(glyphs)+1}',
                                    code=code, glyph_id=gid, origin=origin, bbox=bbox))
+        font_records = p.get_fonts(full=True)
+        glyph_uses = associate_glyphs(doc, p, glyphs, scene, font_records)
         return dict(number=index+1, width=p.rect.width, height=p.rect.height,
                     rotation=p.rotation, rotation_matrix=list(p.rotation_matrix), scene=scene,
-                    glyphs=glyphs, operations=[dict(id=prefix+f'o{i}', kind=k, bbox=b)
+                    glyphs=glyphs, glyph_uses=glyph_uses, operations=[dict(id=prefix+f'o{i}', kind=k, bbox=b)
                     for i,(k,b) in enumerate(p.get_bboxlog())],
                     paths=[dict(d,id=prefix+f'v{i}') for i,d in enumerate(p.get_drawings(extended=True))],
                     images=[dict(d,id=prefix+f'i{i}') for i,d in enumerate(p.get_image_info(xrefs=True))],
-                    fonts=p.get_fonts(full=True))
+                    fonts=font_records)
 
 
 def encode(value):
