@@ -1,0 +1,214 @@
+"""Build a local reference inventory from Linux, Windows or a selected font directory.
+
+Database: glyphs.sqlite3 in the configured glyph directory.
+Font faces are identified by SHA-256 file fingerprint and collection index.
+Glyph records retain native outlines, glyph IDs, names and Unicode mappings;
+unmapped glyphs have NULL codepoints. Outlines use font units (Y upwards;
+Type 1 normalized to 1000 units/em). Samples counts stored glyph records.
+Empty outlines are valid for spaces. No recognition or OCR is performed.
+Only the parent process writes the database, one transaction per face.
+Previously imported faces are skipped. The final report is read-only.
+"""
+
+import hashlib
+import logging
+import os
+from concurrent.futures import ProcessPoolExecutor, wait, FIRST_COMPLETED
+import sqlite3
+import subprocess
+import sys
+from pathlib import Path
+from fontTools.ttLib import TTFont, TTCollection
+from fontTools import t1Lib, agl
+from fontTools.pens.transformPen import TransformPen
+from fontTools.pens.svgPathPen import SVGPathPen
+
+
+def discover(source, wsl):
+    """Return unique (absolute path, face index) pairs for the selected source."""
+    faces = set()
+    if source in ('linux', 'all'):
+        # Fontconfig supplies installed faces, including collection indices.
+        listing = subprocess.check_output(['fc-list', '-f', '%{file}\t%{index}\n'], text=True)
+        for line in listing.splitlines():
+            path, index = line.rsplit('\t', 1)
+            faces.add((str(Path(path).resolve()), int(index)))
+    if source == 'windows' and not wsl:
+        raise ValueError('Windows font source requires WSL=Y')
+    if source not in ('linux', 'all') or (source == 'all' and wsl):
+        root = Path('/mnt/c/Windows/Fonts' if source in ('windows', 'all') else source).expanduser()
+        if not root.is_dir():
+            raise ValueError(f'Font directory does not exist: {root}')
+        # Enumerate all faces of collections, not just their first font.
+        for path in sorted(root.rglob('*')):
+            if not path.is_file() or path.suffix.lower() not in ('.ttf', '.otf', '.ttc', '.otc', '.pfb', '.pfa'):
+                continue
+            try:
+                if path.suffix.lower() in ('.ttc', '.otc'):
+                    with TTCollection(path, lazy=True) as collection:
+                        count = len(collection.fonts)
+                else:
+                    count = 1
+                faces.update((str(path.resolve()), index) for index in range(count))
+            except Exception as error:
+                print(f'WARNING {path}: {error}', file=sys.stderr)
+    if not faces:
+        raise ValueError('No fonts found in selected source')
+    return sorted(faces)
+
+
+def read_face(path, index):
+    """Decode a font into common metadata and Unicode/outline records.
+
+    Type 1 names use Adobe Glyph List mappings; ambiguous multi-character
+    names and unmapped names are not assigned invented Unicode values.
+    Type 1 glyph IDs are CharStrings order indices, not sfnt glyph IDs.
+    Type 1 FontMatrix is applied to express outlines in 1000 units/em.
+    """
+    def records(glyphs, cmap, ids, matrix=None):
+        # One outline extraction mechanism for both font formats.
+        outlines = {}
+        # Preserve unmapped glyphs without assigning a Unicode character.
+        for name in glyphs:
+            pen = SVGPathPen(glyphs)
+            glyphs[name].draw(TransformPen(pen, matrix) if matrix else pen)
+            outlines[name] = pen.getCommands()
+        mapped = set(cmap.values())
+        return ([(cp, name, ids[name], outlines[name]) for cp, name in cmap.items()] +
+                [(None, name, ids[name], outlines[name]) for name in glyphs if name not in mapped])
+
+    if Path(path).suffix.lower() in ('.pfb', '.pfa'):
+        font = t1Lib.T1Font(path)
+        glyphs = font.getGlyphSet()
+        info = font['FontInfo']
+        cmap = {}
+        ambiguous = set()
+        for name in glyphs:
+            value = agl.toUnicode(name)
+            if len(value) == 1:
+                cp = ord(value)
+                if cp in cmap and cmap[cp] != name:
+                    ambiguous.add(cp)
+                cmap[cp] = name
+        for cp in ambiguous:
+            del cmap[cp]
+        matrix = tuple(value * 1000 for value in font['FontMatrix'])
+        return (info.get('FamilyName', font['FontName']), info.get('FullName', ''), 1000,
+                records(glyphs, cmap, {name: i for i, name in enumerate(glyphs)}, matrix))
+    with TTFont(path, fontNumber=index) as font:
+        cmap = font.getBestCmap() or {}
+        names = font['name']
+        return (names.getBestFamilyName() or Path(path).stem, names.getBestSubFamilyName() or '',
+                font['head'].unitsPerEm, records(font.getGlyphSet(), cmap, font.getReverseGlyphMap()))
+
+
+class TimestampFilter(logging.Filter):
+    """Suppress only the irrelevant low timestamp diagnostic."""
+    def filter(self, record):
+        return record.getMessage() not in (
+            "'created' timestamp seems very low; regarding as unix timestamp",
+            "'modified' timestamp seems very low; regarding as unix timestamp")
+
+
+def process_face(task):
+    """Decode one face in a worker; return errors to the central writer."""
+    path, index, digest = task
+    try:
+        return task, read_face(path, index), None
+    except Exception as error:
+        return task, None, str(error)
+
+
+def configure_worker():
+    """Install the diagnostic filter once per worker process."""
+    logging.getLogger('fontTools.ttLib.tables._h_e_a_d').addFilter(TimestampFilter())
+
+
+def parallel_faces(tasks, workers):
+    """Bound outstanding results to the worker count to limit memory usage."""
+    with ProcessPoolExecutor(max_workers=workers, initializer=configure_worker) as pool:
+        pending = set()
+        tasks = iter(tasks)
+        for _ in range(workers):
+            task = next(tasks, None)
+            if task is not None:
+                pending.add(pool.submit(process_face, task))
+        while pending:
+            done, pending = wait(pending, return_when=FIRST_COMPLETED)
+            for future in done:
+                yield future.result()
+                task = next(tasks, None)
+                if task is not None:
+                    pending.add(pool.submit(process_face, task))
+
+
+def glyph_reference(directory, source='all', wsl=False, workers=None):
+    """Import selected faces into directory and print their inventory; return status."""
+    try:
+        faces = discover(source, wsl)
+        workers = workers or len(os.sched_getaffinity(0))
+        directory = Path(directory)
+        directory.mkdir(parents=True, exist_ok=True)
+        database = directory / 'glyphs.sqlite3'
+        with sqlite3.connect(database) as db:
+            db.executescript('''
+                CREATE TABLE IF NOT EXISTS reference_faces (
+                    path TEXT, face_index INTEGER, family TEXT, style TEXT,
+                    fingerprint TEXT NOT NULL,
+                    units_per_em INTEGER, samples INTEGER,
+                    PRIMARY KEY(fingerprint, face_index));
+                CREATE TABLE IF NOT EXISTS reference_glyphs (
+                    fingerprint TEXT, face_index INTEGER, codepoint INTEGER,
+                    glyph_name TEXT, glyph_id INTEGER, outline TEXT,
+                    PRIMARY KEY(fingerprint, face_index, glyph_id, codepoint));
+            ''')
+            # Reject obsolete schemas explicitly; never delete a user's database.
+            if 'fingerprint' not in {row[1] for row in db.execute('PRAGMA table_info(reference_faces)')}:
+                raise ValueError('Old reference schema: back up glyphs.sqlite3 before creating a new database')
+            failures = imported = skipped = 0
+            known = set(db.execute('SELECT fingerprint, face_index FROM reference_faces'))
+            hashes = {}
+            tasks = []
+            for path, index in faces:
+                try:
+                    if path not in hashes:
+                        with open(path, 'rb') as stream:
+                            hashes[path] = hashlib.file_digest(stream, 'sha256').hexdigest()
+                    digest = hashes[path]
+                except OSError as error:
+                    failures += 1
+                    print(f'WARNING {path} [{index}]: {error}', file=sys.stderr)
+                    continue
+                if (digest, index) in known:
+                    skipped += 1
+                    continue
+                known.add((digest, index))
+                tasks.append((path, index, digest))
+            for (path, index, digest), result, error in parallel_faces(tasks, min(workers, max(1, len(tasks)))):
+                if error is not None:
+                    failures += 1
+                    print(f'WARNING {path} [{index}]: {error}', file=sys.stderr)
+                    continue
+                family, style, units, rows = result
+                if not any(row[0] is not None for row in rows):
+                    failures += 1
+                    print(f'WARNING {path} [{index}]: no unambiguous Unicode mappings', file=sys.stderr)
+                # Only the parent writes SQLite; each completed face is committed once.
+                with db:
+                    db.executemany('INSERT INTO reference_glyphs VALUES (?,?,?,?,?,?)',
+                        ((digest, index, *row) for row in rows))
+                    db.execute('INSERT INTO reference_faces VALUES (?,?,?,?,?,?,?)',
+                        (path, index, family, style, digest, units, len(rows)))
+                imported += 1
+        # Open the completed database read-only, equivalent to sqlite3 -readonly.
+        with sqlite3.connect(database.as_uri() + '?mode=ro', uri=True) as db:
+            rows = db.execute('SELECT family, samples, path FROM reference_faces').fetchall()
+        headers = ('family', 'samples', 'path')
+        widths = [max(len(h), *(len(str(row[i])) for row in rows)) if rows else len(h) for i, h in enumerate(headers)]
+        for row in [headers, tuple('-' * w for w in widths), *rows]:
+            print('  '.join(str(value).ljust(width) for value, width in zip(row, widths)).rstrip())
+        print(f'Imported {imported} font face(s); {skipped} skipped; {failures} warning(s).')
+        return int(not (imported or skipped))
+    except (OSError, ValueError, sqlite3.Error, subprocess.SubprocessError) as error:
+        print(f'ERROR glyph-reference: {error}', file=sys.stderr)
+        return 1
