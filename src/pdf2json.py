@@ -22,9 +22,9 @@ uniquely matched occurrences. Unicode source and raw candidate are separate.
 import base64
 import json
 import math
-import unicodedata
+from importlib import import_module
+catalogue = import_module("glyph-catalogue")
 from collections import Counter, defaultdict
-import os
 import re
 import sys
 import traceback
@@ -114,8 +114,7 @@ def associate_glyphs(doc, page, glyphs, scene, font_records):
         g['unicode_candidate'] = candidate
         # Non-printing controls, private-use, replacement and unassigned
         # codes are not identified characters. Ordinary spaces are valid.
-        usable = (candidate is not None and candidate != '\ufffd'
-                  and unicodedata.category(candidate) not in ('Cc', 'Cs', 'Co', 'Cn'))
+        usable = catalogue.valid_text(candidate)
         evidence = fonts[name(g['font'])].values()
         # If there is no ToUnicode for a Type 3 font, the raw decoded
         # character may just be its numeric code. Leave it for recognition.
@@ -123,7 +122,7 @@ def associate_glyphs(doc, page, glyphs, scene, font_records):
             kind == 'Type3' and not cmap and named.get(g['glyph_id']) != candidate
             for kind, cmap, named in evidence)
         g['unicode'] = candidate if usable and not opaque else None
-        g['unicode_source'] = 'Document' if g['unicode'] is not None else 'Unidentified'
+        g['unicode_source'] = 'From document' if g['unicode'] is not None else 'Unidentified'
         g['unicode_evidence'] = ('MuPDF decoded PDF character; not independently verified'
                                  if g['unicode'] is not None else
                                  'No reliable decoded character' if not usable else
@@ -265,14 +264,115 @@ def encode(value):
     raise TypeError(type(value).__name__)
 
 
-def extract(source, output, manifest):
+def document_directory(output, source):
+    """Preserve relative source directories and remove the PDF extension."""
+    return Path(output) / Path(source).with_suffix('')
+
+
+def read_document(path):
+    """Read the complete physical document for catalogue and relabel operations."""
+    return json.loads(Path(path).read_bytes())
+
+
+def check_document(document):
+    """Reject stale catalogue offsets before reading or updating a document."""
+    stat = Path(document['path']).stat()
+    if (stat.st_size, stat.st_mtime_ns) != (document['size'], document['stamp']):
+        raise ValueError('Physical JSON changed outside the catalogue; run dex run first')
+
+
+def write_document(path, header, pages, encoder=None):
+    """Write ordinary UTF-8 JSON; retain byte ranges of each page, not copies.
+
+    The pages iterable may come directly from extraction workers. Binary mode
+    gives real byte offsets even when glyphs contain multi-byte Unicode text.
+    """
+    offsets = []
+    with Path(path).open('wb') as out:
+        out.write((json.dumps(header, ensure_ascii=False, default=encoder, allow_nan=False)[:-1] + ',"pages":[\n').encode('utf-8'))
+        for page in pages:
+            if offsets:
+                out.write(b',\n')
+            payload = json.dumps(page, ensure_ascii=False, default=encoder, allow_nan=False).encode('utf-8')
+            offsets.append((page['number'], out.tell(), len(payload)))
+            out.write(payload)
+        out.write(b'\n]}\n')
+    return offsets
+
+
+def index_pages(path):
+    """One-time index of old physical JSON, using the JSON grammar, not HTML.
+
+    Decode top-level values and individual page objects; record actual UTF-8
+    byte lengths. This works with older compact JSON and arbitrary whitespace.
+    """
+    text = Path(path).read_bytes().decode('utf-8')
+    decoder = json.JSONDecoder()
+    pos = 0
+    byte = 0
+    def skip():
+        nonlocal pos, byte
+        while pos < len(text) and text[pos] in ' \t\r\n':
+            pos += 1
+            byte += 1
+    def token(expected):
+        nonlocal pos, byte
+        skip()
+        if text[pos:pos+1] != expected:
+            raise ValueError('Invalid physical JSON')
+        pos += 1
+        byte += 1
+    def value():
+        nonlocal pos, byte
+        skip()
+        start = byte
+        obj, end = decoder.raw_decode(text, pos)
+        byte += len(text[pos:end].encode('utf-8'))
+        pos = end
+        return obj, start, byte-start
+    token('{')
+    while True:
+        key, _, _ = value()
+        token(':')
+        if key == 'pages':
+            token('[')
+            offsets = []
+            skip()
+            while text[pos:pos+1] != ']':
+                page, start, length = value()
+                offsets.append((page['number'], start, length))
+                skip()
+                if text[pos:pos+1] != ',':
+                    break
+                token(',')
+            token(']')
+            return offsets
+        value()
+        token(',')
+
+
+def read_page(document, offset):
+    """Seek directly to one indexed physical page, checking file freshness."""
+    check_document(document)
+    number, start, length = offset
+    with Path(document['path']).open('rb') as stream:
+        stream.seek(start)
+        page = json.loads(stream.read(length))
+    check_document(document)
+    if page['number'] != number:
+        raise ValueError('Stale page index; run dex run first')
+    return page
+
+
+def extract(source, output, manifest, glyph_directory, workers):
     """Process manifest-owned PDFs, with page-level parallelism and direct output."""
     source, output = Path(source).resolve(), Path(output).resolve()
     root = source if source.is_dir() else source.parent
     if output == root or root in output.parents:
         raise ValueError('Output must be outside the source directory')
-    workers = len(os.sched_getaffinity(0)) if hasattr(os,'sched_getaffinity') else os.cpu_count() or 1
-    from json_browser import document_directory, write_review
+    database = catalogue.database_path(glyph_directory, create=True)
+    with catalogue.connect(database) as db:
+        db.executescript(catalogue.SCHEMA)
     failures = 0
     with ProcessPoolExecutor(max_workers=workers) as pool:
         for record in manifest['documents']:
@@ -299,17 +399,10 @@ def extract(source, output, manifest):
                         count = len(doc)
                     target = document_directory(output, row['file']) / 'physical.json'
                     target.parent.mkdir(parents=True, exist_ok=True)
-                    # Open the final filename directly: create or overwrite.
-                    # No temporary file, rename or unlink on the mounted filesystem.
-                    # Generate each review from the same page record while streaming
-                    # JSON; no whole-document read or second extraction is needed.
-                    with target.open('w', encoding='utf-8') as out:
-                        out.write(json.dumps(data,ensure_ascii=False,default=encode)[:-1]+',"pages":[')
-                        for i,page in enumerate(pool.map(page_data, ((str(path),i) for i in range(count)))):
-                            if i: out.write(',')
-                            json.dump(page,out,ensure_ascii=False,default=encode,allow_nan=False)
-                            write_review(target, data['source'], page, count, encode)
-                        out.write(']}\n')
+                    # Stream one physical copy, then register its page byte ranges.
+                    offsets = write_document(target, data, pool.map(page_data, ((str(path), i) for i in range(count))), encode)
+                    with catalogue.connect(database) as db:
+                        catalogue.catalogue_document(db, target.resolve(), offsets)
                     print(f'{row["file"]}: {monotonic()-start:.2f} s',flush=True)
                 except Exception as exc:
                     failures += 1

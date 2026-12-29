@@ -10,9 +10,9 @@ Only the parent process writes the database, one transaction per face.
 Previously imported faces are skipped. The final report is read-only.
 """
 
+from importlib import import_module
 import hashlib
 import logging
-import os
 from concurrent.futures import ProcessPoolExecutor, wait, FIRST_COMPLETED
 import sqlite3
 import subprocess
@@ -142,31 +142,20 @@ def parallel_faces(tasks, workers):
                     pending.add(pool.submit(process_face, task))
 
 
-def glyph_reference(directory, source='all', wsl=False, workers=None):
+def glyph_reference(directory, source, wsl, workers):
     """Import selected faces into directory and print their inventory; return status."""
     try:
         faces = discover(source, wsl)
-        workers = workers or len(os.sched_getaffinity(0))
-        directory = Path(directory)
-        directory.mkdir(parents=True, exist_ok=True)
-        database = directory / 'glyphs.sqlite3'
-        with sqlite3.connect(database) as db:
-            db.executescript('''
-                CREATE TABLE IF NOT EXISTS reference_faces (
-                    path TEXT, face_index INTEGER, family TEXT, style TEXT,
-                    fingerprint TEXT NOT NULL,
-                    units_per_em INTEGER, samples INTEGER,
-                    PRIMARY KEY(fingerprint, face_index));
-                CREATE TABLE IF NOT EXISTS reference_glyphs (
-                    fingerprint TEXT, face_index INTEGER, codepoint INTEGER,
-                    glyph_name TEXT, glyph_id INTEGER, outline TEXT,
-                    PRIMARY KEY(fingerprint, face_index, glyph_id, codepoint));
-            ''')
+        catalogue = import_module('glyph-catalogue')
+        database = catalogue.database_path(directory, create=True)
+        with catalogue.connect(database) as db:
+            db.executescript(catalogue.REFERENCE_SCHEMA)
+            # Reference tables are maintained in the catalogue module.
             # Reject obsolete schemas explicitly; never delete a user's database.
             if 'fingerprint' not in {row[1] for row in db.execute('PRAGMA table_info(reference_faces)')}:
                 raise ValueError('Old reference schema: back up glyphs.sqlite3 before creating a new database')
             failures = imported = skipped = 0
-            known = set(db.execute('SELECT fingerprint, face_index FROM reference_faces'))
+            known = {tuple(row) for row in db.execute('SELECT fingerprint, face_index FROM reference_faces')}
             hashes = {}
             tasks = []
             for path, index in faces:

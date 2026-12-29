@@ -1,0 +1,1378 @@
+# DEX — Document Extractor v0.1
+
+**Purpose, operating manual and source-code reference**  
+Project: Local LLM — scientific document extraction  
+Repository: [tekelioglu-a/document-extractor](https://github.com/tekelioglu-a/document-extractor)  
+Date: 29 December 2026
+
+This manual describes the recognised-character review build of v0.1
+(`dex_v0.1_Recognised_Glyph_Review_Source.zip`). The original development
+history and previously reported benchmarks are retained separately from current
+functionality. Review now runs through one localhost server. The physical JSON
+is authoritative; no duplicate per-page HTML is generated.
+
+## Contents
+
+1. [Purpose, operating principles and intended use][link-1]
+2. [User interface and operating examples][link-2]
+3. [Source code, data structures and development history][link-3]
+
+## 1. Purpose, operating principles and intended use
+
+### 1.1 Purpose and fundamental principles
+
+DEX is being developed to convert a collection of scientific documents into a
+reliable, machine-readable representation suitable for subsequent
+retrieval-augmented generation (RAG) with local language models, including Qwen3
+under Ollama. Ultimately it must preserve the author's prose, mathematics,
+typography, figures, tables, captions, reading order and bibliographic metadata.
+
+The present implementation deliberately does **not** attempt to accomplish all
+these tasks in one operation. We restarted the project after the earlier
+extractor became difficult to maintain and repeatedly introduced regressions
+during layout and formula reconstruction. The new architecture separates the
+physical representation of a PDF from its semantic interpretation.
+
+The governing principles are:
+
+- Keep the code short, readable and extensively commented where the purpose or
+  algorithm is not obvious.
+- Implement each rule in one authoritative place. Do not duplicate layout,
+  recognition or rendering decisions in independent code paths.
+- Use the PDF renderer's own representation of the page rather than
+  reconstructing the visual page from a transcription or OCR output.
+- Retain the original glyph shapes, graphical objects, geometry and
+  transformation information before attempting to identify characters.
+- Use information supplied by the document itself before consulting reference
+  fonts or calling OCR.
+- Avoid running OCR repeatedly for identical glyphs. Persist validated
+  identities so that future processing can reuse them.
+- Do not invent characters, formula structures or document-specific corrections.
+  Uncertainty must remain visible.
+- Apply general rules to all documents, not rules specific to one benchmark
+  paper.
+- Use all available logical CPU processors where possible; use the GPU when
+  appropriate in the future recognition stages.
+- Keep physical extraction, glyph recognition, document layout and semantic
+  parsing separate, without competing interpretations of the same page.
+
+
+An important consequence is that a page can already be reproduced visually even
+when the Unicode identity of some of its glyphs is unknown. This is expected: a
+PDF viewer needs the shape of a character to paint it, while a language model
+needs its textual meaning.
+
+DEX is intended for a private local research system, particularly a collection
+of books and scientific papers on neural networks. It sits between the NSF
+connector (or an ordinary filesystem collection) and the future segmentation,
+embedding, indexing and retrieval stages. It is not itself a language model, a
+model-training system or a vector database. RAG supplies relevant passages to a
+model at query time rather than changing its trained weights.
+
+### 1.2 Lessons from the discarded implementation
+
+The following are design requirements established during development. The
+semantic rules are retained for future implementation, not claimed as working
+features of v0.1.
+
+- Separate the authoritative physical scene from character identity and semantic
+  structure. Never alter the original page appearance merely because recognition
+  changes.
+- Keep a single implementation of each rule, one shared renderer, one recursive
+  parsing mechanism and one authoritative hierarchy. Avoid redundant fallback
+  algorithms and unapproved architectural changes. Keep code compact and explain
+  non-obvious decisions in comments and function documentation.
+- Use document evidence first, then persistent identifications and
+  reference-font matching, then targeted OCR where needed. Do not make manual
+  approval of every glyph or document mandatory. Distinguish glyph identity from
+  typography and mathematical position.
+- Catalogue glyphs during document processing, not when opening an editor.
+  Persist corrections and occurrence references; load contextual samples on
+  demand. Relabel separately without re-extracting PDFs or repeating OCR.
+- Preserve document ownership and isolate siblings absolutely: no grouping
+  across pages, columns, layout regions, subfigures or other sibling scopes.
+  Establish immediate child scopes before recursively processing them.
+  Reconsider incorrect boundaries at the parent level rather than merging across
+  siblings.
+- For horizontal writing, establish horizontal groups before competing vertical
+  groups, preserving structurally evidenced mathematical ownership. Protect
+  nested scripts, fractions, limits and operands before finalising paragraph
+  boundaries. Do not impose arbitrary limits on expression length, nesting depth
+  or number of components.
+- Treat paragraphs as the default text structure. Use geometry, alignment,
+  indentation, baseline, font and spacing evidence; do not infer mathematics
+  merely from Greek letters, unknown glyphs, centring or non-English text.
+  Displayed mathematics belongs within paragraph content, not an independent
+  formula block.
+- The agreed three-times-gap rule compares an external gap with the immediately
+  preceding internal gap, not an average. It is intended to preserve connected
+  regions. For horizontal mathematical expressions, a large internal gap alone
+  does not end the expression; positive evidence of resumed prose or a scope
+  boundary is needed. Vertical formula expansion may stop at the threefold gap
+  or confirmed prose. Figures and tables retain the threefold-gap or margin
+  rule, subject to sibling isolation and separate caption ownership.
+- Preserve nested left and right scripts using the agreed baseline displacement
+  of 2% of the immediate parent font size, corroborated by geometry. A visible
+  font-size distinction is proportional to 1 point per 12 points. Hanging
+  indentation is a paragraph boundary cue, not a bibliography-specific
+  classifier.
+- Keep figures as complete rendered images, with separate captions and editable
+  image-relative labels; avoid duplicating labels as ordinary prose. Keep
+  tables, merged cells and notes structurally intact. Distinguish extensible
+  delimiter components from complete characters and assemble them generically.
+  Use Presentation MathML for mathematical structure, not document-table markup
+  for matrices.
+- Test on independent documents as well as stress-test papers. Document-specific
+  expectations belong in regression tests, never production recognition rules.
+  Preserve previous successes, report failures, and distinguish measured
+  association rates from semantic accuracy.
+
+## 2. User interface and operating examples
+
+### 2.1 Configuration
+
+The current file is a UTF-8 JSON object located beside the executable:
+
+```json
+{
+    "WSL": "Y",
+    "glyph_directory": "../glyphs",
+    "default_input": "/mnt/c/QtProjects/NSFTest/samples",
+    "default_output": "/mnt/c/QtProjects/NSFTest/output"
+}
+```
+
+| Parameter | Meaning |
+| --- | --- |
+| `WSL` | Use `"Y"` when running under Windows Subsystem for Linux and Windows fonts are to be available. Use `"N"` on ordinary Linux. |
+| `glyph_directory` | Directory for the persistent SQLite database `glyphs.sqlite3`. The default is the sibling directory of the code directory. |
+| `default_input` | Source directory used when `-i` is omitted. |
+| `default_output` | Output directory used when `-o` is omitted. |
+
+Relative configuration paths are resolved relative to the directory containing
+`dex.conf` , not relative to an arbitrary working directory. Home-directory
+expansion with `~` is supported. Explicit command-line paths retain their
+conventional working-directory semantics.
+
+For example, when DEX is installed in:
+
+```text
+~/airesearch/doc_extractor/
+```
+
+the standard glyph database resides at:
+
+```text
+~/airesearch/glyphs/glyphs.sqlite3
+```
+
+The configuration currently requires these four exact keys. Do not add
+undocumented settings or change the names without updating the parser. Set the
+appropriate `WSL` , input and output values before running on a native Linux
+computer.
+
+### 2.2 Preparation
+
+From the project directory, activate the existing correctly installed Python
+environment:
+
+```bash
+cd ~/airesearch/doc_extractor
+source .math_venv/bin/activate
+which python
+python -m pip --version
+./dex check-tools
+```
+
+If setting up a new environment, install the required system programs using the
+operating-system package manager and the Python packages into that environment.
+The repository's `requirements.txt` records the established environment,
+including some dependencies intended for later OCR work. It is not a minimal
+list of dependencies required for physical extraction alone. The report does not
+assume the pinned environment can be recreated on every Python/platform
+combination without checking compatibility.
+
+### 2.3 Options
+
+```text
+./dex COMMAND [OPTIONS]
+```
+
+| Option | Meaning | Current behaviour |
+| --- | --- | --- |
+| `-h` | Show usage/help | Implemented |
+| `-v` | Display version | Prints Document Extractor Version 0.1 |
+| `-i SOURCE` | Input file or directory | Overrides default_input |
+| `-o OUTPUT` | Output directory | Overrides default_output |
+| `-l LANGUAGE` | Requested language, e.g. en | Accepted by CLI; language filtering is not implemented by physical extraction |
+| `-s FONT_SOURCE` | Reference-font source | Used only with glyph-reference |
+| `-j WORKERS` | Positive worker limit | Used with run and glyph-reference; default is all available logical CPUs |
+
+The source options are `linux` , `windows` , `all` or a directory path. When
+`-s` is omitted, `all` is selected. With `WSL: "Y"` , this searches Linux and
+Windows fonts; with `WSL: "N"` , it searches Linux fonts. Explicit `-s windows`
+requires WSL to be enabled. The earlier name `win11` is no longer the command
+option.
+
+### 2.4 Commands
+
+| Command | Implemented? | Purpose |
+| --- | --- | --- |
+| `check-tools` | Yes | Check libraries, tools, CPU availability and local Ollama models |
+| `manifest` | Yes | Reuse or create the collection inventory |
+| `glyph-reference` | Yes | Build or incrementally update installed-font reference database |
+| `run` | Yes | Process manifest, extract physical data, associate glyphs, populate catalogue and index physical page byte ranges |
+| `glyph-review` | Yes | Unified document and glyph review interface |
+| `glyph-audit` | No | Planned audit of identified/unidentified document glyphs |
+| `relabel` | Yes | Apply stored corrections without repeating physical extraction |
+
+### 2.5 Example invocations
+
+Check the version and options:
+
+```bash
+./dex -v
+./dex -h
+./dex check-tools
+```
+
+Generate or reuse a manifest, using the configured defaults or an explicit
+directory:
+
+```bash
+./dex manifest
+./dex manifest -i /mnt/c/QtProjects/NSFTest/samples
+```
+
+Populate the persistent font-reference database using all available font
+sources:
+
+```bash
+./dex glyph-reference
+```
+
+Other examples:
+
+```bash
+./dex glyph-reference -s linux
+./dex glyph-reference -s windows
+./dex glyph-reference -s all -j 2
+./dex glyph-reference -s /path/to/extra/fonts
+```
+
+The final read-only inventory can also be requested directly:
+
+```bash
+sqlite3 -readonly -header -column ~/airesearch/glyphs/glyphs.sqlite3 "
+SELECT family, samples, path
+FROM reference_faces;"
+```
+
+Run extraction on all PDFs owned by the manifest:
+
+```bash
+./dex run
+```
+
+Or specify the directories explicitly:
+
+```bash
+./dex run \
+    -i /mnt/c/QtProjects/NSFTest/samples \
+    -o /mnt/c/QtProjects/NSFTest/output
+```
+
+Process a single PDF:
+
+```bash
+./dex run \
+    -i /mnt/c/QtProjects/NSFTest/samples/6424.pdf \
+    -o /mnt/c/QtProjects/NSFTest/output
+```
+
+For single-PDF input, the manifest of its parent directory is used and
+processing is restricted to the specified PDF. If an existing manifest does not
+contain that PDF, it is not selected; the manifest is not silently rewritten.
+
+Review existing registered documents:
+```bash
+./dex glyph-review -o /mnt/c/QtProjects/NSFTest/output
+```
+Open http://127.0.0.1:8765/. The old json-browser command is removed.
+Old registered physical JSON gets its page index on first access. Physical
+JSON predating glyph association must be regenerated using run.
+
+### 2.6 Output and overwrite policy
+
+```text
+output/
+├── 6424/physical.json
+├── abdi.primer/physical.json
+└── bullier04rivage/physical.json
+```
+The JSON is written directly, using binary UTF-8 to obtain exact byte offsets.
+Output must be outside the source directory. The page byte ranges are stored
+in SQLite, not duplicated as page HTML. Older HTML files remain on disk, but
+are no longer used or regenerated. An interrupted direct write can leave
+incomplete JSON; rerun the document if that happens. Do not run extraction
+and relabel concurrently.
+
+### 2.7 Interactive glyph reviewer
+
+
+Activate your existing virtual environment, then extract the documents if
+they have not already been catalogued in the persistent glyph database:
+
+```bash
+./dex run
+./dex glyph-review
+```
+
+The configured `default_input`, `default_output` and `glyph_directory` in
+`dex.conf` are used. You can select an alternative extraction directory:
+
+```bash
+./dex glyph-review -o /mnt/c/QtProjects/NSFTest/output
+```
+
+Open **http://127.0.0.1:8765/** in Firefox while the command is running.
+Stop the editor with Ctrl+C in the terminal. Do not delete the glyph database.
+If necessary, update physical JSON by running DEX; older physical JSON
+without the glyph-association records needs to be updated first.
+
+#### Review controls
+
+- **From document**: a Unicode value was obtained from the PDF's decoded text
+  and recorded by physical extraction. It can be corrected.
+- **Unidentified**: no reliable decoded Unicode identity was recorded, or the
+  reviewer explicitly marked the identity unknown. Assign a character to save
+  it.
+- **Human verified**: the reviewer explicitly saved or approved the identity.
+
+Use Exact character to search for a specific character, or the general search
+to find Unicode names, font names, IDs and status. Click a row to view its
+original glyph and source examples. Each source example uses the original
+physical JSON scene, not a newly OCR-processed image. The Uses count is the
+number of recorded occurrences in the selected output corpus.
+
+The left panel supports individual replacement drafts, selected batch
+corrections, shared-character assignment, approvals and independent bold/italic
+changes. The right panel supports Latin, Greek, maths, logic, quotations,
+apostrophes, primes, combining marks, delimiter components and ligatures.
+Undo restores a previous saved decision. Revision checks prevent stale browser
+tabs from overwriting newer edits. Approval of correctly mapped glyphs is not
+required; review only those needing correction.
+
+
+The catalogue columns are Select, Original, Current, Name, New character,
+Status, Uses, Stored style and Font. The left panel is the catalogue; the right
+panel provides character palettes and contextual evidence. Select a row to
+inspect the original shape and examples from its source pages. Use the
+exact-character filter to distinguish visually similar symbols, such as Latin v
+and Greek ν, or ∥ and ‖. Select multiple rows to approve correct mappings
+together or assign a shared character where justified. A ligature may map to a
+sequence such as fi; a delimiter component is not necessarily a complete
+bracket. Bold and italic are independent of Unicode identity.
+
+#### Example: correct a misidentified character
+
+1. Start `./dex glyph-review` and open [localhost:8765](http://127.0.0.1:8765/).
+2. Find the suspect glyph, inspect its original shape and contextual examples,
+   and select the appropriate Unicode character from the palette.
+3. Save the correction. SQLite is updated immediately; physical JSON is not
+   rewritten.
+4. Stop the server with Ctrl+C, then run `./dex relabel`.
+5. Inspect the affected document pages. The original visual scene must remain
+   unchanged. If the correction was mistaken, undo it in the reviewer and run
+   relabel again.
+
+Relabel applies stored Unicode and typography corrections to registered
+occurrences, updates physical JSON and refreshes its page byte offsets and
+registry metadata. No HTML is generated. It does not reopen PDFs, scan the
+manifest or perform OCR. Repeated relabel without new changes should not rewrite
+files. Use the same output corpus for extraction, review and relabel.
+
+The Source examples section displays up to three samples at a time. Previous
+examples and Next examples traverse additional occurrences.
+
+### 2.8 Document review
+
+Choose Document Review in the same localhost interface. The default rendering
+uses recognised Unicode from the extracted physical JSON plus a read-only
+preview of current dictionary decisions. Unknown identities appear as red
+question marks; the original graphic outlines are not substituted for them.
+Select Original outlines only when you need to compare the visual evidence.
+Images and non-text graphical elements are retained by the common scene
+renderer. Browser fonts approximate original typefaces; the recorded
+placement and rotation remain authoritative. For Type 3 fonts the visible
+ink bounds are used because nominal trace sizes can be misleading. See Section
+3.3.1 for the distinction between nominal size and visible height.
+
+Page navigation is grouped on one line: Pages dropdown, Page Index
+(multi-column),
+Previous Page, Next Page. The next line reads Unresolved Glyphs, Previous Glyph,
+Next Glyph. It navigates only unresolved occurrences, including across pages.
+Unavailable links remain visible in legible grey. Counters distinguish
+registered
+occurrences and unique unresolved identities. Click any glyph to open its exact
+dictionary entry. If the graphical association is ambiguous, select one of the
+candidate identities instead of silently guessing. The clicked occurrence is
+the first contextual sample. Return to document restores page, zoom, scroll
+position and selection. A dictionary correction is visible in the preview when
+returning; only relabel writes the effective labels to physical.json.
+
+#### 2.8.1 Immediate feedback versus batch relabel
+
+| Operation | SQLite dictionary | physical.json |
+| --- | --- | --- |
+| Save or approve a glyph correction | Updated immediately | Unchanged |
+| Undo a correction | Updated immediately | Unchanged |
+| Return to document review | Current labels read for display | Unchanged |
+| Run `./dex relabel` after stopping the reviewer | Saved decisions read | Changed documents rewritten and page offsets refreshed |
+
+The server's `registered_page()` returns the stored page plus
+occurrence-to-identity mappings and current dictionary labels. The renderer's
+`effectiveGlyph()` prefers those labels over the saved JSON Unicode. This is a
+display overlay, not a physical JSON write. Unresolved navigation also uses the
+current dictionary, so correcting one identity can remove many occurrences from
+navigation immediately. No PDF extraction or OCR is repeated. To check this
+independently, compare
+`sha256sum /mnt/c/QtProjects/NSFTest/output/6424/physical.json` before and after
+a correction and then after relabel. The first two hashes should match; the
+third changes if effective labels in that document change.
+
+Both modes share the same API page reader and scene.js renderer.
+A page byte offset in glyph_pages allows the server to seek directly to
+that page. Only the requested page is sent to the browser. Navigation uses
+existing occurrences joined to dictionary decisions, without a new table.
+No offline review HTML, PDF reopening, OCR or external services are involved.
+
+## 3. Source code, data structures and development history
+
+### 3.1 Source tree and module responsibilities
+
+```text
+doc_extractor/
+├── dex
+├── dex.conf
+├── requirements.txt
+├── .gitignore
+├── development.md
+├── dex_manual.md
+├── README-glyph-review.md
+└── src/
+    ├── cli-check-tools.py
+    ├── cli-manifest.py
+    ├── cli-glyph-reference.py
+    ├── cli-glyph-review.py
+    ├── cli-glyph-relabel.py
+    ├── glyph-catalogue.py
+    ├── pdf2json.py
+    ├── review.html
+    └── scene.js
+
+glyphs/
+└── glyphs.sqlite3
+```
+The database and virtual environment remain outside the distributed source.
+Hyphenated modules are loaded through importlib.import_module().
+
+#### 3.1.1 `dex` — main program
+
+The entry point implements `main()` , which interprets the command line and
+loads the shared configuration. Input and output paths can be overridden on the
+command line. It invokes the appropriate implementation module instead of
+containing the extraction and font methods itself.
+
+Both the manifest command and run command call the same `manifest()`
+implementation. When `run` is selected, the returned manifest is passed to
+`pdf2json.extract()` . The entry point determines worker count and resolves the
+import path once.
+
+The glyph-review command opens the unified review server; relabel applies stored
+decisions. Glyph-audit remains pending.
+
+#### 3.1.2 `src/cli-check-tools.py` — environment inspection
+
+The `check_tools()` function checks actual Python imports, not merely the
+existence of modules. At present it checks PyMuPDF, pypdf, NumPy, Pillow,
+FontTools, CuPy and pix2tex. CuPy and pix2tex are treated as optional by this
+check. It also checks the executable paths of `pdftops` , `tesseract` and
+`ollama` ; `pdftops` is treated as required by the current diagnostic.
+
+CPU availability is taken from the process affinity where supported. CuPy is
+queried for CUDA devices if it imports successfully. The command runs
+`ollama list` to report locally installed models, with a timeout, rather than
+downloading or running a model.
+
+The tools reserved for future conversion or recognition are not necessarily used
+by physical extraction. At this stage, PyMuPDF and FontTools perform the actual
+PDF/character-shape work; the OCR programs and GPU are not needed to generate
+physical JSON.
+
+#### 3.1.3 `src/cli-manifest.py` — collection inventory
+
+The module starts with a detailed description of its purpose and of the
+compatible manifest format. Both JSON forms describe the same information.
+
+The hierarchy is:
+
+- A database or source-collection record, including source type, identifiers and
+  export metadata.
+- A set of document records identified by replica ID and universal document ID.
+- Document metadata, such as Subject, Authors, Institutions, Publishers,
+  DatePublished, Keywords, Abstract, Categories, Review Status and Rating.
+- Child collections for body text, images, HTML, DXL and attachments.
+- Issue records and summary counters.
+
+For ordinary filesystem documents, each regular file becomes a document record
+with one attachment. The generated replica and document identifiers are
+deterministic local values, not genuine Lotus Notes IDs. Unknown bibliographic
+fields are null. File paths are relative to the source root. The generation
+process excludes the top-level manifest files themselves and skips
+symbolic/non-regular files.
+
+Important functions:
+
+- `manifest()`: shared entry point; chooses reuse or generation.
+- `generate()`: recursively inventories regular source files.
+- `validate()` : checks complete/unlimited export markers, ownership, IDs,
+  relative-path safety, duplicates, child indices and counters.
+- `counts()`: calculates the checkable summary counters from the records.
+- `from_jsonl()` and `to_jsonl()` : convert between record-oriented and
+  hierarchical representations without losing the defined document
+  relationships.
+- `identity()` and `require()`: shared identity and validation helpers.
+
+If both manifest files exist, their reconstructed trees must agree. If an
+existing manifest is invalid, the application reports an error rather than
+silently replacing it. Reusing a manifest does not rescan or hash the actual
+source bytes, and it does not automatically discover later additions to the
+source directory. To create a fresh inventory after deliberately changing a
+filesystem collection, first back up or move both existing manifest files. An
+authoritative NSF connector export should not be discarded merely to avoid a
+validation error.
+
+The manifest can describe non-PDF attachments. Physical extraction in the
+current release only processes exported PDF attachments; legacy office, HTML or
+text extraction will need separate modules.
+
+#### 3.1.4 `src/cli-glyph-reference.py` — reference-font inventory
+
+This module builds a permanent reference library of known character shapes from
+available operating-system fonts.
+
+Main functions:
+
+- `discover()` : identifies font files and collection face indices. Linux
+  discovery uses Fontconfig's `fc-list` . Windows discovery uses
+  `/mnt/c/Windows/Fonts` when enabled. A selected directory is traversed
+  recursively.
+- `read_face()` : reads each font face. Standard sfnt fonts use FontTools'
+  `TTFont` ; PostScript Type 1 fonts use `t1Lib` . It reads available family,
+  style and character mappings and extracts native outlines with `SVGPathPen` .
+- `process_face()` : worker function that returns the parsed font or its error
+  to the parent.
+- `configure_worker()` / `TimestampFilter` : suppress only the known irrelevant
+  low-timestamp diagnostics.
+- `parallel_faces()` : schedules bounded outstanding worker tasks so that
+  completed results can be written without keeping every font in memory.
+- `glyph_reference()` : creates or opens the database, computes fingerprints,
+  skips known faces, dispatches new font work, commits the results and prints a
+  read-only inventory.
+
+No OCR is performed while importing fonts. Where a font supplies an unambiguous
+Unicode mapping, we retain it. Unmapped glyphs, including some symbol-font
+glyphs, are retained with a null codepoint. This preserves useful shape data
+without inventing an identity. TrueType/OpenType outlines are retained in font
+units; Type 1 FontMatrix is applied to normalize their units to 1,000 units per
+em.
+
+Font style information is retained per face, so bold, italic, bold italic and
+other forms can later contribute to typography recognition independently of
+character identity. If a font uses a glyph name that is not a known Unicode
+name, the importer does not simply treat that name as a character.
+
+The following persistent tables currently exist in the new database schema:
+
+| Table | Key fields and contents |
+| --- | --- |
+| `reference_faces` | SHA-256 fingerprint, face index, source path, family, style, units per em, sample count |
+| `reference_glyphs` | Fingerprint, face index, Unicode codepoint or null, glyph name, glyph ID, outline |
+
+The identity of an imported face is the fingerprint together with its face
+index. Different files with the same family name are not automatically assumed
+identical. Duplicate imports of identical faces are skipped. A single glyph can
+have more than one encoded Unicode mapping; therefore the sample count is a
+count of stored records, not necessarily of distinct visible shapes.
+
+The final inventory is read from SQLite using a read-only connection and
+corresponds to:
+
+```sql
+SELECT family, samples, path
+FROM reference_faces;
+```
+
+The reference tables are now accompanied by the document glyph catalogue
+described below. Neither Tesseract nor GLM-OCR reads this database directly.
+DEX's future recognition stage will be responsible for consulting it.
+
+#### 3.1.5 `src/pdf2json.py` — physical extraction and glyph association
+
+This module opens a PDF using MuPDF and extracts the physical objects that were
+used to reproduce the pages. It is intentionally independent of the RAG document
+grammar, paragraph recognition and formula recognition.
+
+Its principal functions are:
+
+- `extract(source, output, manifest, …)` : selects exported PDF attachments,
+  checks safe source paths, opens each readable PDF, extracts metadata/font
+  resources, creates the destination directory, starts page work, writes
+  physical JSON and records its page byte offsets. It reports one elapsed-time
+  line for a successfully completed document and reports exceptions on failure.
+- `page_data(task)` : opens an independent PDF handle in a worker, extracts one
+  physical page and calls `associate_glyphs()` .
+- `associate_glyphs(doc, page, glyphs, scene, font_records)` : connects native
+  glyph trace records to their rendered graphic counterparts and retains
+  available Unicode evidence. Its detailed algorithm is described in Section
+  3.4.
+- `encode(value)` : serializes binary font data and MuPDF geometry into
+  JSON-compatible forms.
+
+The extraction uses multiple process workers for pages. The parent writes the
+final page records in the original order. The worker count is determined
+centrally by dex. Each worker independently opens the PDF instead of sharing a
+PDF handle across workers. The -j option controls both the font importer and
+extraction.
+
+Important MuPDF calls and their purpose:
+
+| API | Purpose |
+| --- | --- |
+| `get_svg_image(text_as_path=True)` | Obtain the page's SVG scene with text represented as graphical glyph shapes |
+| `get_texttrace()` | Obtain native glyph traces with candidate character codes, glyph IDs, origins, bounding boxes and span properties |
+| `get_bboxlog()` | Record native paint operations and bounding boxes |
+| `get_drawings(extended=True)` | Extract native vector geometry and drawing properties |
+| `get_image_info(xrefs=True)` | Record image occurrences and available image references |
+| `get_fonts(full=True)` | Inventory font resources used on pages |
+| `extract_font()` | Obtain extractable font data for document-level font records |
+| `rotation_matrix` | Transform native unrotated page coordinates into displayed coordinates |
+
+The SVG scene is the authoritative visual tree. Instead of replacing a character
+with similar-looking HTML text, we preserve the graphical definition that the
+PDF renderer used. This is why a Greek symbol or a custom mathematical glyph can
+be displayed before we know what Unicode character it represents.
+
+#### 3.1.6 Physical JSON access in pdf2json.py
+
+- document_directory(): maps a source PDF path to the output folder.
+- write_document(): shared JSON writer used by run and relabel. Writes
+  binary UTF-8, records page number, starting byte offset and byte length.
+- read_document(): reads full JSON for catalogue and relabel operations.
+- index_pages(): one-time legacy JSON indexing using the JSON decoder.
+- check_document(): verifies registered size and nanosecond timestamp.
+- read_page(): seeks directly to a single indexed page and verifies freshness.
+
+#### 3.1.7 Catalogue and unified review
+
+- glyph-catalogue.py: owns both table schemas, dictionary path selection,
+  Unicode validity, identity hashing, preview collection, occurrence
+  registration, page ranges, edit validation, batch writes and undo history.
+  The stable content identity still scopes opaque font glyphs; registration
+  identity also includes the absolute physical JSON path. Thus extracting
+  the same PDF into a second directory does not delete the first entry.
+- cli-glyph-review.py: HTTP server on loopback port 8765; routes document
+  selection, page retrieval, glyph queries, examples, save and undo.
+  The same registered_page function loads the selected page for both modes.
+  It checks registered paths and does not scan the source collection.
+- review.html: both review modes, all character palettes and correction
+  controls. Up to three context samples, with additional example navigation.
+- scene.js: common SVG construction, page rendering, coordinate conversion
+  and highlighting. Uses unique SVG definition prefixes to avoid collisions.
+
+#### 3.1.8 cli-glyph-relabel.py
+
+Reads registered JSON and the dictionary, applies current saved corrections
+by occurrence identity, retains original Unicode and geometry, and refreshes
+the byte index and file metadata. It never calls PDF extraction or generates
+HTML. An unchanged second invocation does not rewrite the document.
+Undo becomes effective in JSON after relabel.
+
+### 3.2 Persistent SQLite database
+
+The seven application tables have the following responsibilities. The schema and
+visual evidence storage have been checked against the recognised-character
+review source.
+
+| Table | Columns and purpose |
+| --- | --- |
+| `reference_faces` | `path`, `face_index`, `family`, `style`, `fingerprint`, `units_per_em`, `samples`: imported font faces |
+| `reference_glyphs` | `fingerprint`, `face_index`, `codepoint`, `glyph_name`, `glyph_id`, `outline`: reference glyph mappings and SVG outlines |
+| `document_glyphs` | `id`, `scope`, `font`, `gid`, `original`, `char`, `status`, `bold`, `italic`, `preview`, `evidence`, `revision`: persistent document glyph identity and editable labels |
+| `glyph_documents` | `id`, `path`, `source`, `size`, `stamp`: registered physical documents and file metadata |
+| `glyph_occurrences` | `doc`, `page`, `occurrence`, `glyph`, `visual`, `bbox`: locations and graphical references for each occurrence |
+| `glyph_pages` | `doc`, `page`, `offset`, `length`: UTF-8 byte range of an individual physical page |
+| `glyph_history` | `id`, `batch`, `glyph`, `at`, `before`, `after`, `undone`: saved decisions and Undo history |
+
+Reference faces are keyed by fingerprint and face index. Reference glyphs add
+glyph ID and codepoint. Document identities are keyed by a hash of scope, glyph
+ID and original mapping; occurrences by document, page and occurrence ID.
+History uses a numeric ID. Occurrence and history indexes accelerate lookup by
+glyph. A glyph can have many occurrences, and a document can contain many glyph
+identities. Uses is calculated from occurrences, not stored as an independent
+counter. Contextual samples refer to existing physical page data rather than
+storing entire page images in SQLite. Old identities may remain without active
+occurrences to preserve correction history.
+
+Inspect the live schema without changing it:
+
+```bash
+sqlite3 -readonly ../glyphs/glyphs.sqlite3 ".schema"
+```
+
+#### 3.2.1 Database location and ownership
+
+The persistent SQLite file is `~/airesearch/glyphs/glyphs.sqlite3` with the
+default configuration. It is outside the application source directory.
+`glyph-reference` maintains the two reference tables; `run` populates the
+document catalogue; `glyph-review` maintains editable identities and history;
+`relabel` applies decisions to extracted documents. The reviewer does not scan
+the collection on startup.
+
+#### 3.2.2 Field-by-field reference
+
+| Table | Field | Meaning |
+| --- | --- | --- |
+| reference_faces | path | Original reference font file path |
+| | face_index | Face index within the font file |
+| | family, style | Font family and style names |
+| | fingerprint | SHA-256 fingerprint of font file |
+| | units_per_em | Font coordinate scale |
+| | samples | Number of imported glyph records |
+| reference_glyphs | fingerprint, face_index | Reference face identity |
+| | codepoint | Unicode integer, or NULL if not established |
+| | glyph_name, glyph_id | Internal font name and numeric glyph ID |
+| | outline | SVG path commands in font coordinates |
+| document_glyphs | id | SHA-256 identity of scope, gid and original mapping |
+| | scope | Embedded font fingerprint or conservative document-local scope |
+| | font, gid | Original font name and glyph ID |
+| | original | Original accepted document Unicode mapping, possibly NULL |
+| | char | Current editable Unicode mapping or sequence |
+| | status | From document, Unidentified or Human verified |
+| | bold, italic | Independent style flags; NULL means unknown |
+| | preview | JSON containing original SVG glyph definition and dependencies, or NULL |
+| | evidence | JSON containing candidate, evidence and association fields |
+| | revision | Edit revision counter |
+| glyph_documents | id | Registration hash of stable content identity and absolute path (legacy rows retain their old IDs until re-extraction) |
+| | path | Unique absolute physical.json path |
+| | source | Source-relative PDF filename |
+| | size, stamp | JSON byte size and modification time in nanoseconds |
+| glyph_occurrences | doc | Registered document identity |
+| | page | Physical page number |
+| | occurrence | Native glyph occurrence ID |
+| | glyph | Persistent document glyph identity |
+| | visual | Associated scene node ID, possibly NULL |
+| | bbox | JSON bounding box in native page coordinates |
+| glyph_pages | doc, page | Registered document and physical page number |
+| | offset, length | Byte offset and byte length in physical.json |
+| glyph_history | id | Integer history record ID |
+| | batch | Shared identifier for a saved batch |
+| | glyph | Affected glyph identity |
+| | at | Modification timestamp |
+| | before, after | JSON snapshots of editable character, status and style |
+| | undone | Undo marker |
+
+The schema declares no foreign-key constraints; the relationships are maintained
+by application code. Explicit indexes are
+`glyph_occurrences_identity(glyph,doc,page)` and
+`glyph_history_identity(glyph,id)` .
+
+#### 3.2.3 Where visual hints and evidence images are stored
+
+There are three distinct kinds of evidence. **The isolated glyph preview is
+stored in SQLite; contextual page samples are reconstructed on demand from
+existing extraction files.**
+
+| Evidence | Storage | Representation |
+| --- | --- | --- |
+| Reference glyph shape | reference_glyphs.outline | SVG path commands |
+| Original document glyph shape | document_glyphs.preview | JSON SVG definition, referenced definitions, definition name, linear transform, fill and stroke |
+| Identification evidence | document_glyphs.evidence | JSON candidate, evidence and association; not a screenshot |
+| Context location | glyph_occurrences and glyph_documents | Document path, page, occurrence ID, visual ID and bounding box |
+| Full original page | physical.json, pages[].scene | Hierarchical SVG scene, including embedded image data where applicable |
+| Page byte index | glyph_pages | Offsets and lengths only; no copied JSON |
+| Displayed context crop | Browser at review time | SVG reconstructed from the page scene, with selected occurrence indicated |
+
+`glyph-catalogue preview()` collects the actual glyph definition and its local
+SVG definition dependencies. It stores the first four transform coefficients
+(without page translation), the definition name, fill and stroke. It returns no
+preview if a suitable graphical definition or transform is unavailable. A later
+matched occurrence can supply a previously missing preview. This is not a
+separate PNG/JPEG screenshot library; SVG definitions can themselves contain
+image data.
+
+#### 3.2.4 Context retrieval and rendering
+
+```text
+document_glyphs.id
+  -> glyph_occurrences.glyph
+    -> glyph_documents.id and path
+      -> glyph_pages byte offset and length
+        -> physical.json (one page via seek)
+          -> scene.js / review.html
+```
+
+The registered_page() server function obtains the requested indexed page
+and maps its trace IDs to dictionary identities. The browser uses the same
+loadPage() and renderPage() functions for document pages and glyph contexts.
+Concurrent requests for the same page share one pending request. The
+glyph context is composed from the original scene by adjusting its SVG
+viewBox and highlighting the selected bounds; the full page is available.
+Three samples are selected from distinct documents first, then additional
+pages, then individual occurrences. No screenshots are stored.
+
+#### 3.2.5 Persistence, backups and inspection
+
+The database is not a self-contained archive of contextual visual evidence.
+Retain both glyphs.sqlite3 and the extracted document directories if the
+original context must remain available. Old HTML is never read. Deleting
+physical.json prevents contextual review. Individual stored previews, identities
+and correction history remain in SQLite. Restoring or regenerating extraction
+data may require refreshing catalogue paths and metadata. Do not delete the
+database merely to refresh extraction results.
+
+Inspect counts and preview availability without modifying the database:
+
+```bash
+sqlite3 -readonly -header -column ../glyphs/glyphs.sqlite3 "
+SELECT 'reference_faces' AS table_name, COUNT(*) AS records FROM reference_faces
+UNION ALL SELECT 'reference_glyphs', COUNT(*) FROM reference_glyphs
+UNION ALL SELECT 'document_glyphs', COUNT(*) FROM document_glyphs
+UNION ALL SELECT 'glyph_documents', COUNT(*) FROM glyph_documents
+UNION ALL SELECT 'glyph_occurrences', COUNT(*) FROM glyph_occurrences
+UNION ALL SELECT 'glyph_history', COUNT(*) FROM glyph_history
+UNION ALL SELECT 'glyph_pages', COUNT(*) FROM glyph_pages;"
+
+sqlite3 -readonly -header -column ../glyphs/glyphs.sqlite3 "
+SELECT COUNT(*) AS identities, COUNT(preview) AS with_preview,
+       COALESCE(SUM(length(CAST(preview AS BLOB))),0) AS preview_bytes
+FROM document_glyphs;"
+```
+
+Source verification: recognised-character review archive, including the schema
+in `src/glyph-catalogue.py` . Earlier isolated database tests are historical.
+The live user database was not inspected.
+
+### 3.3 Physical JSON representation
+
+The current `physical.json` is a UTF-8 JSON object with these principal members:
+
+| Field | Meaning |
+| --- | --- |
+| `format` | Identifies the physical DEX format, `dex-physical` |
+| `source` | Source-relative PDF path |
+| `metadata` | Metadata read from the PDF |
+| `source_metadata` | Metadata supplied through the owning manifest document record |
+| `fonts` | Font-resource records keyed by PDF cross-reference ID, with extractable font data |
+| `pages` | Ordered array of physical pages |
+
+Each page records its number, width, height, rotation and rotation matrix,
+together with the ordered `scene` , `glyphs` , `glyph_uses` (new package),
+native paint operations, vector paths, images and font resources.
+
+The SVG is stored as a hierarchical tree of nodes with IDs, tag names,
+attributes, text and ordered children. Definitions, glyph outlines, placement
+transforms, image data and graphical grouping are retained by this
+representation. Binary data is encoded as Base64 where required for
+serialization.
+
+This SVG tree is not the scientific document grammar. At this point it describes
+what the renderer painted, rather than identifying paragraphs, tables, captions,
+equations or their intended semantic connections.
+
+Native records use unrotated MuPDF page coordinates in points, with a top-left
+origin. The SVG uses displayed page coordinates. The stored page rotation matrix
+connects the two coordinate spaces. The underlying renderer still supplies
+glyphs and positions even where a character identity is unknown.
+
+#### 3.3.1 Nominal font size versus actual graphical height
+
+The native `size` field preserves MuPDF's reported nominal font size, not
+necessarily the visible ink height. In particular, Type 3 bitmap fonts may
+report a nominal size of 0.1 pt while their transformed glyph shapes occupy
+several points. The original native `bbox` , scene definition and composed
+`glyph_uses` transform are retained. There is no separate persisted
+actual-ink-height field for each glyph in this build.
+
+In `scene.js` , `recognisedScene()` measures the original SVG use with
+`getBBox()` before replacing it with Unicode text. It transforms the four
+corners into displayed page coordinates and retains the resulting bounds in the
+browser's `glyphInkBounds` map. For Type 3 or unassociated graphical uses,
+replacement text sizing uses the measured local ink bounds and the
+transformation, rather than blindly using the nominal trace size. The
+replacement font metrics are approximate; they are not a new authoritative
+physical measurement stored in JSON. If SVG measurement is unavailable, the
+renderer has limited fallback information. Persisting explicit transformed ink
+bounds during extraction was proposed but is not implemented in this package.
+
+### 3.4 Glyph association algorithm
+
+#### 3.4.1 What problem does it solve?
+
+A glyph is a graphical form used to represent a character or group of
+characters. Its Unicode identity is a separate piece of information. For
+example, a PDF may draw a lower-case Greek nu without storing a reliable Unicode
+mapping to U+03BD.
+
+A page's visual scene may contain a reusable glyph definition and numerous
+references to that definition, each painted with its own affine transformation.
+Independently, MuPDF produces a text trace containing glyph IDs, positions and
+character-code candidates.
+
+Neither representation alone provides everything required for our future
+recognition pipeline:
+
+- The visual definition tells us what a glyph looks like and how it is placed.
+- The text trace provides the native font and character-code evidence, as well
+  as the origin, bounding box, direction, paint sequence and available span
+  properties.
+- The font resource table describes the font objects used by the PDF.
+
+Glyph association joins these records where the correspondence is uniquely
+supported. It is **not OCR** and does not change the shape that is rendered. It
+creates the necessary bridge between the page's visual representation and its
+future Unicode representation.
+
+#### 3.4.2 Algorithm implemented in `associate_glyphs()`
+
+The documented function is invoked once by `page_data()` after both the SVG
+scene and native text trace are available.
+
+**Step 1 — Collect the font evidence.**  
+For each native font resource, the function records the corresponding PDF
+cross-reference ID (xref), font kind and whether a ToUnicode entry is present.
+It strips the conventional six-capital-letter subset prefix from font names when
+comparing them, rather than treating every subset prefix as part of the family
+name. Candidate xrefs are retained. A single `font_xref` is assigned only when
+the resource correspondence is unique.
+
+A glyph ID has meaning within its font; glyph ID 37 in one font does not prove
+that glyph ID 37 in another font represents the same character.
+
+**Step 2 — Preserve the native trace and code candidate.**  
+Each trace record retains its original renderer properties and receives a unique
+occurrence ID for the document. The existing numeric `code` returned by MuPDF is
+retained. A valid Unicode scalar is also represented as a character candidate,
+separately from the accepted `unicode` field.
+
+The code returned by `get_texttrace()` is a decoded candidate. It is not
+necessarily the original character code from a PDF content stream. The current
+code does not reconstruct that original code separately.
+
+**Step 3 — Examine available Unicode evidence.**  
+The association function assigns the source label **From document** when its
+checks allow the decoded Unicode value to be retained. Replacement characters,
+invalid scalars, private-use characters and unsuitable control or unassigned
+characters are not accepted as identified characters.
+
+Opaque Type 3 fonts deserve special treatment. Some such fonts return apparently
+valid Latin characters even though the underlying font encoding uses arbitrary
+names for its graphical shapes. Without a suitable ToUnicode entry, the current
+function checks any meaningful Encoding/Differences names using FontTools' Adobe
+Glyph List and accepts a decoded value only where the relevant name agrees. If
+the evidence is insufficient, it retains the candidate but leaves the identity
+**Unidentified**.
+
+This is deliberately conservative. Even a value classified From document is not
+independently certified correct: a PDF may contain a wrong Unicode mapping, and
+the presence of a ToUnicode entry is not a proof that every individual mapping
+was decoded correctly.
+
+**Step 4 — Create a spatial lookup index.**  
+For each eligible native glyph, transform its origin into displayed page
+coordinates using the PDF's rotation matrix. Index the occurrence by glyph ID
+and a small coordinate cell. The current rounding tolerance is 0.001 PDF point,
+used to absorb numerical serialization roundoff. It is not a paragraph-gap rule
+or a formula-distance heuristic.
+
+Native invisible text and records without a painted glyph ID are retained, but
+are not forced into visible graphical matches.
+
+**Step 5 — Traverse the SVG scene recursively.**  
+The function walks the scene tree, collecting reusable graphical definitions and
+painted glyph-use references. Definitions inside non-painted definition scopes
+(such as reusable definitions, clipping paths and masks) are not counted as
+separate painted occurrences. Visible references to their contents are
+considered where applicable.
+
+A glyph definition can itself contain multiple paths or images. The whole
+reference is preserved. The function does not mistake each stroke of an
+integral, each part of a Type 3 glyph, or an unrelated arbitrary graphical line
+for an independent character.
+
+The applicable SVG matrix transforms from ancestor and local nodes are composed.
+Any x/y placement of a glyph use is included in the transform. Unsupported or
+unreliable transform information is not replaced with a guessed position.
+
+**Step 6 — Match occurrence candidates.**  
+Compare the displayed origin and glyph ID of a visible graphical use with the
+native trace lookup. Candidate origins must agree within the rounding tolerance.
+The search uses the neighbouring coordinate cells rather than comparing every
+glyph with every graphical reference on the page.
+
+Unambiguous matches can establish a page-local correspondence between the
+renderer's SVG font reference and a trace font name. Where that correspondence
+is consistent, it can narrow coincident matches involving different font names.
+The original positional candidates are retained when narrowed.
+
+**Step 7 — Require uniqueness in both directions.**  
+A definitive match is stored only if:
+
+1. There is exactly one eligible candidate trace record for that graphical use.
+2. The trace occurrence is not also a candidate for another graphical use.
+3. The referenced graphical definition is present.
+
+If these conditions are not satisfied, the association is marked ambiguous or
+unmatched. Overlapping draws of the same glyph at exactly the same location are
+a typical reason why a forced one-to-one link would be unjustified.
+
+**Step 8 — Record the result, without replacing the visual scene.**  
+The JSON stage retains the original trace fields and graphical definitions and
+adds fields describing the association, candidates and Unicode evidence. The
+JSON browser uses those fields for inspection. A change to a Unicode candidate
+does not alter the original physical scene; recognised-character review displays
+the updated interpretation.
+
+#### 3.4.3 Important fields
+
+Additional fields on native glyph trace records include:
+
+| Field | Meaning |
+| --- | --- |
+| `font_xref_candidates` | Possible matching PDF font-resource IDs |
+| `font_xref` | Unique font-resource ID, or null |
+| `unicode_candidate` | MuPDF's decoded candidate represented as a Unicode character, where valid |
+| `unicode` | Retained Unicode identity, or null when not established |
+| `unicode_source` | From document or Unidentified |
+| `unicode_evidence` | Explanation of the evidence or the remaining uncertainty |
+| `association` | matched, ambiguous or unmatched |
+| `visual_id` | ID of the matched graphical-use scene node, or null |
+
+The page's new `glyph_uses` records retain the scene node and
+reference-definition identifiers, SVG font token, recorded glyph ID, displayed
+origin, composed transform, original data-text hint, candidate trace IDs,
+association status and matched native occurrence ID (`glyph_id_ref`, when
+unique).
+
+The two association directions are complementary. A trace record can lead to its
+graphical-use record, and that graphical record can lead back to the trace. The
+graphical definition itself is already present in the SVG scene; its outline is
+not duplicated for every occurrence.
+
+#### 3.4.4 Example: a Greek character without a reliable mapping
+
+Suppose the PDF uses a particular graphical definition for Greek nu in 500
+places. The renderer has the graphical shape, and every occurrence has a
+placement transform. If the association is unambiguous, the function links the
+corresponding native glyph traces to those graphical occurrences, even if their
+Unicode identities remain unknown.
+
+When the future recognition stage establishes that the relevant glyph identity
+is nu (U+03BD), that conclusion can be reused for the other matching occurrences
+rather than sending 500 independent copies to OCR. The original-outline view and
+contextual evidence still show the original shape; default document review
+instead shows the current identified Unicode or a red question mark.
+
+There is an important distinction here: the current association code establishes
+occurrence-level links. The subsequent catalogue stage implements persistent
+identities and occurrence grouping; the implemented relabel command applies
+corrections. Reference-shape matching, foreign-font equivalence and GLM-OCR
+remain future developments. A fingerprint for the same glyph shape must be
+designed carefully because separate contexts, font encodings or glyphs with
+similar visual forms can have different semantic meanings.
+
+Typing, font style, and script position also remain distinct. A raised nu is not
+a different underlying Unicode letter simply because it appears as a
+superscript. The future semantic parser must assign the relationship between
+that letter and its base expression using geometry and mathematical structure,
+not by changing the character's identity.
+
+### 3.5 Historical GitHub development record
+
+The following history deliberately retains earlier filenames and workflow; it is
+not current usage.
+
+Five commits were returned by the GitHub repository lookup. The history is shown
+below in chronological order, using Türkiye time (UTC+03:00). The commit links
+lead to the actual GitHub revisions and their changes.
+
+| Date and time (Türkiye) | Commit | Commit message | Main changed files |
+| --- | --- | --- | --- |
+| 29 Dec 2026, 07:46:16 | [52acbaf](https://github.com/tekelioglu-a/document-extractor/commit/52acbafa5a2af43a1da7f0e959b637dbfd53ffea) | initial commit | `dex`, `src/cli-check-tools.py`, `requirements.txt`, `.gitignore` |
+| 29 Dec 2026, 08:05:52 | [a0b70ce](https://github.com/tekelioglu-a/document-extractor/commit/a0b70ce1d702a53bab1e55b91b21038fc56ca927) | file manifest | `dex`, `src/cli-manifest.py` |
+| 29 Dec 2026, 08:47:13 | [db7cea3](https://github.com/tekelioglu-a/document-extractor/commit/db7cea3a7b6f547b375b1393cb643ccc00ba8b94) | JSON extraction from PDF + browser to view the JSON | `dex`, `src/cli-manifest.py`, `src/pdf2json.py`, `src/json_browser.py` |
+| 29 Dec 2026, 08:59:40 | [5d5cde1](https://github.com/tekelioglu-a/document-extractor/commit/5d5cde1c8df4b348a012da20c827606ce0614c5f) | page-by-page JSON reviews | `src/pdf2json.py`, `src/json_browser.py` |
+| 29 Dec 2026, 09:44:11 | [fde05f6](https://github.com/tekelioglu-a/document-extractor/commit/fde05f6eea976188dab00524f848f64f992df0a4) | loading standard fonts into glyph recognition db | `dex`, `dex.conf`, `src/cli-glyph-reference.py` |
+
+#### 3.5.1 Initial commit — command-line framework and dependency checking
+
+We established a new Python application with a single executable entry point,
+`dex` , keeping individual command implementations in the `src` directory.
+Initially only `check-tools` was implemented; the other commands were
+placeholders which printed the invoked function's name.
+
+The main program uses Python's standard `argparse` module. It prints the
+application version before dispatching each valid ordinary command. The `-v` and
+`-h` switches display the version and help respectively.
+
+The dependency checker was placed in its own file, `src/cli-check-tools.py` . It
+checks the existing Python libraries, external tools, logical CPUs and the local
+Ollama model inventory without installing packages or launching an OCR model.
+
+We also retained the Python dependency list in `requirements.txt` and excluded
+the local virtual environment and Python bytecode from version control. The
+project can therefore be committed without copying thousands of files from the
+virtual environment.
+
+#### 3.5.2 File manifest
+
+The next milestone implemented one authoritative manifest module shared by
+`dex manifest` and `dex run` .
+
+The purpose is to let DEX process collections produced either by our NSF
+connector or from ordinary directories of scientific documents, while keeping
+the same metadata and attachment relationships.
+
+If a manifest already exists, the code reads and validates it. If no manifest
+exists, the code recursively inventories the source directory and produces
+`manifest.json` and `manifest.jsonl` . It does not overwrite existing manifests,
+copy source documents, fabricate bibliographic data or run OCR.
+
+An early version checked the schema number rigidly and rejected a manifest with
+the error “Expected NSFConnector-compatible schema 11”. During the next commit,
+that exact version-number check was removed in favour of validating the required
+structure, relationships and counters. New manifests are still generated using
+the schema-11 format. This improves compatibility with structurally compatible
+manifests, but is not a universal conversion mechanism for every older or
+different manifest schema.
+
+#### 3.5.3 Physical PDF-to-JSON extraction and browser
+
+We introduced `pdf2json.py` as the PDF-specific extraction module and
+`json_browser.py` as the viewer generator.
+
+Instead of running OCR on almost every page, the code opens each PDF using
+PyMuPDF (MuPDF) and extracts the renderer's vector and image representation,
+along with native text traces and other physical information. It serializes
+these into JSON.
+
+This is a raw physical extraction, not a layout classification or final document
+transcription. The corresponding browser reconstructs the visual page from JSON
+rather than embedding the original PDF.
+
+Intermediate output-path problems were identified and corrected: the output
+directory is now created before writing, and the final `physical.json` is opened
+directly for creation or overwriting. The review generator no longer depends on
+a temporary physical file being renamed or on finding the final JSON before it
+exists. The output location mirrors source-relative paths and gives each paper
+its own directory.
+
+#### 3.5.4 Page-by-page JSON review
+
+The initial browser embedded too much information in a single HTML page; a large
+document such as IntroCyb was difficult to open. We changed the review design so
+that each document gets an index and one HTML file per physical page.
+
+The main JSON is still one document file, but the web browser loads only the
+selected page's data. The Pages dropdown and Page Index, Previous Page and Next
+Page links work through the local server.
+
+The extraction writer and the review writer receive the same page record. This
+avoids extracting the PDF a second time just to create the review, and ensures
+that the review page contains the same physical data as the corresponding page
+in `physical.json` .
+
+#### 3.5.5 Configuration and reference fonts
+
+The next commit introduced the JSON configuration file `dex.conf` , the fully
+implemented `glyph-reference` command and the `-s` and `-j` options.
+
+The font-reference database is deliberately outside the source-code directory so
+that replacing the program does not require rebuilding the font inventory.
+
+The importer supports installed Linux fonts, Windows fonts under WSL, both
+collections or a user-selected directory. It handles TrueType, OpenType, font
+collections and PostScript Type 1 fonts. Earlier errors from trying to treat
+Type 1 fonts as TrueType files were resolved by using the appropriate FontTools
+readers.
+
+Font files are fingerprinted with SHA-256, and the face index distinguishes
+members of a font collection. Existing fingerprints and face indices are reused;
+font data need not be imported again merely because the same file is encountered
+on another path.
+
+Import processing is parallel. Font parsing and outline extraction are
+distributed among worker processes, with only the parent writing to SQLite.
+Harmless warning messages about unusually low font creation or modification
+timestamps are filtered specifically; genuine font warnings and errors remain
+visible.
+
+#### 3.5.6 Latest development package — glyph association
+
+After the most recent GitHub commit, development continued with the saved
+package `dex_v0.1_Glyph_Association_Source.zip` .
+
+**This package has not yet been committed to GitHub as of this report's
+lookup.** I compared all nine files in the package against the latest committed
+file blobs. Seven are byte-identical. Only these files have changed:
+
+- `src/pdf2json.py` : adds `associate_glyphs()` and calls it during page
+  extraction.
+- `src/json_browser.py` : displays the associations and associated identity
+  information in the physical inspection pane.
+
+The application version remains 0.1. No changes were pushed to the repository
+while preparing this report.
+
+### 3.6 Validation and known limitations
+
+The following association figures and earlier tests are historical, not the
+unified-build tests.
+
+The glyph-association package was tested on all pages of four available
+scientific papers during its development. The table reports physical glyph
+occurrence associations, not unique font glyphs or Unicode recognition accuracy.
+
+| Document | Physical pages | Glyph occurrences | Matched | Ambiguous |
+| --- | ---: | ---: | ---: | ---: |
+| 6424.pdf | 7 | 36,151 | 36,135 | 16 |
+| abdi.primer.pdf | 36 | 110,373 | 110,373 | 0 |
+| bullier04rivage.pdf | 78 | 216,043 | 216,039 | 4 |
+| wallis96model.pdf | 32 | 116,090 | 115,986 | 104 |
+| **Total** | **153** | **478,657** | **478,533** | **124** |
+
+The observed occurrence association rate was approximately **99.974%**. No
+association was forced for the remaining 124 ambiguous occurrences in that
+benchmark.
+
+The previous development run also checked:
+
+- Synthetic pages rotated at 0, 90, 180 and 270 degrees, including overlapping
+  and invisible text.
+- Preservation of the original SVG scene and original physical fields on
+  representative pages from all four papers.
+- Equality between the seven physical page records and their embedded HTML
+  review data for 6424.pdf.
+- Successful single-document extraction and repeat processing with direct
+  overwrite.
+- Python compilation, JavaScript syntax and source ZIP integrity.
+
+On the four-paper benchmark, the conservative Unicode evidence policy retained a
+document-derived identity for 43,969 occurrences and left 434,688 unidentified.
+Many of the latter are repeated glyph occurrences in fonts lacking reliable
+mappings, not distinct recognition problems. The large number does not mean that
+the page shapes or geometry have disappeared, or that OCR must be called
+hundreds of thousands of times.
+
+These figures were recorded during the development of the glyph-association
+package; this report did not rerun the benchmarks. IntroCyb.pdf was unavailable
+in that development run and therefore cannot be included in the results. No
+result in the table demonstrates that the scientific equations or reading order
+have yet been semantically reconstructed correctly.
+
+#### Glyph review and incremental catalogue tests
+
+
+This revision was tested on all seven pages of 6424.pdf: 591 identities,
+36,151 occurrences, successful reviewer startup and contextual sample API,
+manual correction preserved after re-extraction, unchanged occurrence count
+and successful undo. Tests used two CPU workers via taskset. Full visual
+browser testing was not performed.
+
+Previous revision tests:
+
+Targeted extraction and API tests used the first three pages from each of
+6424.pdf and abdi.primer.pdf: 946 unique trace glyph identities, 20,255
+occurrences, and 943 linked glyph preview records. These counts describe the
+test subset, not the full documents. Tests covered lookup and source context,
+single and batch corrections, approval, marking unknown, independent style
+edits, ligatures, apostrophes, undo, invalid/stale batch rejection and
+persistence after server restart. Output file hashes were unchanged after
+edits. JavaScript syntax and state/handler checks passed. Full live browser
+visual testing was unavailable in the development environment.
+
+
+#### Relabel tests (reported in the subsequent development conversation)
+
+The earlier relabel package was reported tested on 6424.pdf and the first three
+pages of abdi.primer.pdf: 430 corrected occurrences and eight updated review
+pages. Original scenes and identities were preserved; contextual sample
+retrieval, Undo propagation, unchanged repeat invocation and detection of
+externally changed JSON were reported successful. Full visual Firefox testing
+was not performed. These are previously reported results, not new tests
+performed for this manual.
+
+#### Recognised-character review tests (from the delivered TEST_RESULTS.md)
+
+- Extracted 6424.pdf (7 pages) and abdi.primer.pdf (36 pages) in isolated
+  output and dictionary directories with four workers. Extraction, reference
+  font import, catalogue schema, CLI and relabel code are unchanged.
+- HTTP API on both full documents: 6424 has 36,151 registered occurrences,
+  96 unresolved occurrences, 31 distinct unresolved identities; Abdi has
+  110,373 registered occurrences, 109,555 unresolved occurrences, 1,374
+  distinct unresolved identities. These are clean-dictionary baseline
+  counts, not results for the user's already corrected dictionary.
+- Checked numeric occurrence ordering, identity linkage, live SQLite
+  correction of one unresolved identity on each paper, exclusion of every
+  occurrence of that identity from unresolved navigation, and Undo.
+  Confirmed that the page JSON and its file modification time were unchanged.
+- Node DOM-model tests on actual 6424 page 3 (4,003 glyph uses) and Abdi
+  page 5 (2,511 glyph uses): replacement of each glyph use by text,
+  matched Unicode content, red unknown question marks, preservation of
+  non-glyph scene nodes, click callback occurrence identity, Type 3
+  size and orientation logic with simulated ink bounds.
+- Node navigation tests: first and last page links, previous and next
+  unresolved links across pages, zero-unresolved state, toolbar label/order.
+- Python compilation and JavaScript syntax checks; CLI version 0.1.
+
+**Limitations**
+Chromium/Firefox executable is unavailable here. The DOM-model checks
+exercise code and recorded data but are not a visual browser test; actual
+font metrics, SVG getBBox results, zoom, clickable areas and appearance
+must be confirmed in Firefox. Browser text uses approximate installed
+fonts rather than original outlines. Unknown graphical uses without a
+unique association display a question mark or consensus character; they
+are not invented dictionary identities. Navigation counts registered
+occurrences (including non-painted traces); unkeyed visual graphics are
+not counted. Trace-only glyphs cannot necessarily reproduce original paint
+order. This stage does not perform new glyph recognition or layout parsing.
+No user's database was modified. No Git push.
+
+These are recorded build tests, not tests rerun during this manual revision.
+
+### 3.7 Source provenance and outstanding work
+
+The starting archive was dex_v0.1_Relabel_Source.zip (SHA-256
+eb240b09aab7db6e1063c09ec2cea654e3bb0c39b59f0fdcb02c10fda2fa9fea).
+The unified build was developed from that inspected archive; the prior
+manual and development history were retained. No repository commit was
+made. See TEST_RESULTS.md for the current build verification and limitations.
+
+For this revision, the attached older manual was compared with the manual
+bundled in `dex_v0.1_Recognised_Glyph_Review_Source.zip` (SHA-256
+`57387e770c8151556373b3d15d3e03e0dfa34e0e6ab43e6c5c4e0995f99df6ba` ). The
+bundled manual was used as the updated baseline. The source archive was opened
+and the current database schema, page-label overlay and SVG rendering code
+inspected directly. The latest build's recorded tests and the explanations of
+deferred relabel and glyph height were added. No fresh extraction, browser test,
+live database inspection or GitHub lookup was performed.
+
+Reference matching, targeted OCR, glyph-audit, semantic layout, MathML
+reconstruction and RAG indexing remain to be developed. The application is a
+physical extraction and glyph-correction foundation, not yet a complete
+scientific semantic extractor.
+
+[link-1]: #1-purpose-operating-principles-and-intended-use
+[link-2]: #2-user-interface-and-operating-examples
+[link-3]: #3-source-code-data-structures-and-development-history

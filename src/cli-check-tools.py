@@ -1,12 +1,11 @@
 """Report the established extraction dependencies without installing anything."""
 
 from importlib import import_module
-import os
 import shutil
 import subprocess
 
 
-def check_tools():
+def check_tools(available):
     """Print tool availability and return 1 if a required tool is missing."""
     missing = False
     # Import libraries to detect broken installations, not just missing files.
@@ -28,7 +27,7 @@ def check_tools():
         missing |= name == "pdftops" and not path
 
     # Respect the processor affinity assigned to this process.
-    print("Available logical CPUs:", len(os.sched_getaffinity(0)) if hasattr(os, "sched_getaffinity") else os.cpu_count())
+    print("Available logical CPUs:", available)
     # Query the local model inventory without downloading or running a model.
     if shutil.which("ollama"):
         try:

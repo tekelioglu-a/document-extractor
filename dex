@@ -4,12 +4,14 @@
 import argparse
 import json
 from pathlib import Path
-from runpy import run_path
+from importlib import import_module
+import os
+import sys
 
 VERSION = "0.1"
 COMMANDS = (
     "check-tools", "glyph-reference", "manifest", "run",
-    "glyph-review", "glyph-audit", "relabel", "json-browser",
+    "glyph-review", "glyph-audit", "relabel",
 )
 
 
@@ -22,10 +24,10 @@ def main():
     parser.add_argument("-o", metavar="OUTPUT", help="Output directory")
     parser.add_argument("-l", metavar="LANGUAGE", help="Language (e.g. en)")
     parser.add_argument("-s", metavar="FONT_SOURCE", help="glyph-reference source: linux, windows, all or font directory")
-    parser.add_argument("-j", type=int, metavar="WORKERS", help="glyph-reference workers (default: all logical CPUs)")
+    parser.add_argument("-j", type=int, metavar="WORKERS", help="workers for run or glyph-reference (default: all logical CPUs)")
     args = parser.parse_args()
-    if args.j is not None and (args.j < 1 or args.command != "glyph-reference"):
-        parser.error("-j requires glyph-reference and a positive worker count")
+    if args.j is not None and (args.j < 1 or args.command not in ("glyph-reference", "run")):
+        parser.error("-j requires run or glyph-reference and a positive worker count")
     if args.s is not None and args.command != "glyph-reference":
         parser.error("-s is only valid with glyph-reference")
 
@@ -49,41 +51,30 @@ def main():
     # Explicit command-line paths retain their usual working-directory semantics.
     args.i = args.i if args.i is not None else config["default_input"]
     args.o = args.o if args.o is not None else config["default_output"]
-    if args.command == "glyph-reference":
-        # Import by module name so multiprocessing can resolve worker functions.
-        from importlib import import_module
-        from sys import path
-        path.insert(0, str(root / "src"))
-        return import_module("cli-glyph-reference").glyph_reference(config["glyph_directory"], args.s or "all", config["WSL"] == "Y", args.j)
-    if args.command == "check-tools":
-        # Load the requested hyphenated filename without a custom importer.
-        return run_path(str(Path(__file__).resolve().parent / "src" / "cli-check-tools.py"))["check_tools"]()
-    if args.command == "json-browser":
-        if not args.o:
-            parser.error("-o OUTPUT is required")
-        from sys import path
-        path.insert(0, str(Path(__file__).resolve().parent / "src"))
-        from json_browser import browse
-        return browse(args.o)
-    if args.command in ("manifest", "run"):
-        if not args.i:
-            parser.error("-i SOURCE is required")
-        try:
-            # Both commands use the same manifest implementation.
-            if args.command == "run" and not args.o:
-                parser.error("-o OUTPUT is required")
+    # Resolve imports and available workers once for every command.
+    sys.path.insert(0, str(root / "src"))
+    available = len(os.sched_getaffinity(0)) if hasattr(os, "sched_getaffinity") else os.cpu_count() or 1
+    workers = args.j or available
+    directory = config["glyph_directory"]
+    try:
+        if args.command == "check-tools":
+            return import_module("cli-check-tools").check_tools(available)
+        if args.command == "glyph-reference":
+            return import_module("cli-glyph-reference").glyph_reference(directory, args.s or "all", config["WSL"] == "Y", workers)
+        if args.command == "glyph-review":
+            return import_module("cli-glyph-review").glyph_review(directory, args.o)
+        if args.command == "relabel":
+            return import_module("cli-glyph-relabel").relabel(directory, args.o)
+        if args.command in ("manifest", "run"):
             source = Path(args.i)
-            tree = run_path(str(Path(__file__).resolve().parent / "src" / "cli-manifest.py"))["manifest"](source.parent if source.is_file() else source)
+            tree = import_module("cli-manifest").manifest(source.parent if source.is_file() else source)
             if args.command == "run":
-                from sys import path
-                path.insert(0, str(Path(__file__).resolve().parent / "src"))
-                from pdf2json import extract
-                return extract(source, args.o, tree)
-        except (OSError, ValueError, KeyError, TypeError) as error:
-            parser.error(str(error))
-        if args.command == "manifest":
-            return
+                return import_module("pdf2json").extract(source, args.o, tree, directory, workers)
+            return 0
+    except (OSError, ValueError, KeyError, TypeError) as error:
+        parser.error(str(error))
     print(args.command.replace("-", "_"))
+    return 0
 
 
 if __name__ == "__main__":
