@@ -45,23 +45,14 @@ function svgNode(tag, attrs = {}) {
     for (const [k,v] of Object.entries(attrs)) e.setAttribute(k,v);
     return e;
 }
-// Convert the selected glyph's visible bounds into displayed coordinates.
-// Fall back to its native trace bounds only when a graphical link is absent.
+// Extraction owns original ink measurements. Old or unmeasured glyphs
+// retain native trace geometry in displayed coordinates.
 function glyphBounds(svg, page, glyph) {
-    svg.sceneNodes ||= new Map([...svg.querySelectorAll('[data-scene-id]')].map(e=>[e.getAttribute('data-scene-id'),e]));
-    const el = glyph.visual_id && svg.sceneNodes.get(glyph.visual_id);
-    const box = (b,m) => {
-        const [x,y,X,Y] = b, points = [[x,y],[X,y],[x,Y],[X,Y]].map(([a,c])=>new DOMPoint(a,c).matrixTransform(m));
-        return [Math.min(...points.map(p=>p.x)),Math.min(...points.map(p=>p.y)),
-                Math.max(...points.map(p=>p.x)),Math.max(...points.map(p=>p.y))];
-    };
-    if (el) {
-        try {
-            const b=el.getBBox(), m=svg.getScreenCTM().inverse().multiply(el.getScreenCTM());
-            if (b.width>0 && b.height>0) return box([b.x,b.y,b.x+b.width,b.y+b.height],m);
-        } catch (_) { /* The native trace is still available. */ }
-    }
-    return box(glyph.bbox,new DOMMatrix(page.rotation_matrix));
+    if (glyph.ink_bbox) return glyph.ink_bbox;
+    const [x,y,X,Y]=glyph.bbox,m=new DOMMatrix(page.rotation_matrix);
+    const pts=[[x,y],[X,y],[x,Y],[X,Y]].map(([a,b])=>new DOMPoint(a,b).matrixTransform(m));
+    return [Math.min(...pts.map(p=>p.x)),Math.min(...pts.map(p=>p.y)),
+            Math.max(...pts.map(p=>p.x)),Math.max(...pts.map(p=>p.y))];
 }
 function markBounds(svg, bounds, colour='#ce2424') {
     const [x,y,X,Y]=bounds;
@@ -90,8 +81,8 @@ function unicodeInk(g, value, size=1) {
 }
 
 // Replace only text glyph uses; the original scene tree is the single
-// renderer. Measure the original ink first, in one read phase, then replace
-// its DOM nodes in place (no original glyph is shown in recognition mode).
+// renderer. Read stored original ink, then replace identified DOM nodes.
+// Legacy JSON without measurements falls back to SVG bounds.
 // Type 3 fonts can have arbitrary design units and y-down transforms, so
 // nominal trace size and baseline alone are insufficient for their ink.
 function recognisedScene(svg,page,{value,select,ambiguous}) {
@@ -99,18 +90,17 @@ function recognisedScene(svg,page,{value,select,ambiguous}) {
     const nodes=new Map([...svg.querySelectorAll('[data-scene-id]')].map(e=>[e.getAttribute('data-scene-id'),e]));
     const type3=new Set((page.fonts||[]).filter(f=>f[2]==='Type3').map(f=>f[0]));
     const covered=new Set(), items=[];
-    svg.glyphInkBounds=new Map();
     for(const u of page.glyph_uses||[]){
         const original=nodes.get(u.scene_id);if(!original)continue;
         const candidates=(u.glyph_id_ref?[u.glyph_id_ref]:u.candidates||[]).map(id=>glyphs.get(id)).filter(Boolean);
         candidates.forEach(g=>covered.add(g.id));
-        let b;try{b=original.getBBox()}catch{b=null}
         const x=Number(original.getAttribute('x')||0),y=Number(original.getAttribute('y')||0);
-        if(b&&b.width>0&&b.height>0&&u.transform){
-            // The recorded cumulative matrix already includes use x/y.
-            const m=new DOMMatrix(u.transform), pts=[[b.x-x,b.y-y],[b.x+b.width-x,b.y-y],[b.x-x,b.y+b.height-y],[b.x+b.width-x,b.y+b.height-y]].map(([a,c])=>new DOMPoint(a,c).matrixTransform(m));
-            const bounds=[Math.min(...pts.map(p=>p.x)),Math.min(...pts.map(p=>p.y)),Math.max(...pts.map(p=>p.x)),Math.max(...pts.map(p=>p.y))];
-            candidates.forEach(g=>svg.glyphInkBounds.set(g.id,bounds));
+        let b=null;
+        if(u.ink_bbox_local){
+            const [a,c,A,C]=u.ink_bbox_local;
+            b={x:a+x,y:c+y,width:A-a,height:C-c};
+        }else{
+            try{b=original.getBBox()}catch{}
         }
         items.push({u,original,candidates,b,x,y});
     }
@@ -119,12 +109,13 @@ function recognisedScene(svg,page,{value,select,ambiguous}) {
         const values=candidates.map(value);
         // Coincident traces can display consensus only, not a guessed ID.
         const v=values.length&&values.every(x=>JSON.stringify(x)===JSON.stringify(values[0]))?values[0]:{char:null,bold:false,italic:false};
+        if(v.char==null && (g.empty_ink || !candidates.length && b && !(b.width>0 && b.height>0)))continue;
         const group=svgNode('g',{'data-scene-id':u.scene_id});
         // Copy already-sanitised DOM attributes (including prefixed clipping),
         // except use-only attributes. Do not copy an outline reference.
         for(const a of original.attributes)if(['transform','fill','fill-opacity','opacity','clip-path','mask'].includes(a.name))group.setAttribute(a.name,a.value);
         const [a,c,d,f]=u.transform||[1,0,0,-1], flip=a*f-c*d<0?-1:1;
-        const arbitrary=type3.has(g.font_xref)||!candidates.length;
+        const arbitrary=type3.has(g.font_xref)||!candidates.length||Boolean(nodes.get(u.definition_id)?.querySelector('mask,image'));
         const verticalScale=Math.hypot(d,f)||1;
         const ink=unicodeInk(g,v,arbitrary?Math.max((b?.height||0)/.75,v.char==null?5/verticalScale:0,1):1);
         // For bitmap glyphs align the replacement with visible ink, not the
@@ -149,4 +140,26 @@ function recognisedScene(svg,page,{value,select,ambiguous}) {
         e.addEventListener('click',ev=>{ev.stopPropagation();select(g)});group.append(e);
     }
     svg.append(group);
+}
+
+// Draw an opaque pastel hierarchy in one transparent multiply layer. Child
+// rectangles replace parent colours instead of accumulating alpha. White
+// PDF fills cannot hide the backgrounds, and black original ink stays black.
+// The visual layer never participates in glyph hit-testing.
+function renderLayoutBackgrounds(svg, layout, preferences) {
+    svg.querySelector('[data-layout-backgrounds]')?.remove();
+    if (!layout) return;
+    const layer=svgNode('g',{'data-layout-backgrounds':'true','pointer-events':'none'});
+    layer.style.mixBlendMode='multiply';
+    function visit(n) {
+        const pref=preferences[n.type];
+        if(pref?.enabled && n.bbox) {
+            const [x,y,X,Y]=n.bbox;
+            if(X>x&&Y>y) layer.append(svgNode('rect',{x,y,width:X-x,height:Y-y,fill:pref.color,'pointer-events':'none'}));
+        }
+        for(const c of n.children||[]) visit(c);
+    }
+    visit(layout);
+    const selection=svg.querySelector('#selectedGlyph');
+    if(selection)svg.insertBefore(layer,selection);else svg.append(layer);
 }

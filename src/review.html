@@ -30,7 +30,7 @@ td.big{font-size:20px}td.unicode-name{min-width:7em;font-size:12px;overflow-wrap
 .context svg{display:block;width:100%;max-height:720px}.occ{max-height:250px;overflow:auto}.occ button{margin:3px;font-size:13px}
 details{margin:10px 0}pre{white-space:pre-wrap;overflow-wrap:anywhere}#assignChar{width:6em;font-size:18px}
 #documentMode{grid-template-columns:minmax(0,2fr) minmax(0,1fr)}
-#paper{overflow:auto;background:#dce1e7;padding:12px;max-height:80vh}#paper svg{display:block;background:white;margin:auto}
+#paper{overflow:auto;background:#dce1e7;padding:12px;max-height:80vh}#paper svg{display:block;background:white;margin:auto;overflow:hidden}
 #pageIndex{max-height:150px;overflow:auto;display:grid;grid-template-columns:repeat(auto-fill,minmax(64px,1fr));gap:5px}
 #documentMode{gap:10px;padding:8px}#documentMode .panel{padding:8px}
 #documentMode .toolbar{margin:3px 0;gap:10px}
@@ -39,6 +39,12 @@ details{margin:10px 0}pre{white-space:pre-wrap;overflow-wrap:anywhere}#assignCha
 #docError:empty{display:none}#docError{margin:3px 0}#docPage{padding:3px}
 #docStats{margin:4px 0;font-size:12px}
 #context .example{padding:8px;border-bottom:1px solid #d5dce5}#context .example:last-child{border-bottom:0}
+#layoutMenu{position:relative}
+#layoutOptions{position:absolute;z-index:10;top:100%;left:0;width:300px;max-height:65vh;overflow:auto;background:white;border:1px solid #a7b5c6;border-radius:6px;padding:8px;box-shadow:0 5px 18px #0002}
+.layoutOption{display:flex;align-items:center;justify-content:space-between;gap:4px;margin:2px 0}
+.layoutOption button{padding:3px 7px}.swatch{display:inline-block;width:24px;height:15px;border:1px solid #a7b5c6;vertical-align:middle}
+.layoutPalette{display:grid;grid-template-columns:repeat(6,1fr);gap:4px;margin:3px 0 6px}
+.layoutPalette button{height:25px;padding:1px}
 [hidden]{display:none!important}@media(max-width:1000px){main{grid-template-columns:1fr;padding:10px}}
 </style>
 </head>
@@ -49,7 +55,10 @@ details{margin:10px 0}pre{white-space:pre-wrap;overflow-wrap:anywhere}#assignCha
 <div class="toolbar"><label>Document <select id="docSelect"></select></label>
 <label>Zoom <input type="range" min="25" max="250" value="100" id="docZoom"></label>
 <label><input type="checkbox" id="docBoxes">Glyph boxes</label>
-<label><input type="checkbox" id="originalOutlines">Original outlines</label></div>
+<label><input type="checkbox" id="originalOutlines">Original PDF</label>
+<div id="layoutMenu"><button type="button" id="layoutToggle" aria-expanded="false" aria-controls="layoutOptions">Page-layout classes ▾</button>
+<div id="layoutOptions" hidden><label><input type="checkbox" id="layoutAll">All</label><hr><div id="layoutClasses"></div></div></div>
+<span id="layoutStatus" class="details" role="status"></span></div>
 <div class="toolbar navline"><label>Pages: <select id="docPage"></select></label>
 <a href="#" id="docIndex">Page Index</a><a href="#" id="docPrev">Previous Page</a><a href="#" id="docNext">Next Page</a></div>
 <div class="toolbar navline"><span>Unresolved Glyphs:</span><a href="#" id="glyphPrev">Previous Glyph</a><a href="#" id="glyphNext">Next Glyph</a><span id="glyphCount"></span></div>
@@ -64,7 +73,7 @@ details{margin:10px 0}pre{white-space:pre-wrap;overflow-wrap:anywhere}#assignCha
 <div class="toolbar">
 <input id="search" placeholder="Exact Unicode character" aria-label="Search">
 <select id="searchMode" aria-label="Search mode"><option value="exact">Exact character</option><option value="general">Name, font, ID, status</option></select>
-<select id="filter" aria-label="Filter status"><option value="">All glyphs</option><option>Unidentified</option><option>From document</option><option>Human verified</option></select>
+<select id="filter" aria-label="Filter status"><option value="">All glyphs</option><option>Unidentified</option><option>From document</option><option>From geometry</option><option>GLM-OCR</option><option>Human verified</option></select>
 <button id="refresh">Refresh</button></div>
 <div id="count"></div>
 <div class="toolbar"><button id="selectVisible">Select visible</button><button id="clearSelection">Clear selection</button><button class="primary" id="approveBatch">Approve selected</button><span id="batchCount"></span></div>
@@ -247,7 +256,8 @@ $('exampleNext').onclick=()=>{exampleStart+=3;showExamples()};
 
 // Document review: the physical JSON scene supplies placement and non-text
 // graphics. Unicode mode uses current dictionary decisions as a live preview.
-let documentData=null, documentRequest=0, navigation=null, focusGlyph=null, returnState=null;
+let documentData=null, documentRequest=0, navigation=null, viewNumber=1, focusGlyph=null, returnState=null;
+const currentView=()=>navigation?.views[viewNumber-1];
 const ordinal=id=>Number(id.split('-g').pop());
 function mode(glyph){
  $('glyphMode').hidden=!glyph;$('documentMode').hidden=glyph;
@@ -265,7 +275,7 @@ function editOccurrence(g){
  if(!id){inspectDocument({glyph:g,error:'No dictionary identity for this occurrence'});return}
  selectOccurrence(g);
  const p=$('paper');
- returnState={doc:$('docSelect').value,page:documentData.page.number,glyph:g.id,
+ returnState={doc:$('docSelect').value,page:documentData.page.number,view:viewNumber,glyph:g.id,
   left:p.scrollLeft,top:p.scrollTop,windowX:window.scrollX,windowY:window.scrollY};
  mode(true);choose(id,true,{doc:returnState.doc,source:documentData.source,page:returnState.page,occurrence:g.id});
  window.scrollTo(0,0);
@@ -275,7 +285,7 @@ function selectOccurrence(g,scroll=false){
  const svg=$('paper').querySelector('svg');if(!svg)return;
  svg.querySelector('#selectedGlyph')?.remove();
  // Use the original ink bounds when available, including Type 3 fonts.
- const r=markBounds(svg,svg.glyphInkBounds?.get(g.id)||glyphBounds(svg,documentData.page,g),'#c06b00');
+ const r=markBounds(svg,glyphBounds(svg,documentData.page,g),'#c06b00');
  r.id='selectedGlyph';
  inspectDocument({glyph:g,recognised:documentValue(g),identity:documentData.identities[g.id]});
  if(documentData.identities[g.id]){
@@ -284,6 +294,55 @@ function selectOccurrence(g,scroll=false){
  if(scroll)r.scrollIntoView({block:'center',inline:'nearest'});
  updateNavigation();
 }
+// Layout preferences are independent of recognition and saved in dex.conf
+// through the existing authenticated localhost reviewer.
+let layoutPrefs={}, layoutSave=Promise.resolve();
+const pastels=['#c5dafa','#d7edc8','#ffe0b5','#e3d3f5','#f4d8ed','#fff1b3','#f8d0d0','#bcece7','#dce4ed','#e8e8e8','#f5d6ba','#cce6f4','#f0e5c8','#d6f0e7','#fbe4cd','#e4e0f7','#fff6d0','#f6dce0'];
+function updateLayoutAll(){
+ const values=Object.values(layoutPrefs),n=values.filter(v=>v.enabled).length;
+ $('layoutAll').checked=values.length>0&&n===values.length;
+ $('layoutAll').indeterminate=n>0&&n<values.length;
+ $('layoutToggle').textContent='Page-layout classes ('+n+'/'+values.length+') ▾';
+}
+function saveLayoutPreferences(){
+ const snapshot=JSON.parse(JSON.stringify(layoutPrefs));
+ layoutSave=layoutSave.catch(()=>{}).then(()=>api('layout-preferences',{},snapshot)).catch(e=>msg('layoutStatus','Preferences not saved: '+e.message,true));
+}
+function refreshLayout(){
+ updateLayoutAll();
+ const svg=$('paper').querySelector('svg');
+ if(svg&&documentData)renderLayoutBackgrounds(svg,documentData.layout,layoutPrefs);
+ saveLayoutPreferences();
+}
+function buildLayoutOptions(){
+ $('layoutClasses').replaceChildren();
+ for(const [name,value] of Object.entries(layoutPrefs)){
+  const row=text('div','','layoutOption'),label=text('label',''),cb=document.createElement('input');
+  cb.type='checkbox';cb.checked=value.enabled;cb.onchange=()=>{value.enabled=cb.checked;refreshLayout()};
+  label.append(cb,document.createTextNode(name==='mathml_expression'?'Maths':name.replaceAll('_',' ').replace(/^./,s=>s.toUpperCase())));
+  const swatch=text('span','','swatch');swatch.style.backgroundColor=value.color;
+  const chooser=text('button','','');chooser.type='button';chooser.append(swatch,document.createTextNode(' ▾'));chooser.setAttribute('aria-label','Select colour for '+name);chooser.setAttribute('aria-expanded','false');
+  const palette=text('div','','layoutPalette');palette.hidden=true;
+  chooser.onclick=()=>{palette.hidden=!palette.hidden;chooser.setAttribute('aria-expanded',String(!palette.hidden))};
+  for(const color of pastels){
+   const b=text('button','');b.type='button';b.style.backgroundColor=color;b.title=color;b.setAttribute('aria-label',color);
+   b.onclick=()=>{value.color=color;swatch.style.backgroundColor=color;palette.hidden=true;chooser.setAttribute('aria-expanded','false');refreshLayout()};
+   palette.append(b);
+  }
+  row.append(label,chooser);$('layoutClasses').append(row,palette);
+ }
+ updateLayoutAll();
+}
+$('layoutToggle').onclick=()=>{const open=$('layoutOptions').hidden;$('layoutOptions').hidden=!open;$('layoutToggle').setAttribute('aria-expanded',String(open))};
+document.addEventListener('pointerdown',e=>{
+ if(!$('layoutMenu').contains(e.target)){
+  $('layoutOptions').hidden=true;
+  $('layoutToggle').setAttribute('aria-expanded','false');
+ }
+});
+$('layoutAll').onchange=()=>{for(const v of Object.values(layoutPrefs))v.enabled=$('layoutAll').checked;buildLayoutOptions();refreshLayout()};
+api('layout-preferences').then(p=>{layoutPrefs=p;buildLayoutOptions();if(documentData)renderDocument()}).catch(e=>msg('layoutStatus',e.message,true));
+
 function renderDocument(){
  if(!documentData)return;
  const d=documentData,p=d.page, glyphById=new Map(p.glyphs.map(g=>[g.id,g])),
@@ -303,18 +362,24 @@ function renderDocument(){
   if(g)editOccurrence(g);else if(u)ambiguous(u,(u.candidates||[]).map(id=>glyphById.get(id)).filter(Boolean));
   else inspectDocument({id:n.id,tag:n.tag,attributes:n.attributes});
  },$('originalOutlines').checked?null:{value:documentValue,select:editOccurrence,ambiguous});
- svg.setAttribute('width',p.width*Number($('docZoom').value)/100);
- svg.setAttribute('height',p.height*Number($('docZoom').value)/100);
+ renderLayoutBackgrounds(svg,d.layout,layoutPrefs);
+ msg('layoutStatus',d.layout?'Page layout available; rerun after relabel':'No current page layout; run dex page-layout');
+ // The original scene and all glyph coordinates stay in physical-sheet space.
+ const [x,y,X,Y]=currentView().bbox||[0,0,p.width,p.height],zoom=Number($('docZoom').value)/100;
+ svg.setAttribute('viewBox',[x,y,X-x,Y-y].join(' '));
+ svg.setAttribute('width',(X-x)*zoom);
+ svg.setAttribute('height',(Y-y)*zoom);
  if($('docBoxes').checked){
   const group=svgNode('g');
-  for(const g of p.glyphs){const b=svg.glyphInkBounds?.get(g.id)||glyphBounds(svg,p,g),r=svgNode('rect',{x:b[0],y:b[1],width:b[2]-b[0],height:b[3]-b[1],fill:'transparent',stroke:'#1683d8','stroke-width':.3});
+  for(const g of p.glyphs){const b=glyphBounds(svg,p,g),r=svgNode('rect',{x:b[0],y:b[1],width:b[2]-b[0],height:b[3]-b[1],fill:'transparent',stroke:documentValue(g).char==null?'#c00000':'#1683d8','stroke-width':.3});
    r.onclick=e=>{e.stopPropagation();editOccurrence(g)};group.append(r)}
   svg.append(group);
  }
  const g=glyphById.get(focusGlyph);
  if(g)selectOccurrence(g);
- else inspectDocument({source:d.source,page:p.number,rotation:p.rotation,glyphs:p.glyphs.length,operations:p.operations.length,
-  associated:p.glyphs.filter(g=>g.association==='matched').length});
+ else inspectDocument({source:d.source,page:currentView().label,physical_page:p.number,rotation:p.rotation,glyphs:currentView().total,
+  physical_glyphs:p.glyphs.length,physical_operations:p.operations.length,
+  physical_associated:p.glyphs.filter(g=>g.association==='matched').length});
 }
 // Every disabled link is visible, keyboard-inactive and has no click action.
 function navLink(id,action){
@@ -324,18 +389,17 @@ function navLink(id,action){
 }
 function updateNavigation(){
  if(!documentData||!navigation)return;
- const p=documentData.page.number, rows=navigation.occurrences, n=focusGlyph?ordinal(focusGlyph):null;
- const before=r=>r.page<p||(r.page===p&&n!==null&&ordinal(r.occurrence)<n);
- const after=r=>r.page>p||(r.page===p&&(n===null||ordinal(r.occurrence)>n));
+ const p=viewNumber, rows=navigation.occurrences, n=focusGlyph?ordinal(focusGlyph):null;
+ const before=r=>r.view<p||(r.view===p&&n!==null&&ordinal(r.occurrence)<n);
+ const after=r=>r.view>p||(r.view===p&&(n===null||ordinal(r.occurrence)>n));
  const prev=rows.findLast(before),next=rows.find(after);
  navLink('docPrev',p>1?()=>navigateDocument(p-1):null);
- navLink('docNext',p<documentData.count?()=>navigateDocument(p+1):null);
+ navLink('docNext',p<navigation.views.length?()=>navigateDocument(p+1):null);
  navLink('glyphPrev',prev?()=>jumpGlyph(prev):null);
  navLink('glyphNext',next?()=>jumpGlyph(next):null);
- const i=rows.findIndex(r=>r.page===p&&r.occurrence===focusGlyph);
+ const i=rows.findIndex(r=>r.view===p&&r.occurrence===focusGlyph);
  $('glyphCount').textContent=(i>=0?(i+1)+' / ':'')+rows.length;
- const c=navigation.pages.find(x=>x.page===p)||{total:0,unresolved:0,unique_unknown:0};
- const total=navigation.pages.reduce((sum,r)=>sum+r.total,0);
+ const c=currentView(),total=navigation.views.reduce((sum,r)=>sum+r.total,0);
  $('docStats').textContent='Page: '+(c.total-c.unresolved)+' identified, '+c.unresolved+' unresolved / '+c.total+
   ' ('+c.unique_unknown+' unique unresolved) · Document: '+(total-rows.length)+' identified, '+rows.length+' unresolved / '+total+
   ' ('+navigation.distinct+' unique unresolved) · Dictionary preview; relabel saves JSON.';
@@ -345,20 +409,24 @@ async function navigateDocument(number,occurrence=null,refreshNav=false){
  $('docError').textContent='Loading page…';$('pageIndex').hidden=true;
  for(const id of ['docPrev','docNext','glyphPrev','glyphNext'])navLink(id,null);
  try{
-  const [d,nav]=await Promise.all([loadPage(doc,number),
-   refreshNav||navigation?.doc!==doc?api('unresolved',{doc}):navigation]);
+  const reload=refreshNav||navigation?.doc!==doc;
+  const nav=reload?await api('unresolved',{doc}):navigation;
   if(stamp!==documentRequest)return;
-  documentData=d;navigation={...nav,doc};focusGlyph=occurrence;
+  const target=nav.views[number-1];
+  if(!target)throw Error('Page outside document');
+  const d=!reload&&documentData?.page.number===target.page?documentData:await loadPage(doc,target.page);
+  if(stamp!==documentRequest)return;
+  documentData=d;navigation={...nav,doc};viewNumber=number;focusGlyph=occurrence;
   const select=$('docPage');
-  if(select.options.length!==d.count){select.replaceChildren();for(let i=1;i<=d.count;i++){const o=text('option',i);o.value=i;select.append(o)}}
-  select.value=d.page.number;
+  if(reload){select.replaceChildren();nav.views.forEach((v,i)=>{const o=text('option',v.label);o.value=i+1;select.append(o)})}
+  select.value=number;
   $('docError').textContent='';renderDocument();updateNavigation();
   $('paper').scrollTop=0;$('paper').scrollLeft=0;
   if(occurrence){const g=d.page.glyphs.find(g=>g.id===occurrence);if(g)selectOccurrence(g,true)}
  }catch(e){if(stamp===documentRequest)$('docError').textContent=e.message}
 }
 async function jumpGlyph(r){
- if(r.page!==documentData.page.number)await navigateDocument(r.page,r.occurrence);
+ if(r.view!==viewNumber)await navigateDocument(r.view,r.occurrence);
  else{const g=documentData.page.glyphs.find(g=>g.id===r.occurrence);if(g)selectOccurrence(g,true)}
 }
 $('glyphModeButton').onclick=()=>{returnState=null;mode(true)};
@@ -366,14 +434,14 @@ async function openDocument(){
  mode(false);
  try{
   if(!$('docSelect').options.length){for(const d of await api('documents')){const o=text('option',d.source);o.value=d.id;$('docSelect').append(o)}}
-  if($('docSelect').value)await navigateDocument(documentData?.page.number||1,null,true);
+  if($('docSelect').value)await navigateDocument(navigation?.doc===$('docSelect').value?viewNumber:1,null,true);
  }catch(e){$('docError').textContent=e.message}
 }
 async function returnDocument(){
  const state=returnState;returnState=null;
  if(!state){await openDocument();return}
  mode(false);$('docSelect').value=state.doc;
- await navigateDocument(state.page,state.glyph,true);
+ await navigateDocument(state.view,state.glyph,true);
  $('paper').scrollLeft=state.left;$('paper').scrollTop=state.top;window.scrollTo(state.windowX,state.windowY);
 }
 $('returnDocument').onclick=returnDocument;$('documentModeButton').onclick=returnDocument;
@@ -382,7 +450,7 @@ $('docPage').onchange=()=>navigateDocument(Number($('docPage').value));
 $('docZoom').oninput=$('docBoxes').onchange=$('originalOutlines').onchange=renderDocument;
 $('docIndex').onclick=e=>{
  e.preventDefault();if(!documentData)return;const host=$('pageIndex');host.hidden=!host.hidden;host.replaceChildren();
- if(!host.hidden)for(let i=1;i<=documentData.count;i++){const a=text('a','Page '+i);a.href='#';a.onclick=e=>{e.preventDefault();navigateDocument(i)};host.append(a)}
+ if(!host.hidden)navigation.views.forEach((v,i)=>{const a=text('a','Page '+v.label);a.href='#';a.onclick=e=>{e.preventDefault();navigateDocument(i+1)};host.append(a)})
 };
 // Save only SQLite decisions. Physical JSON is updated explicitly by relabel.
 async function save(entries=null,undo=null,channel='batchMessage'){

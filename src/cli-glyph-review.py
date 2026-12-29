@@ -11,6 +11,9 @@ Human corrections and undo history are committed in SQLite, one batch at a time.
 No old recognition code, OCR, formula parsing or automatic regeneration is used.
 """
 import json
+import re
+from threading import Lock
+from emitter import atomic_json
 import secrets
 import sqlite3
 import unicodedata
@@ -53,10 +56,68 @@ def registered_page(db, document, number):
     for label in labels.values():
         label.pop('occurrence')
     return dict(source=document['source'], count=len(offsets),
-                page=read_page(document, offsets[number-1]), identities=identities, labels=labels)
+                page=read_page(document, offsets[number-1]), identities=identities, labels=labels, layout=layout_page(document,number))
 
 
-def glyph_review(directory, output):
+def layout_sheets(document):
+    """Read a matching sidecar, or use physical pages until it is regenerated."""
+    path=Path(document['path']).with_name('page-layout.json')
+    try:
+        data=json.loads(path.read_text(encoding='utf-8'))
+        if (data.get('format')!='dex-page-layout' or
+                data.get('physical_size')!=document['size'] or
+                data.get('physical_stamp')!=document['stamp']):
+            return {}
+        return {p['number']:p for p in data['document']['children'] if p.get('type')=='physical_page'}
+    except (ValueError,KeyError,TypeError,OSError):
+        return {}
+
+
+def layout_page(document, number):
+    return layout_sheets(document).get(number)
+
+
+def review_navigation(db, document):
+    """One viewport per logical page, without changing physical occurrence IDs."""
+    sheets=layout_sheets(document)
+    views=[]; owners={}; first={}
+    def occurrences(node):
+        yield from node.get('objects',[])
+        yield from node.get('unassigned_glyphs',[])
+        for child in node['children']:
+            yield from occurrences(child)
+    for number,_,_ in catalogue.page_index(db,document):
+        sheet=sheets.get(number)
+        first[number]=len(views)
+        pages=sheet['children'] if sheet else [None]
+        for page in pages:
+            box=page['bbox'] if page else None
+            label=str(number)
+            if page and box!=sheet['bbox']:
+                label+='-b' if box[0]>=(sheet['bbox'][0]+sheet['bbox'][2])/2 else '-a'
+            if len(pages)>1:
+                owners.update(((number,g),len(views)) for g in occurrences(page))
+            views.append(dict(page=number,label=label,bbox=box,logical=page['number'] if page else None,
+                              total=0,unresolved=0,unique_unknown=0))
+    unknown=[[] for _ in views]
+    # The parser owns the split; use its occurrence memberships, not a second
+    # geometry heuristic. Sheet-only records stay reachable on the first view.
+    for r in db.execute("""SELECT o.page,o.occurrence,o.glyph,g.char IS NULL AS unresolved
+        FROM glyph_occurrences o JOIN document_glyphs g ON g.id=o.glyph WHERE o.doc=?
+        ORDER BY o.page,CAST(substr(o.occurrence,instr(o.occurrence,'-g')+2) AS INTEGER)
+        """,(document['id'],)):
+        i=owners.get((r['page'],r['occurrence']),first[r['page']])
+        views[i]['total']+=1
+        if r['unresolved']:
+            views[i]['unresolved']+=1
+            unknown[i].append(dict(page=r['page'],occurrence=r['occurrence'],glyph=r['glyph'],view=i+1))
+    for v,rows in zip(views,unknown):
+        v['unique_unknown']=len({r['glyph'] for r in rows})
+    rows=[r for bucket in unknown for r in bucket]
+    return dict(views=views,occurrences=rows,distinct=len({r['glyph'] for r in rows}))
+
+
+def glyph_review(directory, output, config_path=None):
     """Serve the existing dictionary; retrieve page context only on request."""
     database=catalogue.database_path(directory)
     if not database.is_file():
@@ -69,6 +130,25 @@ def glyph_review(directory, output):
     if not active_paths:
         raise ValueError('No catalogued documents in this output; run dex run first')
     token=secrets.token_urlsafe(24)
+    config_path=Path(config_path or Path(__file__).resolve().parent.parent/'dex.conf')
+    config_lock=Lock()
+    def preferences(update=None):
+        with config_lock:
+            config=json.loads(config_path.read_text(encoding='utf-8'))
+            classes=config.get('reviewer',{}).get('layout_classes',{})
+            if update is not None:
+                if not isinstance(update,dict) or set(update)!=set(classes):
+                    raise ValueError('Unknown layout class')
+                for value in update.values():
+                    if not isinstance(value,dict) or set(value)!={'enabled','color'} or type(value['enabled']) is not bool or not re.fullmatch(r'#[0-9a-fA-F]{6}',str(value['color'])):
+                        raise ValueError('Invalid layout preference')
+                    rgb=[int(value['color'][i:i+2],16) for i in (1,3,5)]
+                    if min(rgb)<160:
+                        raise ValueError('Select a pastel colour (each RGB component at least 160)')
+                config.setdefault('reviewer',{})['layout_classes']=update
+                atomic_json(config_path,config)
+                classes=update
+            return classes
     source=Path(__file__).parent
     html=(source/'review.html').read_text(encoding='utf-8').replace('__SCENE_JS__',(source/'scene.js').read_text(encoding='utf-8')).replace('__TOKEN__',token)
 
@@ -104,7 +184,10 @@ def glyph_review(directory, output):
                         body=json.loads(self.rfile.read(size))
                         if url.path=='/api/save': result=catalogue.mutate(db,body['entries'])
                         elif url.path=='/api/undo': result=catalogue.undo(db,body)
+                        elif url.path=='/api/layout-preferences': result=preferences(body)
                         else: raise ValueError('Unknown action')
+                    elif url.path == '/api/layout-preferences':
+                        result=preferences()
                     elif url.path == '/api/documents':
                         result = [dict(id=r['id'], source=r['source'])
                                   for r in catalogued_documents(db, output)]
@@ -119,18 +202,7 @@ def glyph_review(directory, output):
                         row = db.execute('SELECT * FROM glyph_documents WHERE id=?',(q['doc'],)).fetchone()
                         if not row or row['path'] not in active_paths:
                             raise ValueError('Unknown document in this output')
-                        counts = [dict(r) for r in db.execute("""SELECT o.page,COUNT(*) AS total,
-                            COUNT(*) FILTER (WHERE g.char IS NULL) AS unresolved,
-                            COUNT(DISTINCT CASE WHEN g.char IS NULL THEN g.id END) AS unique_unknown
-                            FROM glyph_occurrences o JOIN document_glyphs g ON g.id=o.glyph
-                            WHERE o.doc=? GROUP BY o.page ORDER BY o.page""",(q['doc'],))]
-                        unknown = [dict(r) for r in db.execute("""SELECT o.page,o.occurrence,o.glyph
-                            FROM glyph_occurrences o JOIN document_glyphs g ON g.id=o.glyph
-                            WHERE o.doc=? AND g.char IS NULL
-                            ORDER BY o.page,CAST(substr(o.occurrence,instr(o.occurrence,'-g')+2) AS INTEGER)
-                            """,(q['doc'],))]
-                        result = dict(pages=counts, occurrences=unknown,
-                                      distinct=len({r['glyph'] for r in unknown}))
+                        result = review_navigation(db,row)
                     elif url.path=='/api/list':
                         result=[public(r) for r in db.execute('''SELECT g.id,g.scope,g.font,g.gid,g.original,g.char,g.status,g.bold,g.italic,g.revision,g.preview IS NOT NULL AS has_preview,COUNT(o.occurrence) AS uses
                             FROM document_glyphs g JOIN glyph_occurrences o ON g.id=o.glyph JOIN glyph_documents d ON d.id=o.doc WHERE d.path IN (SELECT value FROM json_each(?)) GROUP BY g.id''',(packed(active_paths),))]

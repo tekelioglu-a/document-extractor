@@ -221,12 +221,90 @@ def catalogue_document(db, path, offsets=None):
                     if sample:
                         db.execute('UPDATE document_glyphs SET preview=? WHERE id=?',(packed(sample),key))
                         with_preview.add(key)
+                # A blank graphical procedure with positive advance is spacing,
+                # not an unknown painted glyph. Keep the original identity key.
+                if original is None and g.get('empty_ink') and g['bbox'][2]>g['bbox'][0]:
+                    db.execute("UPDATE document_glyphs SET char=' ',status='From geometry' "
+                               "WHERE id=? AND char IS NULL AND revision=0",(key,))
                 occurrences.append((doc, page['number'], g['id'], key, g.get('visual_id'), packed(g['bbox'])))
             db.executemany('INSERT INTO glyph_occurrences VALUES(?,?,?,?,?,?)', occurrences)
         if path.stat().st_mtime_ns != stat.st_mtime_ns or path.stat().st_size != stat.st_size:
             raise ValueError(f'{path} changed during indexing; run dex run again')
     return True
 
+
+
+class LocalOCR:
+    """One local Ollama connection policy per extraction run."""
+    def __init__(self):
+        self.available = True
+
+    def recognise(self, png):
+        import base64
+        import sys
+        from urllib.request import Request, build_opener, ProxyHandler
+        if not self.available:
+            return None
+        body = dict(model='glm-ocr', stream=False, options={'temperature':0},
+                    messages=[dict(role='user', content='Text Recognition:',
+                                   images=[base64.b64encode(png).decode('ascii')])])
+        try:
+            request = Request('http://127.0.0.1:11434/api/chat',
+                              data=packed(body).encode(), headers={'Content-Type':'application/json'})
+            with build_opener(ProxyHandler({})).open(request, timeout=120) as response:
+                value=json.load(response)['message']['content'].strip()
+        except (OSError, ValueError, KeyError, TypeError, AttributeError) as error:
+            self.available=False
+            print(f'WARNING: local GLM-OCR unavailable: {error}; unresolved glyphs retained',file=sys.stderr)
+            return None
+        # A single glyph is being recognised, not a line or a formula.
+        return value if len(value)==1 and valid_text(value) and not value.isspace() else None
+
+
+def recognise_document(db, document, source, ocr):
+    """Resolve unique unknown identities from their measured original ink.
+    A saved correction (including an explicit unknown) always takes precedence.
+    """
+    import pymupdf as pdf
+    from PIL import Image, ImageOps
+    from io import BytesIO
+    if not ocr.available:
+        return
+    pending = {(r['page'],r['occurrence']):r['glyph'] for r in db.execute("""
+        SELECT o.page,o.occurrence,o.glyph FROM glyph_occurrences o
+        JOIN document_glyphs g ON g.id=o.glyph
+        WHERE o.doc=? AND g.char IS NULL AND g.revision=0 AND o.visual IS NOT NULL
+        """,(document['id'],))}
+    if not pending:
+        return
+    attempted=set()
+    data=import_module('pdf2json').read_document(document['path'])
+    with pdf.open(source) as original:
+        for page in data['pages']:
+            p=original[page['number']-1]
+            display=None
+            for g in page['glyphs']:
+                identity=pending.get((page['number'],g['id']))
+                if not identity or identity in attempted or not g.get('ink_bbox') or g.get('type')==3:
+                    continue
+                box=pdf.Rect(g['ink_bbox']) & p.rect
+                if box.is_empty or min(box.width,box.height)<=0:
+                    continue
+                attempted.add(identity)
+                scale=96/max(box.width,box.height)
+                if display is None:
+                    display=p.get_displaylist()
+                pix=display.get_pixmap(matrix=pdf.Matrix(scale,scale),clip=box,colorspace=pdf.csRGB)
+                image=ImageOps.expand(Image.frombytes('RGB',(pix.width,pix.height),pix.samples),border=16,fill='white')
+                png=BytesIO()
+                image.save(png,format='PNG')
+                value=ocr.recognise(png.getvalue())
+                if not ocr.available:
+                    return
+                if value is not None:
+                    with db:
+                        db.execute("""UPDATE document_glyphs SET char=?,status='GLM-OCR'
+                                      WHERE id=? AND char IS NULL AND revision=0""",(value,identity))
 
 
 # One owner for human edits and correction history.

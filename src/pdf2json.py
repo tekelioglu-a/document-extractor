@@ -1,4 +1,4 @@
-"""Extract PDF physical data without OCR or semantic interpretation.
+"""Extract PDF physical data, then identify unresolved glyphs before layout.
 
 Output: one <relative PDF stem>/physical.json per PDF. UTF-8 object with
 format='dex-physical', source (relative path), metadata (PDF metadata),
@@ -33,6 +33,7 @@ from concurrent.futures import ProcessPoolExecutor
 from time import monotonic
 from xml.etree import ElementTree as ET
 from fontTools import agl
+from geometry import measure_glyphs
 import pymupdf as pdf
 
 
@@ -246,13 +247,15 @@ def page_data(task):
                                    code=code, glyph_id=gid, origin=origin, bbox=bbox))
         font_records = p.get_fonts(full=True)
         glyph_uses = associate_glyphs(doc, p, glyphs, scene, font_records)
-        return dict(number=index+1, width=p.rect.width, height=p.rect.height,
+        result = dict(number=index+1, width=p.rect.width, height=p.rect.height,
                     rotation=p.rotation, rotation_matrix=list(p.rotation_matrix), scene=scene,
                     glyphs=glyphs, glyph_uses=glyph_uses, operations=[dict(id=prefix+f'o{i}', kind=k, bbox=b)
                     for i,(k,b) in enumerate(p.get_bboxlog())],
                     paths=[dict(d,id=prefix+f'v{i}') for i,d in enumerate(p.get_drawings(extended=True))],
                     images=[dict(d,id=prefix+f'i{i}') for i,d in enumerate(p.get_image_info(xrefs=True))],
                     fonts=font_records)
+        measure_glyphs(result)
+        return result
 
 
 def encode(value):
@@ -364,7 +367,7 @@ def read_page(document, offset):
     return page
 
 
-def extract(source, output, manifest, glyph_directory, workers):
+def extract(source, output, manifest, glyph_directory, workers, fast=False):
     """Process manifest-owned PDFs, with page-level parallelism and direct output."""
     source, output = Path(source).resolve(), Path(output).resolve()
     root = source if source.is_dir() else source.parent
@@ -373,7 +376,11 @@ def extract(source, output, manifest, glyph_directory, workers):
     database = catalogue.database_path(glyph_directory, create=True)
     with catalogue.connect(database) as db:
         db.executescript(catalogue.SCHEMA)
+    layout = import_module('parser')
+    params = layout.load_parameters()
     failures = 0
+    ocr = None if fast else catalogue.LocalOCR()
+    relabel = import_module('cli-glyph-relabel')
     with ProcessPoolExecutor(max_workers=workers) as pool:
         for record in manifest['documents']:
             for row in record['attachments']:
@@ -403,6 +410,14 @@ def extract(source, output, manifest, glyph_directory, workers):
                     offsets = write_document(target, data, pool.map(page_data, ((str(path), i) for i in range(count))), encode)
                     with catalogue.connect(database) as db:
                         catalogue.catalogue_document(db, target.resolve(), offsets)
+                        document = db.execute('SELECT * FROM glyph_documents WHERE path=?',
+                                            (str(target.resolve()),)).fetchone()
+                        if ocr is not None:
+                            catalogue.recognise_document(db, document, path, ocr)
+                        relabel.apply_document(db, document)
+                        document = db.execute('SELECT * FROM glyph_documents WHERE id=?',
+                                              (document['id'],)).fetchone()
+                    layout.write_layout(document,params)
                     print(f'{row["file"]}: {monotonic()-start:.2f} s',flush=True)
                 except Exception as exc:
                     failures += 1

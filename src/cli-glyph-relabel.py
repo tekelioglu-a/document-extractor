@@ -1,4 +1,4 @@
-"""Apply persistent human glyph decisions to existing physical JSON.
+"""Apply persistent glyph decisions to existing physical JSON.
 
 Original document Unicode and raw glyph properties remain available as
 evidence. The effective Unicode and identification status change, but the
@@ -22,7 +22,7 @@ def apply_document(db, document):
 
     db is the existing SQLite connection, document a glyph_documents row.
     Return the number of changed occurrences and pages. A zero return means
-    the output was already current or there were no human decisions. A write
+    the output was already current or there were no saved decisions. A write
     transaction prevents simultaneous reviewer changes to this document's
     labels. Validate its registered file and all edited occurrences before
     writing anything. Do not run this concurrently with extraction.
@@ -30,14 +30,14 @@ def apply_document(db, document):
     path = Path(document['path'])
     db.execute('BEGIN IMMEDIATE')
     with db:
-        # Only identities touched by a reviewer need a new label. Revisions
-        # also advance on Undo, so an undone correction is applied correctly.
+        # Automatic recognition and reviewer changes share this writer.
+        # Revisions also advance on Undo, so undone corrections are applied.
         rows = db.execute('''
             SELECT o.page, o.occurrence, g.id, g.gid, g.original,
                    g.char, g.status, g.bold, g.italic, g.revision
             FROM glyph_occurrences o
             JOIN document_glyphs g ON g.id = o.glyph
-            WHERE o.doc = ? AND g.revision > 0
+            WHERE o.doc = ? AND (g.revision > 0 OR g.status IN ('GLM-OCR','From geometry'))
         ''', (document['id'],))
         decisions = {(r['page'], r['occurrence']): r for r in rows}
         if not decisions:

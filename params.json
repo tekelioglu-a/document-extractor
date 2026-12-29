@@ -1,0 +1,696 @@
+{
+    "paragraph": {
+        "minimum_relative_font_size_difference": 0.02
+    },
+    "scripts": {
+        "minimum_relative_baseline_displacement": 0.02
+    },
+    "table": {
+        "relative_alignment_tolerance": 0.02
+    },
+    "grouping": {
+        "gap_multiplier": 3.0
+    },
+    "geometry": {
+        "baseline_tolerance": 0.02,
+    "layout_min_run_fraction": 0.22,
+    "layout_min_gutter_rows": 3,
+    "layout_margin_size_ratio": 0.15,
+    "layout_edge_fraction": 0.10,
+        "run_gap_em": 1.25,
+        "paragraph_spacing_ratio": 1.45,
+        "indent_em": 0.5,
+        "column_gutter_em": 1.4,
+        "script_gap_em": 0.7,
+        "script_max_shift_em": 0.85,
+        "margin_fraction": 0.18,
+        "margin_gap_em": 0.65,
+        "margin_strong_gap_em": 1.5,
+        "margin_band_em": 0.6,
+        "margin_run_gap_em": 2.4,
+        "margin_sparse_fraction": 0.30,
+        "margin_position_bins": 80,
+        "margin_short_glyphs": 5,
+        "raster_white_fraction": 0.98,
+        "word_gap_em": 0.18,
+        "word_baseline_tolerance": 0.25,
+        "script_join_horizontal_em": 1.2,
+        "operator_limit_shift_em": 2.0,
+        "fraction_bar_height_em": 0.08,
+        "fraction_min_width_em": 0.4,
+        "fraction_margin_em": 0.2,
+        "fraction_shift_em": 1.5,
+        "separator_min_width_em": 4,
+        "separator_max_height_em": 0.2,
+        "figure_min_width_em": 3,
+        "figure_min_height_em": 2,
+        "footnote_start_fraction": 0.7,
+        "heading_separation_em": 0.4,
+        "heading_relative_line_length": 0.65,
+        "normal_spacing_min_em": 0.65,
+        "normal_spacing_max_em": 2.0,
+        "script_band_width_em": 4
+    },
+    "maths": {
+        "protected_operators": [
+            {
+                "id": "integral",
+                "symbols": [
+                    "∫"
+                ],
+                "unicode": [
+                    "U+222B"
+                ],
+                "status": "agreed",
+                "family": "integration",
+                "aliases": [],
+                "content_mathml": "int",
+                "presentation_mathml": {
+                    "element": "mo",
+                    "largeop": true,
+                    "movablelimits": false
+                },
+                "ownership": {
+                    "protected": true,
+                    "lower": "bound",
+                    "upper": "bound",
+                    "positions": [
+                        "above",
+                        "below",
+                        "upper_right",
+                        "lower_right"
+                    ]
+                }
+            },
+            {
+                "id": "sum",
+                "symbols": [
+                    "∑"
+                ],
+                "unicode": [
+                    "U+2211"
+                ],
+                "status": "agreed",
+                "family": "aggregation",
+                "aliases": [],
+                "content_mathml": "sum",
+                "presentation_mathml": {
+                    "element": "mo",
+                    "largeop": true,
+                    "movablelimits": true
+                },
+                "ownership": {
+                    "protected": true,
+                    "lower": "constraint",
+                    "upper": "bound",
+                    "positions": [
+                        "above",
+                        "below",
+                        "upper_right",
+                        "lower_right"
+                    ]
+                }
+            },
+            {
+                "id": "product",
+                "symbols": [
+                    "∏"
+                ],
+                "unicode": [
+                    "U+220F"
+                ],
+                "status": "agreed",
+                "family": "aggregation",
+                "aliases": [],
+                "content_mathml": "product",
+                "presentation_mathml": {
+                    "element": "mo",
+                    "largeop": true,
+                    "movablelimits": true
+                },
+                "ownership": {
+                    "protected": true,
+                    "lower": "constraint",
+                    "upper": "bound",
+                    "positions": [
+                        "above",
+                        "below",
+                        "upper_right",
+                        "lower_right"
+                    ]
+                }
+            },
+            {
+                "id": "max",
+                "symbols": [
+                    "max"
+                ],
+                "unicode": [
+                    "U+006D U+0061 U+0078"
+                ],
+                "status": "agreed",
+                "family": "extremum",
+                "aliases": [],
+                "content_mathml": "max",
+                "presentation_mathml": {
+                    "element": "mo",
+                    "largeop": false,
+                    "movablelimits": true
+                },
+                "ownership": {
+                    "protected": true,
+                    "lower": "constraint",
+                    "upper": "constraint",
+                    "positions": [
+                        "above",
+                        "below",
+                        "upper_right",
+                        "lower_right"
+                    ]
+                }
+            },
+            {
+                "id": "min",
+                "symbols": [
+                    "min"
+                ],
+                "unicode": [
+                    "U+006D U+0069 U+006E"
+                ],
+                "status": "agreed",
+                "family": "extremum",
+                "aliases": [],
+                "content_mathml": "min",
+                "presentation_mathml": {
+                    "element": "mo",
+                    "largeop": false,
+                    "movablelimits": true
+                },
+                "ownership": {
+                    "protected": true,
+                    "lower": "constraint",
+                    "upper": "constraint",
+                    "positions": [
+                        "above",
+                        "below",
+                        "upper_right",
+                        "lower_right"
+                    ]
+                }
+            },
+            {
+                "id": "limit",
+                "symbols": [
+                    "lim"
+                ],
+                "unicode": [
+                    "U+006C U+0069 U+006D"
+                ],
+                "status": "agreed",
+                "family": "limit",
+                "aliases": [],
+                "content_mathml": "limit",
+                "presentation_mathml": {
+                    "element": "mo",
+                    "largeop": false,
+                    "movablelimits": true
+                },
+                "ownership": {
+                    "protected": true,
+                    "lower": "constraint",
+                    "upper": "constraint",
+                    "positions": [
+                        "above",
+                        "below",
+                        "upper_right",
+                        "lower_right"
+                    ]
+                }
+            },
+            {
+                "id": "double_integral",
+                "symbols": [
+                    "∬"
+                ],
+                "unicode": [
+                    "U+222C"
+                ],
+                "status": "proposed",
+                "family": "integration",
+                "aliases": [],
+                "content_mathml": null,
+                "presentation_mathml": {
+                    "element": "mo",
+                    "largeop": true,
+                    "movablelimits": false
+                },
+                "ownership": {
+                    "protected": true,
+                    "lower": "bound",
+                    "upper": "bound",
+                    "positions": [
+                        "above",
+                        "below",
+                        "upper_right",
+                        "lower_right"
+                    ]
+                }
+            },
+            {
+                "id": "triple_integral",
+                "symbols": [
+                    "∭"
+                ],
+                "unicode": [
+                    "U+222D"
+                ],
+                "status": "proposed",
+                "family": "integration",
+                "aliases": [],
+                "content_mathml": null,
+                "presentation_mathml": {
+                    "element": "mo",
+                    "largeop": true,
+                    "movablelimits": false
+                },
+                "ownership": {
+                    "protected": true,
+                    "lower": "bound",
+                    "upper": "bound",
+                    "positions": [
+                        "above",
+                        "below",
+                        "upper_right",
+                        "lower_right"
+                    ]
+                }
+            },
+            {
+                "id": "contour_integral",
+                "symbols": [
+                    "∮"
+                ],
+                "unicode": [
+                    "U+222E"
+                ],
+                "status": "proposed",
+                "family": "integration",
+                "aliases": [],
+                "content_mathml": null,
+                "presentation_mathml": {
+                    "element": "mo",
+                    "largeop": true,
+                    "movablelimits": false
+                },
+                "ownership": {
+                    "protected": true,
+                    "lower": "bound",
+                    "upper": "bound",
+                    "positions": [
+                        "above",
+                        "below",
+                        "upper_right",
+                        "lower_right"
+                    ]
+                }
+            },
+            {
+                "id": "surface_integral",
+                "symbols": [
+                    "∯"
+                ],
+                "unicode": [
+                    "U+222F"
+                ],
+                "status": "proposed",
+                "family": "integration",
+                "aliases": [],
+                "content_mathml": null,
+                "presentation_mathml": {
+                    "element": "mo",
+                    "largeop": true,
+                    "movablelimits": false
+                },
+                "ownership": {
+                    "protected": true,
+                    "lower": "bound",
+                    "upper": "bound",
+                    "positions": [
+                        "above",
+                        "below",
+                        "upper_right",
+                        "lower_right"
+                    ]
+                }
+            },
+            {
+                "id": "volume_integral",
+                "symbols": [
+                    "∰"
+                ],
+                "unicode": [
+                    "U+2230"
+                ],
+                "status": "proposed",
+                "family": "integration",
+                "aliases": [],
+                "content_mathml": null,
+                "presentation_mathml": {
+                    "element": "mo",
+                    "largeop": true,
+                    "movablelimits": false
+                },
+                "ownership": {
+                    "protected": true,
+                    "lower": "bound",
+                    "upper": "bound",
+                    "positions": [
+                        "above",
+                        "below",
+                        "upper_right",
+                        "lower_right"
+                    ]
+                }
+            },
+            {
+                "id": "coproduct",
+                "symbols": [
+                    "∐"
+                ],
+                "unicode": [
+                    "U+2210"
+                ],
+                "status": "proposed",
+                "family": "aggregation",
+                "aliases": [],
+                "content_mathml": null,
+                "presentation_mathml": {
+                    "element": "mo",
+                    "largeop": true,
+                    "movablelimits": true
+                },
+                "ownership": {
+                    "protected": true,
+                    "lower": "constraint",
+                    "upper": "bound",
+                    "positions": [
+                        "above",
+                        "below",
+                        "upper_right",
+                        "lower_right"
+                    ]
+                }
+            },
+            {
+                "id": "union",
+                "symbols": [
+                    "⋃"
+                ],
+                "unicode": [
+                    "U+22C3"
+                ],
+                "status": "proposed",
+                "family": "aggregation",
+                "aliases": [],
+                "content_mathml": "union",
+                "presentation_mathml": {
+                    "element": "mo",
+                    "largeop": true,
+                    "movablelimits": true
+                },
+                "ownership": {
+                    "protected": true,
+                    "lower": "constraint",
+                    "upper": "bound",
+                    "positions": [
+                        "above",
+                        "below",
+                        "upper_right",
+                        "lower_right"
+                    ]
+                }
+            },
+            {
+                "id": "intersection",
+                "symbols": [
+                    "⋂"
+                ],
+                "unicode": [
+                    "U+22C2"
+                ],
+                "status": "proposed",
+                "family": "aggregation",
+                "aliases": [],
+                "content_mathml": "intersect",
+                "presentation_mathml": {
+                    "element": "mo",
+                    "largeop": true,
+                    "movablelimits": true
+                },
+                "ownership": {
+                    "protected": true,
+                    "lower": "constraint",
+                    "upper": "bound",
+                    "positions": [
+                        "above",
+                        "below",
+                        "upper_right",
+                        "lower_right"
+                    ]
+                }
+            },
+            {
+                "id": "logical_or",
+                "symbols": [
+                    "⋁"
+                ],
+                "unicode": [
+                    "U+22C1"
+                ],
+                "status": "proposed",
+                "family": "aggregation",
+                "aliases": [],
+                "content_mathml": "or",
+                "presentation_mathml": {
+                    "element": "mo",
+                    "largeop": true,
+                    "movablelimits": true
+                },
+                "ownership": {
+                    "protected": true,
+                    "lower": "constraint",
+                    "upper": "bound",
+                    "positions": [
+                        "above",
+                        "below",
+                        "upper_right",
+                        "lower_right"
+                    ]
+                }
+            },
+            {
+                "id": "logical_and",
+                "symbols": [
+                    "⋀"
+                ],
+                "unicode": [
+                    "U+22C0"
+                ],
+                "status": "proposed",
+                "family": "aggregation",
+                "aliases": [],
+                "content_mathml": "and",
+                "presentation_mathml": {
+                    "element": "mo",
+                    "largeop": true,
+                    "movablelimits": true
+                },
+                "ownership": {
+                    "protected": true,
+                    "lower": "constraint",
+                    "upper": "bound",
+                    "positions": [
+                        "above",
+                        "below",
+                        "upper_right",
+                        "lower_right"
+                    ]
+                }
+            },
+            {
+                "id": "supremum",
+                "symbols": [
+                    "sup"
+                ],
+                "unicode": [
+                    "U+0073 U+0075 U+0070"
+                ],
+                "status": "proposed",
+                "family": "extremum",
+                "aliases": [],
+                "content_mathml": null,
+                "presentation_mathml": {
+                    "element": "mo",
+                    "largeop": false,
+                    "movablelimits": true
+                },
+                "ownership": {
+                    "protected": true,
+                    "lower": "constraint",
+                    "upper": "constraint",
+                    "positions": [
+                        "above",
+                        "below",
+                        "upper_right",
+                        "lower_right"
+                    ]
+                }
+            },
+            {
+                "id": "infimum",
+                "symbols": [
+                    "inf"
+                ],
+                "unicode": [
+                    "U+0069 U+006E U+0066"
+                ],
+                "status": "proposed",
+                "family": "extremum",
+                "aliases": [],
+                "content_mathml": null,
+                "presentation_mathml": {
+                    "element": "mo",
+                    "largeop": false,
+                    "movablelimits": true
+                },
+                "ownership": {
+                    "protected": true,
+                    "lower": "constraint",
+                    "upper": "constraint",
+                    "positions": [
+                        "above",
+                        "below",
+                        "upper_right",
+                        "lower_right"
+                    ]
+                }
+            },
+            {
+                "id": "limit_superior",
+                "symbols": [
+                    "lim sup"
+                ],
+                "unicode": [
+                    "U+006C U+0069 U+006D U+0020 U+0073 U+0075 U+0070"
+                ],
+                "status": "proposed",
+                "family": "limit",
+                "aliases": [],
+                "content_mathml": null,
+                "presentation_mathml": {
+                    "element": "mo",
+                    "largeop": false,
+                    "movablelimits": true
+                },
+                "ownership": {
+                    "protected": true,
+                    "lower": "constraint",
+                    "upper": "constraint",
+                    "positions": [
+                        "above",
+                        "below",
+                        "upper_right",
+                        "lower_right"
+                    ]
+                }
+            },
+            {
+                "id": "limit_inferior",
+                "symbols": [
+                    "lim inf"
+                ],
+                "unicode": [
+                    "U+006C U+0069 U+006D U+0020 U+0069 U+006E U+0066"
+                ],
+                "status": "proposed",
+                "family": "limit",
+                "aliases": [],
+                "content_mathml": null,
+                "presentation_mathml": {
+                    "element": "mo",
+                    "largeop": false,
+                    "movablelimits": true
+                },
+                "ownership": {
+                    "protected": true,
+                    "lower": "constraint",
+                    "upper": "constraint",
+                    "positions": [
+                        "above",
+                        "below",
+                        "upper_right",
+                        "lower_right"
+                    ]
+                }
+            },
+            {
+                "id": "argmax",
+                "symbols": [
+                    "arg max"
+                ],
+                "unicode": [
+                    "U+0061 U+0072 U+0067 U+0020 U+006D U+0061 U+0078"
+                ],
+                "status": "proposed",
+                "family": "extremum",
+                "aliases": [],
+                "content_mathml": null,
+                "presentation_mathml": {
+                    "element": "mo",
+                    "largeop": false,
+                    "movablelimits": true
+                },
+                "ownership": {
+                    "protected": true,
+                    "lower": "constraint",
+                    "upper": "constraint",
+                    "positions": [
+                        "above",
+                        "below",
+                        "upper_right",
+                        "lower_right"
+                    ]
+                }
+            },
+            {
+                "id": "argmin",
+                "symbols": [
+                    "arg min"
+                ],
+                "unicode": [
+                    "U+0061 U+0072 U+0067 U+0020 U+006D U+0069 U+006E"
+                ],
+                "status": "proposed",
+                "family": "extremum",
+                "aliases": [],
+                "content_mathml": null,
+                "presentation_mathml": {
+                    "element": "mo",
+                    "largeop": false,
+                    "movablelimits": true
+                },
+                "ownership": {
+                    "protected": true,
+                    "lower": "constraint",
+                    "upper": "constraint",
+                    "positions": [
+                        "above",
+                        "below",
+                        "upper_right",
+                        "lower_right"
+                    ]
+                }
+            }
+        ]
+    }
+}
