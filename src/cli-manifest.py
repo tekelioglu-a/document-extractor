@@ -172,8 +172,8 @@ def counts(tree):
 
 def validate(tree):
     """Validate the common schema and refuse duplicate or unsafe ownership."""
-    require(isinstance(tree, dict) and tree.get("type") == "database" and tree.get("schema") == 11,
-            "Expected NSFConnector-compatible schema 11")
+    require(isinstance(tree, dict) and tree.get("type") == "database",
+            "Expected NSFConnector-compatible database object")
     require(tree["mode"] == "export" and tree["summary"]["type"] == "summary"
             and tree["summary"]["complete"] is True and tree["summary"]["limited"] is False,
             "Manifest must describe a complete, unlimited export")
@@ -280,7 +280,10 @@ def manifest(source):
         if path.exists() or path.is_symlink():
             require(path.is_file() and not path.is_symlink(), f"Not a regular manifest: {path}")
             tree = json.loads(path.read_text(encoding="utf-8-sig")) if path.suffix == ".json" else from_jsonl(path)
-            existing.append(validate(tree))
+            try:
+                existing.append(validate(tree))
+            except (ValueError, KeyError, TypeError) as error:
+                raise ValueError(f"{path}: {error}") from error
     if existing:
         require(len(existing) == 1 or existing[0] == existing[1], "manifest.json and manifest.jsonl disagree")
         tree, action = existing[0], "Reused"

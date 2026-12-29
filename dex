@@ -8,7 +8,7 @@ from runpy import run_path
 VERSION = "0.1"
 COMMANDS = (
     "check-tools", "glyph-reference", "manifest", "run",
-    "glyph-review", "glyph-audit", "relabel",
+    "glyph-review", "glyph-audit", "relabel", "json-browser",
 )
 
 
@@ -27,12 +27,27 @@ def main():
     if args.command == "check-tools":
         # Load the requested hyphenated filename without a custom importer.
         return run_path(str(Path(__file__).resolve().parent / "src" / "cli-check-tools.py"))["check_tools"]()
+    if args.command == "json-browser":
+        if not args.o:
+            parser.error("-o OUTPUT is required")
+        from sys import path
+        path.insert(0, str(Path(__file__).resolve().parent / "src"))
+        from json_browser import browse
+        return browse(args.o)
     if args.command in ("manifest", "run"):
         if not args.i:
             parser.error("-i SOURCE is required")
         try:
             # Both commands use the same manifest implementation.
-            run_path(str(Path(__file__).resolve().parent / "src" / "cli-manifest.py"))["manifest"](args.i)
+            if args.command == "run" and not args.o:
+                parser.error("-o OUTPUT is required")
+            source = Path(args.i)
+            tree = run_path(str(Path(__file__).resolve().parent / "src" / "cli-manifest.py"))["manifest"](source.parent if source.is_file() else source)
+            if args.command == "run":
+                from sys import path
+                path.insert(0, str(Path(__file__).resolve().parent / "src"))
+                from pdf2json import extract
+                return extract(source, args.o, tree)
         except (OSError, ValueError, KeyError, TypeError) as error:
             parser.error(str(error))
         if args.command == "manifest":
