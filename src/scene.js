@@ -153,19 +153,22 @@ const layoutPatterns={
     herringbone:['M0 0l6 6 6 -6 M0 6l6 6 6 -6'],
     pinstripe:['M3 0v12'],
     diagonal:['M-3 3l6 -6 M0 12L12 0 M9 15l6 -6'],
-    'broken-pinstripe':['M3 1v4 M9 7v4'],
     'broken-diagonal':['M1 5l4 -4 M7 11l4 -4'],
     crosses:['M2 2l5 5 M7 2L2 7']
 };
 let layoutPatternSerial=0;
 function layoutFill(defs,pref){
-    if(!layoutPatterns[pref.pattern])return pref.color;
+    const opacity=(pref.opacity??60)/100;
+    // Blend against white, keeping the hierarchy opaque so children replace
+    // their parent's tint rather than accumulating it.
+    const color='#'+[1,3,5].map(i=>Math.round(255-(255-parseInt(pref.color.slice(i,i+2),16))*opacity).toString(16).padStart(2,'0')).join('');
+    if(!layoutPatterns[pref.pattern])return color;
     const id='dex-layout-pattern-'+(++layoutPatternSerial);
     const tile=svgNode('pattern',{id,patternUnits:'userSpaceOnUse',width:12,height:12});
-    tile.append(svgNode('rect',{width:12,height:12,fill:pref.color}));
+    tile.append(svgNode('rect',{width:12,height:12,fill:color}));
     const [d,cap]=layoutPatterns[pref.pattern];
     tile.append(svgNode('path',{d,fill:'none',stroke:'#000','stroke-width':pref.pattern==='dots'?1.8:.65,
-        'stroke-linecap':cap||'butt','stroke-opacity':(pref.opacity??35)/100}));
+        'stroke-linecap':cap||'butt','stroke-opacity':1}));
     defs.append(tile);
     return 'url(#'+id+')';
 }

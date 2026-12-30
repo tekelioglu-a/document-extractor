@@ -148,6 +148,7 @@ def glyph_reference(directory, source, wsl, workers):
         faces = discover(source, wsl)
         catalogue = import_module('glyph-catalogue')
         database = catalogue.database_path(directory, create=True)
+        catalogue.prepare_reference(database)
         with catalogue.connect(database) as db:
             db.executescript(catalogue.REFERENCE_SCHEMA)
             # Reference tables are maintained in the catalogue module.

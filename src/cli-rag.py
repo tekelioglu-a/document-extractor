@@ -3,6 +3,9 @@ from contextlib import closing
 from importlib import import_module
 from pathlib import Path
 from time import monotonic
+import tempfile
+from xml.etree import ElementTree as ET
+import pymupdf as pdf
 
 from emitter import atomic_json, elapsed, read_layout, layout_digest
 from pdf2json import check_document, read_page
@@ -10,7 +13,7 @@ from pdf2json import check_document, read_page
 catalogue=import_module('glyph-catalogue')
 
 
-def project_document(layout,pages):
+def project_document(layout,pages,render=None):
     """Project the existing tree, using physical pages only for link annotations."""
     source=layout['source']
     root=layout['document']
@@ -21,9 +24,8 @@ def project_document(layout,pages):
                                   'row','column','rowspan','colspan','x','y','width','height') if k in n}
         if kind=='figure' and any(c['type'] not in ('image','figure_text','figure_caption') for c in n['children']):
             raise ValueError('Older figure grammar; run dex page-layout before RAG export')
-        if kind=='image':
-            result['image_reference']=dict(file='physical.json',physical_page=sheet,
-                                           scene_crop=n['scene_crop'])
+        if kind in ('figure','image') and render:
+            result['image_reference']=render(n)
         if kind=='table_cell' and 'column' not in n and 'bbox' in n:
             # Older trees never emitted grid indices. Preserve their existing
             # cell geometry rather than inventing a span or rerunning detection.
@@ -37,6 +39,8 @@ def project_document(layout,pages):
 
     document=dict(type='document',children=[project(n) for n in root['children'] if n['type']=='metadata'])
     for sheet,physical in zip(sheets,pages,strict=True):
+        if render:
+            render.sheet(physical)
         number=sheet['number']
         if physical['number']!=number:
             raise ValueError('Physical page does not match layout')
@@ -47,6 +51,8 @@ def project_document(layout,pages):
                 anchors.setdefault(occurrence,[]).append(link['id'])
         exported=dict(type='physical_page',number=number,children=[])
         for page in sheet['children']:
+            if render:
+                render.origin=page['bbox'][:2]
             out=project(page,number,anchors)
             box=page['bbox']; middle=(sheet['bbox'][0]+sheet['bbox'][2])/2
             label=str(number)
@@ -66,7 +72,70 @@ def project_document(layout,pages):
             exported['children'].append(out)
         document['children'].append(exported)
     digest=layout_digest(layout)
-    return dict(format='dex-rag',version='0.1',source=source,layout_sha256=digest,document=document)
+    return dict(format='dex-rag',version='0.2',source=source,layout_sha256=digest,document=document)
+
+
+def rag_path(record):
+    stem=Path(record['source']).stem
+    return Path(record['path']).parent/(stem+'.rag')/(stem+'.json')
+
+
+class Images:
+    """Render independent PNGs from the authoritative physical SVG scene."""
+    def __init__(self,directory,stem):
+        self.folder=directory/(stem+'.images')
+        self.folder.mkdir()
+        self.figure=self.image=0
+        self.scene=None
+        self.pdf=None
+
+    def sheet(self,physical):
+        if self.pdf is not None:
+            self.pdf.close()
+        self.pdf=None
+        self.scene=physical['scene']
+
+    def __call__(self,n):
+        if n['type']=='figure':
+            self.figure+=1
+            self.image=0
+            name=f'figure_{self.figure:03}'
+            x,y=self.origin
+            a,b,A,B=n['bbox']
+            crop=[a+x,b+y,A+x,B+y]
+        else:
+            self.image+=1
+            name=f'figure_{self.figure:03}_image_{self.image:03}'
+            crop=n['scene_crop']
+        if self.pdf is None:
+            def xml(n):
+                e=ET.Element(n['tag'],n['attributes'])
+                e.text=n.get('text')
+                e.extend(xml(c) for c in n['children'])
+                return e
+            ET.register_namespace('','http://www.w3.org/2000/svg')
+            ET.register_namespace('xlink','http://www.w3.org/1999/xlink')
+            self.pdf=pdf.open(stream=ET.tostring(xml(self.scene),encoding='utf-8'),filetype='svg')
+        page=self.pdf[0]
+        # SVG dimensions use PDF points in the extracted scene; MuPDF's
+        # SVG renderer interprets unitless widths as CSS pixels. Correct
+        # against the original viewBox, not a fixed coordinate offset.
+        view=self.scene['attributes'].get('viewBox')
+        if view:
+            x,y,w,h=map(float,view.replace(',',' ').split())
+            a,b,A,B=crop
+            crop=[(a-x)*page.rect.width/w,(b-y)*page.rect.height/h,
+                  (A-x)*page.rect.width/w,(B-y)*page.rect.height/h]
+        clip=pdf.Rect(crop)&page.rect
+        if clip.is_empty:
+            raise ValueError('Empty figure crop')
+        path=self.folder/(name+'.png')
+        page.get_pixmap(matrix=pdf.Matrix(3,3),clip=clip,alpha=False).save(path)
+        return dict(file=self.folder.name+'/'+path.name)
+
+    def close(self):
+        if self.pdf is not None:
+            self.pdf.close()
 
 
 def write_rag(db,record):
@@ -74,6 +143,10 @@ def write_rag(db,record):
     layout=read_layout(record)
     if not layout:
         raise ValueError('No current page-layout.json; run dex page-layout')
+    corrections=catalogue.read_corrections(record)
+    if (layout.get('corrections_sha256')!=catalogue.correction_digest(corrections) or
+        layout.get('line_corrections_sha256')!=catalogue.line_digest(corrections)):
+        raise ValueError('Layout does not include current corrections; run dex refresh')
     old_links=False
     def pages():
         nonlocal old_links
@@ -81,18 +154,35 @@ def write_rag(db,record):
             page=read_page(record,offset)
             old_links|='links' not in page
             yield page
-    result=project_document(layout,pages())
-    check_document(record)
-    atomic_json(Path(record['path']).with_name('rag.json'),result)
+    path=rag_path(record)
+    with tempfile.TemporaryDirectory(dir=path.parent.parent,prefix='.rag-') as temp:
+        staging=Path(temp)/path.parent.name
+        staging.mkdir()
+        render=Images(staging,path.stem)
+        try:
+            result=project_document(layout,pages(),render)
+            check_document(record)
+            atomic_json(staging/path.name,result)
+        finally:
+            render.close()
+        previous=Path(temp)/'previous'
+        if path.parent.exists():
+            path.parent.rename(previous)
+        try:
+            staging.rename(path.parent)
+        except BaseException:
+            if previous.exists():
+                previous.rename(path.parent)
+            raise
+    Path(record['path']).with_name('rag.json').unlink(missing_ok=True)
     return old_links
 
 
 def rag(source,output,glyph_directory):
     """Export existing registered documents without OCR or PDF access."""
-    database=catalogue.database_path(glyph_directory)
     failures=processed=0
-    with closing(catalogue.connect(database)) as db:
-        db.executescript(catalogue.SCHEMA)
+    catalogue.prepare_reference(catalogue.database_path(glyph_directory,create=True))
+    with closing(catalogue.memory_index(output)) as db:
         for record in catalogue.catalogued_documents(db,output):
             if source is not None and not catalogue.matches_source(record,source):
                 continue

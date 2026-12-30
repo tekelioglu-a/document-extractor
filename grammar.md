@@ -57,7 +57,7 @@ physical_page
 page
     : header?
       separator?
-      layout_region+
+      region+
       separator?
       footnote_section?
       separator?
@@ -72,7 +72,7 @@ footer
     : (text | page_number)*
     ;
 
-layout_region
+region
     : column+
     ;
 
@@ -130,6 +130,14 @@ decorated_expression
     | munderover
     ;
 ```
+
+MathML recognition is recursive within the current expression scope. A
+decorated expression may use another MathML expression as its base, including
+an accented variable or an `mrow` enclosed by paired delimiters. Protected
+operator limits, fence contents and script operands have disjoint ownership.
+Fence recognition emits standard Presentation MathML rather than a new
+document-layout class. The delimiter pairs and accent symbols are defined in
+`src/params.json`. Unmatched delimiters are not forced into a pair.
 
 ## Tables
 

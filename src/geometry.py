@@ -125,6 +125,47 @@ def corridors(boxes, axis):
     return out
 
 
+def expand_rectangles(boxes, envelope):
+    """Partition an envelope at whitespace midpoints without cutting ink.
+
+    Prefer whole-band corridors, tiling regular and staggered panel grids.
+    In an inseparable arrangement constrain each pair on a separating axis;
+    pre-existing overlapping/outside seeds cannot safely be expanded.
+    """
+    if not boxes:
+        return []
+    if all(contains(envelope,b) for b in boxes):
+        if len(boxes)==1:
+            return [list(envelope)]
+        cuts=[((end-start)/(envelope[axis+2]-envelope[axis]),axis,(start+end)/2)
+              for axis in (0,1) if envelope[axis+2]>envelope[axis]
+              for start,end in corridors(boxes,axis)]
+        if cuts:
+            _,axis,mid=max(cuts)
+            left=[i for i,b in enumerate(boxes) if b[axis+2]<=mid]
+            right=[i for i,b in enumerate(boxes) if b[axis]>=mid]
+            result=[None]*len(boxes)
+            for indices,edge in ((left,axis+2),(right,axis)):
+                scope=list(envelope);scope[edge]=mid
+                for i,b in zip(indices,expand_rectangles([boxes[i] for i in indices],scope)):
+                    result[i]=b
+            return result
+    result=[list(envelope) if contains(envelope,b) else list(b) for b in boxes]
+    for i,a in enumerate(boxes):
+        for j in range(i+1,len(boxes)):
+            b=boxes[j]
+            axes=[k for k in (0,1) if a[k+2]<=b[k] or b[k+2]<=a[k]]
+            if not axes:
+                result[i]=list(a);result[j]=list(b)
+                continue
+            axis=max(axes,key=lambda k:(gap(a,b,k)/(max(a[k+2],b[k+2])-min(a[k],b[k]) or 1),k))
+            left,right=(i,j) if a[axis+2]<=b[axis] else (j,i)
+            mid=(boxes[left][axis+2]+boxes[right][axis])/2
+            result[left][axis+2]=min(result[left][axis+2],mid)
+            result[right][axis]=max(result[right][axis],mid)
+    return result
+
+
 def contains(outer, inner, tolerance=0):
     return all(outer[a]-tolerance<=inner[a] and inner[a+2]<=outer[a+2]+tolerance for a in (0,1))
 

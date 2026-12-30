@@ -44,6 +44,8 @@ class ParserContext:
             q=dict(g)
             x,y,X,Y=q['bbox']
             q['bbox']=[x-left,y,X-left,Y]
+            if q.get('ink_bbox'):
+                a,b,A,B=q['ink_bbox']; q['ink_bbox']=[a-left,b,A-left,B]
             if 'origin' in q:
                 q['origin']=[q['origin'][0]-left,q['origin'][1]]
             objects.append(q)

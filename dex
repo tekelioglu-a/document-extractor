@@ -8,25 +8,27 @@ from importlib import import_module
 import os
 import sys
 
-VERSION = "0.1"
+VERSION = "0.2.4"
 COMMANDS = (
-    "check-tools", "glyph-reference", "manifest", "run",
-    "review", "glyph-audit", "glyph-refresh", "page-layout", "rag",
+    "check-tools", "glyph-reference", "run",
+    "review", "refresh", "page-layout", "rag",
 )
 
 
 def main():
     """Parse command-line arguments and report the selected function."""
-    parser = argparse.ArgumentParser(description="Document extractor. Use rag to export reviewed page-layout JSON without re-extraction.")
+    parser = argparse.ArgumentParser(description="Document extractor. Use refresh to apply glyph decisions and refresh affected layout/RAG files; rag exports reviewed layout without re-extraction.")
     parser.add_argument("command", choices=COMMANDS)
     parser.add_argument("-v", action="version", version="Document Extractor Version " + VERSION)
     parser.add_argument("-i", metavar="SOURCE", help="Input file or directory")
     parser.add_argument("-o", metavar="OUTPUT", help="Output directory")
-    parser.add_argument("-l", metavar="LANGUAGE", help="Language (e.g. en)")
+    parser.add_argument("-d", metavar="DOCUMENT", help="review only the selected document in the output directory")
     parser.add_argument("-s", metavar="FONT_SOURCE", help="glyph-reference source: linux, windows, all or font directory")
     parser.add_argument("-j", type=int, metavar="WORKERS", help="workers for run or glyph-reference (default: all logical CPUs)")
     parser.add_argument("-f", "--fast", action="store_true", help="skip OCR during run; preserve all other processing")
     args = parser.parse_args()
+    if args.d is not None and args.command != "review":
+        parser.error("-d is only valid with review")
     layout_source = args.i
     if args.j is not None and (args.j < 1 or args.command not in ("glyph-reference", "run")):
         parser.error("-j requires run or glyph-reference and a positive worker count")
@@ -69,19 +71,17 @@ def main():
         if args.command == "glyph-reference":
             return import_module("cli-glyph-reference").glyph_reference(directory, args.s or "all", config["WSL"] == "Y", workers)
         if args.command == "review":
-            return import_module("cli-review").review(directory, args.o, root / "dex.conf")
+            return import_module("cli-review").review(directory, args.o, root / "dex.conf", args.d)
         if args.command == "page-layout":
             return import_module("parser").page_layout(layout_source, args.o, directory)
         if args.command == "rag":
             return import_module("cli-rag").rag(layout_source, args.o, directory)
-        if args.command == "glyph-refresh":
-            return import_module("cli-glyph-refresh").glyph_refresh(directory, args.o)
-        if args.command in ("manifest", "run"):
+        if args.command == "refresh":
+            return import_module("cli-refresh").refresh(directory, args.o)
+        if args.command == "run":
             source = Path(args.i)
             tree = import_module("cli-manifest").manifest(source.parent if source.is_file() else source)
-            if args.command == "run":
-                return import_module("pdf2json").extract(source, args.o, tree, directory, workers, fast=args.fast)
-            return 0
+            return import_module("pdf2json").extract(source, args.o, tree, directory, workers, fast=args.fast)
     except (OSError, ValueError, KeyError, TypeError) as error:
         parser.error(str(error))
     print(args.command.replace("-", "_"))

@@ -332,6 +332,30 @@ def write_document(path, header, pages, encoder=None):
     return offsets
 
 
+def physical_header(path, offsets=None):
+    """Read compact writer output page by page, with legacy JSON fallback."""
+    with Path(path).open('rb') as stream:
+        first=stream.readline()
+        if first.endswith(b',"pages":[\n'):
+            header=json.loads(first[:-len(b',"pages":[\n')]+b'}')
+            if offsets is None:
+                offsets=[]
+                while True:
+                    start=stream.tell()
+                    line=stream.readline()
+                    payload=line.rstrip(b'\r\n,')
+                    if payload==b']}':
+                        break
+                    if not payload:
+                        raise ValueError('Incomplete physical JSON')
+                    page=json.loads(payload)
+                    offsets.append((page['number'],start,len(payload)))
+            return header,offsets
+    data=read_document(path)
+    data.pop('pages')
+    return data,index_pages(path) if offsets is None else offsets
+
+
 def index_pages(path):
     """One-time index of old physical JSON, using the JSON grammar, not HTML.
 
@@ -403,13 +427,12 @@ def extract(source, output, manifest, glyph_directory, workers, fast=False):
     if output == root or root in output.parents:
         raise ValueError('Output must be outside the source directory')
     database = catalogue.database_path(glyph_directory, create=True)
-    with catalogue.connect(database) as db:
-        db.executescript(catalogue.SCHEMA)
+    catalogue.prepare_reference(database)
     layout = import_module('parser')
     params = layout.load_parameters()
     failures = 0
     ocr = None if fast else catalogue.LocalOCR()
-    glyph_refresh = import_module('cli-glyph-refresh')
+    refresh = import_module('cli-refresh')
     with ProcessPoolExecutor(max_workers=workers) as pool:
         for record in manifest['documents']:
             for row in record['attachments']:
@@ -436,17 +459,22 @@ def extract(source, output, manifest, glyph_directory, workers, fast=False):
                     target = document_directory(output, row['file']) / 'physical.json'
                     target.parent.mkdir(parents=True, exist_ok=True)
                     # Stream one physical copy, then register its page byte ranges.
-                    offsets = write_document(target, data, pool.map(page_data, ((str(path), i) for i in range(count))), encode)
-                    with catalogue.connect(database) as db:
+                    from contextlib import closing
+                    with closing(catalogue.memory_index()) as db:
+                        if target.exists():
+                            catalogue.catalogue_document(db,target.resolve())
+                        offsets = write_document(target, data, pool.map(page_data, ((str(path), i) for i in range(count))), encode)
                         catalogue.catalogue_document(db, target.resolve(), offsets)
                         document = db.execute('SELECT * FROM glyph_documents WHERE path=?',
                                             (str(target.resolve()),)).fetchone()
-                        if ocr is not None:
-                            catalogue.recognise_document(db, document, path, ocr)
-                        glyph_refresh.apply_document(db, document)
+                        try:
+                            if ocr is not None:
+                                catalogue.recognise_document(db, document, path, ocr)
+                        finally:
+                            refresh.apply_document(db, document)
                         document = db.execute('SELECT * FROM glyph_documents WHERE id=?',
                                               (document['id'],)).fetchone()
-                    layout.write_layout(document,params,db)
+                        layout.write_layout(document,params,db)
                     print(f'{row["file"]}: {elapsed(monotonic()-start)}',flush=True)
                 except Exception as exc:
                     failures += 1

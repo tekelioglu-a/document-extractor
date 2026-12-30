@@ -49,6 +49,14 @@ def elapsed(seconds):
     return f'{minutes} min {seconds} sec'
 
 
+def migrate_regions(tree):
+    if tree.get('type')=='layout_region':
+        tree['type']='region'
+    for child in tree.get('children',[]):
+        migrate_regions(child)
+    return tree
+
+
 def read_layout(record):
     """Only return the saved tree matching the registered physical revision."""
     try:
@@ -56,6 +64,7 @@ def read_layout(record):
         if (isinstance(data,dict) and data.get('format')=='dex-page-layout' and data.get('source')==record['source']
                 and data.get('physical_size')==record['size'] and data.get('physical_stamp')==record['stamp']
                 and isinstance(data.get('document'),dict) and isinstance(data['document'].get('children'),list)):
+            migrate_regions(data['document'])
             return data
     except (ValueError,KeyError,TypeError,OSError):
         pass

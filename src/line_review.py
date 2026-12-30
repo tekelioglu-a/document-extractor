@@ -1,7 +1,7 @@
 """Apply explicit line corrections after parsing; never recognise physical ink.
 
 A journal and the uncorrected tree of each edited sheet live in the existing
-catalogue. The published sidecar contains only effective semantic content.
+document-local corrections.json. The published layout contains effective semantic content.
 """
 from copy import deepcopy
 import json
@@ -10,7 +10,7 @@ from pathlib import Path
 from xml.etree import ElementTree as ET
 from importlib import import_module
 
-from emitter import atomic_json, mathml
+from emitter import atomic_json, mathml, migrate_regions
 from geometry import bounds
 
 catalogue = import_module('glyph-catalogue')
@@ -139,9 +139,8 @@ def replacement(line, value, heading=False):
     return result
 
 
-def active_edits(db, doc, sheet=None):
-    rows=db.execute('SELECT * FROM line_edits WHERE doc=? AND undone=0 ORDER BY id',(doc,))
-    return {(r['sheet'],r['anchor']):r for r in rows if sheet is None or r['sheet']==sheet}
+def active_edits(corrections):
+    return {(r['sheet'],r['anchor']):r for r in corrections.get('line_edits',[]) if not r['undone']}
 
 
 def apply_sheet(base, edits):
@@ -197,15 +196,20 @@ def apply_sheet(base, edits):
 
 
 def status(db, record, data):
-    return dict(undo=bool(db.execute('SELECT 1 FROM line_edits WHERE doc=? AND undone=0 LIMIT 1',(record['id'],)).fetchone()),
+    return dict(undo=bool(active_edits(catalogue.read_corrections(record))),
                 conflicts=len(data.get('line_review_conflicts',[])))
 
 
-def replay(db, record, data, refresh_base=False, only_sheet=None):
+def replay(db, record, data, refresh_base=False, only_sheet=None, corrections=None):
     """Apply to fresh parser output or the saved uncorrected sheet of an edit."""
-    doc=record['id']
-    edits=active_edits(db,doc)
-    known={r['sheet'] for r in db.execute('SELECT DISTINCT sheet FROM line_edits WHERE doc=?',(doc,))}
+    own=corrections is None
+    if own:
+        corrections=deepcopy(catalogue.read_corrections(record))
+    edits=active_edits(corrections)
+    known={r['sheet'] for r in corrections.get('line_edits',[])}
+    if not known:
+        return []
+    bases=corrections.setdefault('line_bases',{})
     conflicts=[] if refresh_base else [c for c in data.get('line_review_conflicts',[]) if c['sheet']!=only_sheet]
     sheets=data['document']['children']
     for i,sheet in enumerate(sheets):
@@ -216,13 +220,12 @@ def replay(db, record, data, refresh_base=False, only_sheet=None):
             continue
         if refresh_base:
             base=sheet
-            db.execute('INSERT OR REPLACE INTO line_bases VALUES(?,?,?,?,?)',
-                       (doc,number,record['size'],record['stamp'],catalogue.packed(base)))
+            bases[str(number)]=dict(size=record['size'],stamp=record['stamp'],tree=deepcopy(base))
         else:
-            row=db.execute('SELECT * FROM line_bases WHERE doc=? AND sheet=?',(doc,number)).fetchone()
+            row=bases.get(str(number))
             if not row or (row['size'],row['stamp'])!=(record['size'],record['stamp']):
                 raise ValueError('Missing current line-review base; run dex page-layout')
-            base=json.loads(row['tree'])
+            base=migrate_regions(row['tree'])
         group={key:r for (page,key),r in edits.items() if page==number}
         sheets[i],missing=apply_sheet(base,group)
         conflicts.extend(dict(sheet=number,edit=group[k]['id']) for k in sorted(missing))
@@ -233,6 +236,8 @@ def replay(db, record, data, refresh_base=False, only_sheet=None):
         data['line_review_conflicts']=conflicts
     else:
         data.pop('line_review_conflicts',None)
+    if own and refresh_base:
+        catalogue.write_corrections(record,corrections)
     return conflicts
 
 
@@ -240,13 +245,15 @@ def save(db, record, data, body):
     """Single transaction in the caller; publish only validated semantic data."""
     from parser import validate
     from pdf2json import check_document
-    doc=record['id']
+    corrections=deepcopy(catalogue.read_corrections(record))
+    edits=corrections.setdefault('line_edits',[])
+    bases=corrections.setdefault('line_bases',{})
     if body.get('action')=='undo':
-        edit=db.execute('SELECT * FROM line_edits WHERE doc=? AND undone=0 ORDER BY id DESC LIMIT 1',(doc,)).fetchone()
+        edit=next((r for r in reversed(edits) if not r['undone']),None)
         if not edit:
             raise ValueError('No line correction to undo')
         number=edit['sheet']
-        db.execute('UPDATE line_edits SET undone=1 WHERE id=?',(edit['id'],))
+        edit['undone']=True
     elif body.get('action') in ('edit','delete'):
         number=body['sheet']
         expected=body['line']
@@ -263,15 +270,18 @@ def save(db, record, data, body):
         if body['action']=='edit' and value is None:
             raise ValueError('Use Delete to remove a line')
         replacement(line,value,p['type']=='heading')
-        if not db.execute('SELECT 1 FROM line_bases WHERE doc=? AND sheet=?',(doc,number)).fetchone():
-            db.execute('INSERT INTO line_bases VALUES(?,?,?,?,?)',
-                       (doc,number,record['size'],record['stamp'],catalogue.packed(sheet)))
-        db.execute('INSERT INTO line_edits(doc,sheet,anchor,value) VALUES(?,?,?,?)',
-                   (doc,number,line_key(line),json.dumps(value,ensure_ascii=False)))
+        bases.setdefault(str(number),dict(size=record['size'],stamp=record['stamp'],tree=deepcopy(sheet)))
+        edits.append(dict(id=1+max((r['id'] for r in edits),default=0),sheet=number,
+                          anchor=line_key(line),value=json.dumps(value,ensure_ascii=False),undone=False))
     else:
         raise ValueError('Unknown line review action')
-    replay(db,record,data,only_sheet=number)
+    replay(db,record,data,only_sheet=number,corrections=corrections)
     validate(data['document'])
+    if stamp:=catalogue.line_digest(corrections):
+        data['line_corrections_sha256']=stamp
+    else:
+        data.pop('line_corrections_sha256',None)
     check_document(record)
+    catalogue.write_corrections(record,corrections)
     atomic_json(Path(record['path']).with_name('page-layout.json'),data)
     return dict(sheet=number,**status(db,record,data))

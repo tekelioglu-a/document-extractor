@@ -1,8 +1,4 @@
-"""Persistent glyph catalogue shared by extraction and review.
-
-Only extraction populates document identities and occurrences. The reviewer
-uses the same schema and connection helpers without scanning output files.
-"""
+"""Transient document indexes and the persistent reference-font dictionary."""
 import hashlib
 import json
 import re
@@ -11,13 +7,14 @@ import secrets
 import time
 import unicodedata
 from importlib import import_module
+from functools import lru_cache
+from copy import deepcopy
 from pathlib import Path
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS document_glyphs(
  id TEXT PRIMARY KEY, scope TEXT NOT NULL, font TEXT NOT NULL, gid INTEGER NOT NULL,
- original TEXT, char TEXT, status TEXT NOT NULL, bold INTEGER, italic INTEGER,
- preview TEXT, evidence TEXT, revision INTEGER NOT NULL DEFAULT 0);
+ original TEXT, preview TEXT, evidence TEXT);
 CREATE TABLE IF NOT EXISTS glyph_documents(
  id TEXT PRIMARY KEY, path TEXT UNIQUE NOT NULL, source TEXT NOT NULL,
  size INTEGER NOT NULL, stamp INTEGER NOT NULL);
@@ -26,17 +23,9 @@ CREATE TABLE IF NOT EXISTS glyph_occurrences(
  glyph TEXT NOT NULL, visual TEXT, bbox TEXT NOT NULL,
  PRIMARY KEY(doc,page,occurrence));
 CREATE INDEX IF NOT EXISTS glyph_occurrences_identity ON glyph_occurrences(glyph,doc,page);
-CREATE TABLE IF NOT EXISTS glyph_history(
- id INTEGER PRIMARY KEY, batch TEXT NOT NULL, glyph TEXT NOT NULL,
- at REAL NOT NULL, before TEXT NOT NULL, after TEXT NOT NULL, undone INTEGER DEFAULT 0);
-CREATE INDEX IF NOT EXISTS glyph_history_identity ON glyph_history(glyph,id);
-CREATE TABLE IF NOT EXISTS line_edits(
- id INTEGER PRIMARY KEY, doc TEXT NOT NULL, sheet INTEGER NOT NULL,
- anchor TEXT NOT NULL, value TEXT NOT NULL, undone INTEGER NOT NULL DEFAULT 0);
-CREATE INDEX IF NOT EXISTS line_edits_document ON line_edits(doc,sheet,id);
-CREATE TABLE IF NOT EXISTS line_bases(
- doc TEXT NOT NULL, sheet INTEGER NOT NULL, size INTEGER NOT NULL,
- stamp INTEGER NOT NULL, tree TEXT NOT NULL, PRIMARY KEY(doc,sheet));
+CREATE TABLE IF NOT EXISTS glyph_document_labels(
+ doc TEXT NOT NULL, glyph TEXT NOT NULL, char TEXT, status TEXT NOT NULL,
+ bold INTEGER, italic INTEGER, PRIMARY KEY(doc,glyph));
 CREATE TABLE IF NOT EXISTS glyph_pages(
  doc TEXT NOT NULL, page INTEGER NOT NULL, offset INTEGER NOT NULL,
  length INTEGER NOT NULL, PRIMARY KEY(doc,page));
@@ -110,11 +99,79 @@ def connect(database):
     return conn
 
 
+def prepare_reference(database):
+    """Migrate the old mixed database once, preserving a recovery copy."""
+    from contextlib import closing
+    import sys
+    with closing(connect(database)) as db, db:
+        db.executescript(REFERENCE_SCHEMA)
+        names={r[0] for r in db.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+        obsolete=names & {'document_glyphs','glyph_documents','glyph_occurrences','glyph_document_labels',
+                          'glyph_history','line_edits','line_bases','refresh_pending','glyph_pages'}
+        if names-obsolete-{'reference_faces','reference_glyphs'}:
+            raise ValueError('Unrecognised tables in glyph database; migrate manually')
+        if not obsolete:
+            return
+        backup=Path(database).with_name('glyphs.v0.1-backup.sqlite3')
+        if backup.exists():
+            raise ValueError(f'Migration backup already exists: {backup}; retain it and resolve the old database')
+        with closing(connect(backup)) as target:
+            db.backup(target)
+        if 'glyph_documents' in names and 'line_edits' in names:
+            for record in db.execute('SELECT * FROM glyph_documents'):
+                edits=[{k:r[k] for k in ('id','sheet','anchor','value','undone')}
+                       for r in db.execute('SELECT * FROM line_edits WHERE doc=? ORDER BY id',(record['id'],))]
+                if not edits:
+                    continue
+                if not Path(record['path']).is_file():
+                    print(f'WARNING: moved/missing document: recover line edits from {backup}',file=sys.stderr)
+                    continue
+                data=deepcopy(read_corrections(record))
+                if data.get('line_edits') and data['line_edits']!=edits:
+                    raise ValueError('Conflicting line journals; migration backup retained')
+                data['line_edits']=edits
+                data['line_bases']={str(r['sheet']):dict(size=r['size'],stamp=r['stamp'],tree=json.loads(r['tree']))
+                                    for r in db.execute('SELECT * FROM line_bases WHERE doc=?',(record['id'],))}
+                write_corrections(record,data)
+        for name in obsolete:
+            db.execute('DROP TABLE "'+name.replace('"','""')+'"')
+        db.commit()
+        db.execute('VACUUM')
+        print(f'DEX: migrated document data; recovery archive: {backup}',flush=True)
+
+
+def physical_paths(output, document=None):
+    root=Path(output).resolve()
+    paths=sorted(root.rglob('physical.json'))
+    if document is not None:
+        name=Path(document)
+        stem=name.with_suffix('') if name.suffix.lower()=='.pdf' else name
+        paths=[p for p in paths if (p.parent.relative_to(root)==stem or
+                                    (len(stem.parts)==1 and p.parent.name==stem.name))]
+        if len(paths)!=1:
+            raise ValueError(f'{"Ambiguous" if paths else "No matching"} document: {document}')
+    return paths
+
+
+def memory_index(output=None, document=None):
+    """Build a disposable index; never persist document samples or occurrences."""
+    db=sqlite3.connect(':memory:',check_same_thread=False)
+    db.row_factory=sqlite3.Row
+    db.executescript(SCHEMA)
+    try:
+        if output is not None:
+            for path in physical_paths(output,document):
+                catalogue_document(db,path)
+    except BaseException:
+        db.close()
+        raise
+    return db
+
+
 def catalogued_documents(db, output):
     """Select registered documents belonging to an output directory.
 
-    Paths are absolute and resolved when registered. Use the database rather
-    than walking the filesystem, so review and glyph-refresh select the same corpus.
+    Paths are absolute and resolved when indexed for the current command.
     """
     root = Path(output).resolve()
     return [row for row in db.execute('SELECT * FROM glyph_documents ORDER BY path')
@@ -153,7 +210,7 @@ def page_index(db, document):
 
 
 def catalogue_document(db, path, offsets=None):
-    """Index one immutable physical document; retain prior manual decisions.
+    """Index one physical document; keep stable identities for local corrections.
 
     The scene hashes identify the source independently of later Unicode edits.
     An exact embedded font program permits cross-document reuse with the same
@@ -165,10 +222,11 @@ def catalogue_document(db, path, offsets=None):
                   (str(path), stat.st_size, stat.st_mtime_ns)).fetchone():
         return False
     reader = import_module('pdf2json')
-    data = reader.read_document(path)
-    if data.get('format') != 'dex-physical' or any('glyph_uses' not in p for p in data['pages']):
+    data, offsets = reader.physical_header(path, offsets)
+    pages=lambda: (reader.read_page(dict(path=str(path),size=stat.st_size,stamp=stat.st_mtime_ns),o) for o in offsets)
+    if data.get('format') != 'dex-physical':
         raise ValueError(f'{path}: run the glyph-association release of dex first')
-    content = digest([data['source'], [digest(p['scene']) for p in data['pages']]])
+    content = digest([data['source'], [digest(p['scene']) for p in pages()]])
     # The content identity scopes opaque glyphs; a registration identifies a particular output.
     doc = digest([content, str(path)])
     fonts = data.get('fonts', {})
@@ -178,19 +236,22 @@ def catalogue_document(db, path, offsets=None):
         if extracted and extracted[-1].get('base64'):
             programs[int(xref)] = digest(extracted[-1]['base64'])
     with db:
-        # Remove obsolete occurrence locations if the same output was replaced;
-        # retain old identity records and their correction history.
+        # Replace occurrence locations; retain automatic labels for an unchanged source.
         for row in db.execute('SELECT id FROM glyph_documents WHERE path=?',
                               (str(path),)).fetchall():
             db.execute('DELETE FROM glyph_occurrences WHERE doc=?', (row['id'],))
             db.execute('DELETE FROM glyph_pages WHERE doc=?', (row['id'],))
+            if row['id']!=doc:
+                db.execute('DELETE FROM glyph_document_labels WHERE doc=?',(row['id'],))
             db.execute('DELETE FROM glyph_documents WHERE id=?', (row['id'],))
         db.execute('INSERT INTO glyph_documents VALUES(?,?,?,?,?)',
                    (doc, str(path), data['source'], stat.st_size, stat.st_mtime_ns))
-        save_page_index(db, doc, offsets if offsets is not None else reader.index_pages(path))
+        save_page_index(db, doc, offsets)
         existing = {r[0] for r in db.execute('SELECT id FROM document_glyphs')}
         with_preview = {r[0] for r in db.execute('SELECT id FROM document_glyphs WHERE preview IS NOT NULL')}
-        for page in data['pages']:
+        labels={}
+        old={r['glyph']:dict(r) for r in db.execute('SELECT * FROM glyph_document_labels WHERE doc=?',(doc,))}
+        for page in pages():
             nodes = {n['id']: n for n in walk(page['scene'])}
             svg_ids = {n['attributes']['id']: n for n in nodes.values() if 'id' in n['attributes']}
             uses = {u['scene_id']: u for u in page['glyph_uses']}
@@ -217,15 +278,9 @@ def catalogue_document(db, path, offsets=None):
                     scope = f'document {content} · occurrence {g["id"]}'
                 key = digest([scope, gid, original])
                 if key not in existing:
-                    kind = fonts.get(str(xref), {}).get('record', [None,None,None])[2]
-                    flags = g.get('flags', 0)
-                    bold, italic = ((int(bool(flags & 16)), int(bool(flags & 2)))
-                                    if kind and kind != 'Type3' else (None, None))
                     sample = preview(u, nodes, svg_ids)
-                    db.execute('INSERT INTO document_glyphs VALUES(?,?,?,?,?,?,?,?,?,?,?,0)',
-                               (key, scope, g['font'], gid, original, original,
-                                'From document' if original is not None else 'Unidentified',
-                                bold, italic, packed(sample) if sample else None,
+                    db.execute('INSERT INTO document_glyphs VALUES(?,?,?,?,?,?,?)',
+                               (key, scope, g['font'], gid, original, packed(sample) if sample else None,
                                 packed({'candidate': g.get('unicode_candidate'),
                                         'evidence': g.get('unicode_evidence'),
                                         'association': g.get('association')})))
@@ -238,17 +293,45 @@ def catalogue_document(db, path, offsets=None):
                     if sample:
                         db.execute('UPDATE document_glyphs SET preview=? WHERE id=?',(packed(sample),key))
                         with_preview.add(key)
-                # A blank graphical procedure with positive advance is spacing,
-                # not an unknown painted glyph. Keep the original identity key.
-                if original is None and g.get('empty_ink') and g['bbox'][2]>g['bbox'][0]:
-                    db.execute("UPDATE document_glyphs SET char=' ',status='From geometry' "
-                               "WHERE id=? AND char IS NULL AND revision=0",(key,))
                 occurrences.append((doc, page['number'], g['id'], key, g.get('visual_id'), packed(g['bbox'])))
+                if key not in labels:
+                    labels[key]=glyph_label(doc,key,g,fonts,old)
             db.executemany('INSERT INTO glyph_occurrences VALUES(?,?,?,?,?,?)', occurrences)
+        db.execute('DELETE FROM glyph_document_labels WHERE doc=?',(doc,))
+        db.executemany('INSERT INTO glyph_document_labels VALUES(?,?,?,?,?,?)',labels.values())
         if path.stat().st_mtime_ns != stat.st_mtime_ns or path.stat().st_size != stat.st_size:
             raise ValueError(f'{path} changed during indexing; run dex run again')
     return True
 
+
+
+def glyph_label(doc,key,g,fonts,old):
+    char=g.get('unicode')
+    status=g.get('unicode_source') or ('From document' if char is not None else 'Unidentified')
+    style=g.get('label') or {}
+    flags=g.get('flags',0)
+    kind=fonts.get(str(g.get('font_xref')),{}).get('record',[None,None,None])[2]
+    bold,italic=(int(bool(flags&16)),int(bool(flags&2))) if kind and kind!='Type3' else (None,None)
+    if char is None and g.get('empty_ink') and g['bbox'][2]>g['bbox'][0]:
+        char,status=' ','From geometry'
+    if char is None and old.get(key,{}).get('status')=='GLM-OCR':
+        char,status=old[key]['char'],'GLM-OCR'
+    return doc,key,char,status,style.get('bold',bold),style.get('italic',italic)
+
+
+def base_rows(db, document, keys=None):
+    sql="""SELECT g.id,g.scope,g.font,g.gid,g.original,g.preview IS NOT NULL AS has_preview,
+                  l.char,l.status,l.bold,l.italic"""
+    join=""" FROM glyph_document_labels l JOIN document_glyphs g ON g.id=l.glyph"""
+    if keys is None:
+        sql+= ",COUNT(o.occurrence) AS uses"+join+"""
+            JOIN glyph_occurrences o ON o.doc=l.doc AND o.glyph=l.glyph
+            WHERE l.doc=? GROUP BY g.id"""
+        args=(document['id'],)
+    else:
+        sql+=join+" WHERE l.doc=? AND l.glyph IN (SELECT value FROM json_each(?))"
+        args=(document['id'],packed(list(keys)))
+    return {r['id']:dict(r) for r in db.execute(sql,args)}
 
 
 class LocalOCR:
@@ -287,17 +370,19 @@ def recognise_document(db, document, source, ocr):
     from io import BytesIO
     if not ocr.available:
         return
+    corrected=read_corrections(document)['glyphs']
     pending = {(r['page'],r['occurrence']):r['glyph'] for r in db.execute("""
         SELECT o.page,o.occurrence,o.glyph FROM glyph_occurrences o
-        JOIN document_glyphs g ON g.id=o.glyph
-        WHERE o.doc=? AND g.char IS NULL AND g.revision=0 AND o.visual IS NOT NULL
-        """,(document['id'],))}
+        JOIN glyph_document_labels g ON g.doc=o.doc AND g.glyph=o.glyph
+        WHERE o.doc=? AND g.char IS NULL AND o.visual IS NOT NULL
+        """,(document['id'],)) if 'char' not in corrected.get(r['glyph'],{})}
     if not pending:
         return
     attempted=set()
-    data=import_module('pdf2json').read_document(document['path'])
+    reader=import_module('pdf2json')
     with pdf.open(source) as original:
-        for page in data['pages']:
+        for offset in page_index(db,document):
+            page=reader.read_page(document,offset)
             p=original[page['number']-1]
             display=None
             for g in page['glyphs']:
@@ -320,73 +405,148 @@ def recognise_document(db, document, source, ocr):
                     return
                 if value is not None:
                     with db:
-                        db.execute("""UPDATE document_glyphs SET char=?,status='GLM-OCR'
-                                      WHERE id=? AND char IS NULL AND revision=0""",(value,identity))
+                        db.execute("""UPDATE glyph_document_labels SET char=?,status='GLM-OCR'
+                                      WHERE doc=? AND glyph=? AND char IS NULL""",(value,document['id'],identity))
 
 
-# One owner for human edits and correction history.
-EDIT_FIELDS = ("char", "status", "bold", "italic")
+# One document-local owner for edits, revisions and undo.
+@lru_cache(maxsize=32)
+def cached_corrections(path, inode, stamp, size):
+    return json.loads(path.read_text(encoding='utf-8'))
 
-def state(row):
-    return {k: row[k] for k in EDIT_FIELDS}
+
+def read_corrections(document):
+    path=Path(document['path']).with_name('corrections.json')
+    try:
+        st=path.stat()
+    except FileNotFoundError:
+        return dict(document=document['id'],glyphs={},revisions={},history=[])
+    data=cached_corrections(path,st.st_ino,st.st_mtime_ns,st.st_size)
+    if data.get('document')!=document['id']:
+        raise ValueError(f'{path}: corrections belong to a different document')
+    return data
 
 
-def mutate(db, entries):
-    """Atomic batch with revision checks; typography alone never approves a glyph."""
-    if not isinstance(entries,list) or not 1 <= len(entries) <= 500:
+def correction_digest(data):
+    return digest(data['glyphs']) if data['glyphs'] else None
+
+
+def line_digest(data):
+    active={(r['sheet'],r['anchor']):r['value'] for r in data.get('line_edits',[]) if not r['undone']}
+    return digest(sorted((sheet,anchor,value) for (sheet,anchor),value in active.items())) if active else None
+
+
+def effective_rows(db,document,corrections=None,keys=None):
+    data=read_corrections(document) if corrections is None else corrections
+    rows=base_rows(db,document,keys)
+    for key,row in rows.items():
+        row.update(data['glyphs'].get(key,{}),revision=data['revisions'].get(key,0))
+    return rows
+
+
+def occurrence_overrides(db,document,changes):
+    result={}
+    matched=set()
+    for r in db.execute('SELECT page,occurrence,glyph FROM glyph_occurrences WHERE doc=?',(document['id'],)):
+        if r['glyph'] in changes:
+            result.setdefault(r['page'],{})[r['occurrence']]=changes[r['glyph']]
+            matched.add(r['glyph'])
+    if matched!=set(changes):
+        raise ValueError('Corrections contain unregistered glyphs; review the document again')
+    return result
+
+
+def apply_overrides(page,changes):
+    for g in page['glyphs']:
+        change=changes.get(g['id'])
+        if not change:
+            continue
+        if 'char' in change:
+            g['unicode']=change['char']
+        if 'status' in change:
+            g['unicode_source']=change['status']
+        for k in ('bold','italic'):
+            if k in change:
+                g.setdefault('label',{})[k]=change[k]
+
+
+def corrected_physical(db,document,physical,corrections):
+    """Apply explicit local overrides to temporary parser input."""
+    changes=occurrence_overrides(db,document,corrections['glyphs'])
+    for page in physical['pages']:
+        apply_overrides(page,changes.get(page['number'],{}))
+    return physical
+
+
+def write_corrections(document,data):
+    from emitter import atomic_json
+    atomic_json(Path(document['path']).with_name('corrections.json'),data)
+    cached_corrections.cache_clear()
+
+
+def set_override(data,key,value):
+    if value:
+        data['glyphs'][key]=value
+    else:
+        data['glyphs'].pop(key,None)
+    data['revisions'][key]=data['revisions'].get(key,0)+1
+
+
+def mutate(db,document,entries):
+    """Validate all members, then atomically publish one local batch."""
+    if not isinstance(entries,list) or not 1<=len(entries)<=500:
         raise ValueError('Select 1–500 glyphs per batch')
-    batch = secrets.token_hex(12)
+    if len({e['id'] for e in entries})!=len(entries):
+        raise ValueError('Duplicate glyph in batch')
     db.execute('BEGIN IMMEDIATE')
     with db:
-        if len({e['id'] for e in entries}) != len(entries):
-            raise ValueError('Duplicate glyph in batch')
+        import_module('pdf2json').check_document(document)
+        data=deepcopy(read_corrections(document))
+        rows=effective_rows(db,document,data,{e["id"] for e in entries})
+        batch=secrets.token_hex(12)
         for e in entries:
-            row = db.execute('SELECT * FROM document_glyphs WHERE id=?',(e['id'],)).fetchone()
-            if not row or row['revision'] != e['revision']:
-                raise ValueError('Glyph changed; refresh before saving')
-            before = state(row)
-            after = dict(before)
+            key=e['id'];row=rows.get(key)
+            if not row or row['revision']!=e['revision']:
+                raise ValueError('Glyph changed or is outside this document; refresh before saving')
+            before=data['glyphs'].get(key,{})
+            after=dict(before)
             if 'char' in e:
-                value = e['char']
+                value=e['char']
                 if value is not None and not valid_text(value):
                     raise ValueError('Enter 1–32 valid Unicode characters')
                 after.update(char=value,status='Human verified' if value is not None else 'Unidentified')
             elif e.get('approve'):
-                if before['char'] is None:
+                if row['char'] is None:
                     raise ValueError('Assign a character before approving an unidentified glyph')
-                after['status'] = 'Human verified'
+                after.update(char=row['char'],status='Human verified')
             for k in ('bold','italic'):
                 if k in e:
                     if e[k] not in (True,False,None):
                         raise ValueError('Invalid style')
-                    after[k] = e[k]
-            db.execute('UPDATE document_glyphs SET char=?,status=?,bold=?,italic=?,revision=revision+1 WHERE id=?',
-                       (*[after[k] for k in EDIT_FIELDS], e['id']))
-            db.execute('INSERT INTO glyph_history(batch,glyph,at,before,after) VALUES(?,?,?,?,?)',
-                       (batch,e['id'],time.time(),packed(before),packed(after)))
-    return {'batch':batch,'count':len(entries)}
+                    after[k]=e[k]
+            set_override(data,key,after)
+            data['history'].append(dict(batch=batch,glyph=key,at=time.time(),before=before,after=after,undone=False))
+        write_corrections(document,data)
+    return dict(batch=batch,count=len(entries))
 
 
-def undo(db, body):
-    """Undo the latest individual change or a whole batch, without clobbering newer work."""
+def undo(db,document,body):
     db.execute('BEGIN IMMEDIATE')
     with db:
+        import_module('pdf2json').check_document(document)
+        data=deepcopy(read_corrections(document))
+        active=[r for r in data['history'] if not r['undone']]
         if 'glyph' in body:
-            rows = db.execute('SELECT * FROM glyph_history WHERE glyph=? AND NOT undone ORDER BY id DESC LIMIT 1',
-                              (body['glyph'],)).fetchall()
+            rows=[r for r in active if r['glyph']==body['glyph']][-1:]
         else:
-            rows = db.execute('SELECT * FROM glyph_history WHERE batch=? AND NOT undone',(body['batch'],)).fetchall()
+            rows=[r for r in active if r['batch']==body['batch']]
         if not rows:
             raise ValueError('No change to undo')
         for r in rows:
-            current = db.execute('SELECT * FROM document_glyphs WHERE id=?',(r['glyph'],)).fetchone()
-            latest = db.execute('SELECT MAX(id) FROM glyph_history WHERE glyph=? AND NOT undone',(r['glyph'],)).fetchone()[0]
-            if latest != r['id'] or state(current) != json.loads(r['after']):
+            key=r['glyph']
+            if next(x for x in reversed(active) if x['glyph']==key) is not r:
                 raise ValueError('A newer change exists; undo it first')
-            before = json.loads(r['before'])
-            db.execute('UPDATE document_glyphs SET char=?,status=?,bold=?,italic=?,revision=revision+1 WHERE id=?',
-                       (*[before[k] for k in EDIT_FIELDS],r['glyph']))
-            db.execute('UPDATE glyph_history SET undone=1 WHERE id=?',(r['id'],))
-    return {'count':len(rows)}
-
-
+            set_override(data,key,r['before'])
+            r['undone']=True
+        write_corrections(document,data)
+    return dict(count=len(rows))
