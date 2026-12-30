@@ -13,7 +13,7 @@ No old recognition code, OCR, formula parsing or automatic regeneration is used.
 import json
 import re
 from threading import Lock
-from emitter import atomic_json
+from emitter import atomic_json, read_layout as layout_data, layout_digest
 import secrets
 import sqlite3
 import unicodedata
@@ -24,7 +24,8 @@ from urllib.parse import parse_qs, urlsplit
 
 from importlib import import_module
 catalogue = import_module('glyph-catalogue')
-from pdf2json import read_page
+from pdf2json import read_page, check_document
+import line_review
 
 # All dictionary access uses the common catalogue.
 SCHEMA, packed, connect, catalogued_documents = (
@@ -35,9 +36,14 @@ def unicode_name(text):
     return ' + '.join(unicodedata.name(c, f'U+{ord(c):04X}') for c in text) if text is not None else '—'
 
 
+def reviewable(char):
+    return char is None or not char.isspace()
+
+
 def public(row):
     result = dict(row)
     result['name'] = unicode_name(result['char'])
+    result['reviewable'] = reviewable(result['char'])
     return result
 
 
@@ -46,7 +52,7 @@ def registered_page(db, document, number):
     offsets = catalogue.page_index(db, document)
     if not 1 <= number <= len(offsets):
         raise ValueError('Page outside document')
-    # Include current dictionary decisions as a read-only preview. Relabel
+    # Include current dictionary decisions as a read-only preview. Glyph refresh
     # remains the only operation that writes those decisions to JSON.
     rows = list(db.execute("""SELECT o.occurrence,g.id,g.char,g.bold,g.italic,g.revision
         FROM glyph_occurrences o JOIN document_glyphs g ON g.id=o.glyph
@@ -55,26 +61,16 @@ def registered_page(db, document, number):
     labels = {r['id']: dict(r) for r in rows}
     for label in labels.values():
         label.pop('occurrence')
+        label['reviewable'] = reviewable(label['char'])
+    data=layout_data(document)
+    sheet=next((p for p in data.get('document',{}).get('children',[]) if p.get('type')=='physical_page' and p['number']==number),None)
     return dict(source=document['source'], count=len(offsets),
-                page=read_page(document, offsets[number-1]), identities=identities, labels=labels, layout=layout_page(document,number))
+                page=read_page(document, offsets[number-1]), identities=identities, labels=labels,
+                layout=sheet,line_review=line_review.status(db,document,data))
 
 
 def layout_sheets(document):
-    """Read a matching sidecar, or use physical pages until it is regenerated."""
-    path=Path(document['path']).with_name('page-layout.json')
-    try:
-        data=json.loads(path.read_text(encoding='utf-8'))
-        if (data.get('format')!='dex-page-layout' or
-                data.get('physical_size')!=document['size'] or
-                data.get('physical_stamp')!=document['stamp']):
-            return {}
-        return {p['number']:p for p in data['document']['children'] if p.get('type')=='physical_page'}
-    except (ValueError,KeyError,TypeError,OSError):
-        return {}
-
-
-def layout_page(document, number):
-    return layout_sheets(document).get(number)
+    return {p['number']:p for p in layout_data(document).get('document',{}).get('children',[]) if p.get('type')=='physical_page'}
 
 
 def review_navigation(db, document):
@@ -117,9 +113,15 @@ def review_navigation(db, document):
     return dict(views=views,occurrences=rows,distinct=len({r['glyph'] for r in rows}))
 
 
+def grammar_productions(markdown):
+    """Extract documented productions from Markdown's ANTLR code fences."""
+    grammar='\n'.join(re.findall(r'^```antlr\s*\n(.*?)^```[ \t]*$',markdown,re.M|re.S))
+    return dict(re.findall(r'^([a-z_]+)\s*\n\s*:(.*?);',grammar,re.M|re.S))
+
+
 def layout_tree(grammar, classes):
     """Project the grammar onto visible classes at their shallowest rank."""
-    productions={name:body for name,body in re.findall(r'^([a-z_]+)\s*\n\s*:(.*?);',grammar,re.M|re.S)}
+    productions=grammar_productions(grammar)
     def children(name,trail=()):
         body=productions.get(name,'')
         names=re.findall(r'[a-z_]+',body)
@@ -141,7 +143,7 @@ def layout_tree(grammar, classes):
     return root['children']+[dict(name=name,children=[]) for name in sorted(set(classes)-seen)]
 
 
-def glyph_review(directory, output, config_path=None):
+def review(directory, output, config_path=None):
     """Serve the existing dictionary; retrieve page context only on request."""
     database=catalogue.database_path(directory)
     if not database.is_file():
@@ -160,6 +162,16 @@ def glyph_review(directory, output, config_path=None):
         with config_lock:
             config=json.loads(config_path.read_text(encoding='utf-8'))
             classes=config.get('reviewer',{}).get('layout_classes',{})
+            # Rename saved palette keys once; retain the user's colours,
+            # patterns, opacity and enabled state, not a new default.
+            renamed=False
+            for old,new in (('subfigure','image'),('subfigure_marker','image_marker'),
+                            ('figure_text_label','figure_text')):
+                if old in classes:
+                    classes.setdefault(new,classes.pop(old))
+                    renamed=True
+            if renamed:
+                atomic_json(config_path,config)
             def normalized(value):
                 if not isinstance(value,dict) or not {'enabled','color'}<=set(value) or set(value)-{'enabled','color','pattern','opacity'}:
                     raise ValueError('Invalid layout preference')
@@ -179,7 +191,7 @@ def glyph_review(directory, output, config_path=None):
                 atomic_json(config_path,config)
             return {name:normalized(value) for name,value in classes.items()}
     source=Path(__file__).parent
-    tree=layout_tree((source.parent/'grammar.txt').read_text(encoding='utf-8'),preferences())
+    tree=layout_tree((source.parent/'grammar.md').read_text(encoding='utf-8'),preferences())
     html=(source/'review.html').read_text(encoding='utf-8').replace('__LAYOUT_TREE__',json.dumps(tree)).replace('__SCENE_JS__',(source/'scene.js').read_text(encoding='utf-8')).replace('__TOKEN__',token)
 
     class Handler(BaseHTTPRequestHandler):
@@ -215,6 +227,16 @@ def glyph_review(directory, output, config_path=None):
                         if url.path=='/api/save': result=catalogue.mutate(db,body['entries'])
                         elif url.path=='/api/undo': result=catalogue.undo(db,body)
                         elif url.path=='/api/layout-preferences': result=preferences(body)
+                        elif url.path=='/api/line-review':
+                            db.execute('BEGIN IMMEDIATE')
+                            row=db.execute('SELECT * FROM glyph_documents WHERE id=?',(body['doc'],)).fetchone()
+                            if not row or row['path'] not in active_paths:
+                                raise ValueError('Unknown document in this output')
+                            check_document(row)
+                            data=layout_data(row)
+                            if not data:
+                                raise ValueError('No current page-layout.json; run dex page-layout')
+                            result=line_review.save(db,row,data,body)
                         else: raise ValueError('Unknown action')
                     elif url.path == '/api/layout-preferences':
                         result=preferences()
@@ -226,6 +248,23 @@ def glyph_review(directory, output, config_path=None):
                         if not row or row['path'] not in active_paths:
                             raise ValueError('Unknown document in this output')
                         result = registered_page(db, row, int(q['page']))
+                    elif url.path in ('/api/rag','/api/rag-export'):
+                        row=db.execute('SELECT * FROM glyph_documents WHERE id=?',(q['doc'],)).fetchone()
+                        if not row or row['path'] not in active_paths:
+                            raise ValueError('Unknown document in this output')
+                        result=layout_data(row)
+                        if not result:
+                            raise ValueError('No current page-layout.json; run dex page-layout')
+                        if url.path=='/api/rag-export':
+                            check_document(row)
+                            path=Path(row['path']).with_name('rag.json')
+                            if not path.is_file():
+                                raise ValueError('No RAG export; run dex rag')
+                            exported=json.loads(path.read_text(encoding='utf-8'))
+                            if (not isinstance(exported,dict) or exported.get('format')!='dex-rag' or
+                                    exported.get('layout_sha256')!=layout_digest(result)):
+                                raise ValueError('RAG export is outdated; run dex rag')
+                            result=exported
                     elif url.path == '/api/unresolved':
                         # Order occurrences by physical page and native trace
                         # ordinal, never by lexicographic occurrence ID.
@@ -235,7 +274,12 @@ def glyph_review(directory, output, config_path=None):
                         result = review_navigation(db,row)
                     elif url.path=='/api/list':
                         result=[public(r) for r in db.execute('''SELECT g.id,g.scope,g.font,g.gid,g.original,g.char,g.status,g.bold,g.italic,g.revision,g.preview IS NOT NULL AS has_preview,COUNT(o.occurrence) AS uses
-                            FROM document_glyphs g JOIN glyph_occurrences o ON g.id=o.glyph JOIN glyph_documents d ON d.id=o.doc WHERE d.path IN (SELECT value FROM json_each(?)) GROUP BY g.id''',(packed(active_paths),))]
+                            FROM document_glyphs g JOIN glyph_occurrences o ON g.id=o.glyph JOIN glyph_documents d ON d.id=o.doc WHERE d.path IN (SELECT value FROM json_each(?)) GROUP BY g.id''',(packed(active_paths),)) if reviewable(r['char'])]
+                    elif url.path=='/api/unicode-names':
+                        chars=q.get('chars','')
+                        if len(chars)>1024:
+                            raise ValueError('Too many Unicode characters')
+                        result={c:unicode_name(c) for c in chars}
                     elif url.path=='/api/previews':
                         ids=q.get('ids','').split(',')
                         if len(ids)>50: raise ValueError('At most 50 previews')

@@ -11,6 +11,7 @@ import sys
 from contextlib import closing
 from pathlib import Path
 from time import monotonic
+from emitter import elapsed
 
 from importlib import import_module
 catalogue = import_module('glyph-catalogue')
@@ -60,7 +61,7 @@ def apply_document(db, document):
                     continue
 
                 # Preserve the original identification even after repeated
-                # relabels. Verify identity against the registered occurrence.
+                # glyph refreshes. Verify identity against the registered occurrence.
                 original = glyph.get('unicode_original', glyph.get('unicode'))
                 if original != decision['original'] or glyph['glyph_id'] != decision['gid']:
                     raise ValueError(f'{path}: glyph identity changed; run dex run first')
@@ -103,7 +104,7 @@ def apply_document(db, document):
         return changed, len(changed_pages)
 
 
-def relabel(directory, output):
+def glyph_refresh(directory, output):
     """Update only registered output documents; return nonzero on failures.
 
     directory points to the persistent glyph database and output identifies
@@ -130,11 +131,11 @@ def relabel(directory, output):
                     documents += 1
                     occurrences += count
                     pages += num_pages
-                    print(f'{record["source"]}  {monotonic()-start:.2f}s | '
+                    print(f'{record["source"]}  {elapsed(monotonic()-start)} | '
                           f'{count} glyph occurrences, {num_pages} pages updated', flush=True)
             except (OSError, ValueError, KeyError, TypeError, sqlite3.Error) as error:
                 failures += 1
                 print(f'[problem] {record["source"]}: {error}', file=sys.stderr)
-    print(f'Relabel: {documents} document(s), {pages} page(s), '
+    print(f'Glyph refresh: {documents} document(s), {pages} page(s), '
           f'{occurrences} glyph occurrence(s) updated; {failures} failure(s)', flush=True)
     return int(bool(failures))

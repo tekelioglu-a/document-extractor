@@ -1,5 +1,7 @@
 """Represent committed grammar nodes without doing recognition."""
 import json
+import hashlib
+from math import ceil
 import os
 import tempfile
 from pathlib import Path
@@ -40,3 +42,25 @@ def atomic_json(path,value):
     finally:
         if os.path.exists(tmp):
             os.unlink(tmp)
+
+
+def elapsed(seconds):
+    minutes, seconds = divmod(ceil(seconds), 60)
+    return f'{minutes} min {seconds} sec'
+
+
+def read_layout(record):
+    """Only return the saved tree matching the registered physical revision."""
+    try:
+        data=json.loads(Path(record['path']).with_name('page-layout.json').read_text(encoding='utf-8'))
+        if (isinstance(data,dict) and data.get('format')=='dex-page-layout' and data.get('source')==record['source']
+                and data.get('physical_size')==record['size'] and data.get('physical_stamp')==record['stamp']
+                and isinstance(data.get('document'),dict) and isinstance(data['document'].get('children'),list)):
+            return data
+    except (ValueError,KeyError,TypeError,OSError):
+        pass
+    return {}
+
+
+def layout_digest(layout):
+    return hashlib.sha256(json.dumps(layout,ensure_ascii=False,sort_keys=True,separators=(',',':')).encode()).hexdigest()

@@ -247,20 +247,21 @@ option.
 | `manifest` | Yes | Reuse or create the collection inventory |
 | `glyph-reference` | Yes | Build or incrementally update installed-font reference database |
 | `run` | Yes | Process manifest, extract physical data, associate glyphs, populate catalogue, index physical page byte ranges and recognise page layout |
-| `glyph-review` | Yes | Unified document, glyph and page-layout review interface |
-| `page-layout` | Yes (Stage B4/B5) | Recognise page regions, columns, headings, paragraphs, figures, tables and their subcomponents, running margins, separators and footnote sections from existing physical JSON |
+| `review` | Yes | Unified document, glyph and page-layout review interface |
+| `page-layout` | Yes (Stage C) | Recognise grammatical document structure, tables, figures, lists, footnotes and supported mathematical expressions from existing physical JSON |
+| `rag` | Yes | Export the reviewed semantic tree as rag.json without PDF extraction or OCR |
 | `glyph-audit` | No | Planned audit of identified/unidentified document glyphs |
-| `relabel` | Yes | Apply stored corrections without repeating physical extraction |
+| `glyph-refresh` | Yes | Apply stored corrections without repeating physical extraction |
 
 ### 2.5 Example invocations
 
-#### Page layout (Stage B4/B5)
+#### Page layout (Stage C)
 
 For a fresh extraction and review:
 
 ```bash
 ./dex run -f
-./dex glyph-review
+./dex review
 ```
 
 Fast mode (`-f` or `--fast`) prints
@@ -294,34 +295,39 @@ The command writes one `page-layout.json` beside each `physical.json`, using
 atomic replacement. It prints one completion line per processed document;
 errors are reported and cause a nonzero return code. The file contains the
 recognised page-level grammar hierarchy, displayed-coordinate bounding boxes,
-original physical object IDs, and explicit unassigned IDs. Stage B4/B5
-recognises headings, paragraphs, figures and tables inside each column. A paragraph
+original physical object IDs, and explicit unassigned IDs. Stage C
+recognises headings, paragraphs, figures, tables and lists inside each column. A paragraph
 can contain multiple lines, including a hanging first line; minor font-size
 differences and inline emphasis do not alone start another paragraph.
-Figures contain one or more subfigures, original image/scene references,
-optional panel markers, positioned text labels and an optional caption.
+Figures directly contain one or more images with original scene references
+and optional image markers, followed by figure text and an optional caption.
+All associated labels, titles, scales and legends are figure children,
+whether inside or outside the graphical image boundaries.
 Captions use the same paragraph recogniser as body text, with no line-count
-limit. Use the existing figure, subfigure, marker, label and caption
-classes in the reviewer to check the boundaries and original PDF together.
+limit. Use the figure, image, image marker, figure text and caption classes
+in the reviewer to check the boundaries and original PDF together.
+Regenerate page-layout.json and rag.json once with the revised grammar;
+physical extraction and OCR need not be repeated.
 The existing ten-colour, eight-pattern and opacity preferences are unchanged.
-Header, footer and footnote recognition is unchanged. Tables include
+Header and footer recognition is unchanged. Marked footnotes now own their blocks. Tables include
 logical rows and separately scoped cells, with optional titles and notes.
 Ruled cells retain their actual bounds, including merged cells. Text-based
 tables use repeating alignments, column corridors and local line pitch;
 individual physical lines do not automatically create new rows. Residual
 unrecognised graphics may remain on the column with contents_deferred: true.
-Detailed maths, list structure and individual footnotes remain inactive.
+Supported mathematical expressions are emitted as Presentation MathML; headings permit only text and line breaks.
+Unmarked note material remains ordinary paragraphs rather than fabricated markers.
 Physical geometry and text identity still come from physical.json.
 No additional runtime extraction library is required.
 
 To review a document from an earlier run, regenerate its sidecar using
 `./dex page-layout`; there is no need to repeat physical extraction. A
-horizontal separator is a recognition clue, not an emitted semantic node. Its
-original physical rule ID belongs to the page; a whitespace separator consumes
+page-level horizontal separator is a recognition clue, not an emitted semantic node. Its
+original physical rule ID belongs to the page. A standalone block-level rule may emit a separator. A whitespace separator consumes
 no object. Marginal decoration and fully off-page objects remain
 explicitly listed in `outside_layout` (a subset of `unassigned`).
 The parser is currently serial. `-j` controls parallel physical page
-extraction and reference-font import, not catalogue registration, relabel,
+extraction and reference-font import, not catalogue registration, glyph refresh,
 layout or the sequential OCR request loop. The latter can dominate runtime
 on documents with many unidentified glyphs. During normal OCR, use
 `ollama ps` to inspect loaded models and CPU/GPU placement, and
@@ -329,7 +335,7 @@ on documents with many unidentified glyphs. During normal OCR, use
 Ollama inference backend or force GPU acceleration. In fast mode the GPU
 is not needed for OCR.
 
-When a glyph correction is made, run `./dex relabel` then
+When a glyph correction is made, run `./dex glyph-refresh` then
 `./dex page-layout` to regenerate the logical structure. The reviewer ignores
 a sidecar whose physical size or modification stamp does not match the
 registered physical JSON. The live dictionary preview is not itself the
@@ -405,7 +411,7 @@ contain that PDF, it is not selected; the manifest is not silently rewritten.
 
 Review existing registered documents:
 ```bash
-./dex glyph-review -o /mnt/c/QtProjects/NSFTest/output
+./dex review -o /mnt/c/QtProjects/NSFTest/output
 ```
 Open http://127.0.0.1:8765/. The old json-browser command is removed.
 Old registered physical JSON gets its page index on first access. Physical
@@ -415,16 +421,19 @@ JSON predating glyph association must be regenerated using run.
 
 ```text
 output/
-├── 6424/physical.json
-├── abdi.primer/physical.json
-└── bullier04rivage/physical.json
+├── 6424/
+│   ├── physical.json
+│   ├── page-layout.json
+│   └── rag.json (after dex rag)
+├── abdi.primer/…
+└── bullier04rivage/…
 ```
 The JSON is written directly, using binary UTF-8 to obtain exact byte offsets.
 Output must be outside the source directory. The page byte ranges are stored
 in SQLite, not duplicated as page HTML. Older HTML files remain on disk, but
 are no longer used or regenerated. An interrupted direct write can leave
 incomplete JSON; rerun the document if that happens. Do not run extraction
-and relabel concurrently.
+and glyph-refresh concurrently.
 
 ### 2.7 Interactive glyph reviewer
 
@@ -434,14 +443,14 @@ they have not already been catalogued in the persistent glyph database:
 
 ```bash
 ./dex run
-./dex glyph-review
+./dex review
 ```
 
 The configured `default_input`, `default_output` and `glyph_directory` in
 `dex.conf` are used. You can select an alternative extraction directory:
 
 ```bash
-./dex glyph-review -o /mnt/c/QtProjects/NSFTest/output
+./dex review -o /mnt/c/QtProjects/NSFTest/output
 ```
 
 Open **http://127.0.0.1:8765/** in Firefox while the command is running.
@@ -487,30 +496,42 @@ together or assign a shared character where justified. A ligature may map to a
 sequence such as fi; a delimiter component is not necessarily a complete
 bracket. Bold and italic are independent of Unicode identity.
 
+Identified whitespace (including nonbreaking spaces and other Unicode space
+characters) is omitted from the Glyph Review catalogue, searches, counts and
+glyph selection. The original occurrence, mapping and correction history
+remain in SQLite and the extracted documents. Unknown glyphs are not hidden.
+The Current and Status headers always sort ascending; Uses always sorts
+descending. Repeated clicks do not reverse the order. Click the yellow
+question mark next to the status selector for explanations of All glyphs,
+Unidentified, From document, From Geometry, GLM-OCR and Human verified.
+Hover over any palette button to see its official Unicode name followed by
+its code point; multi-character assignments show each constituent's name and
+code point.
+
 #### Example: correct a misidentified character
 
-1. Start `./dex glyph-review` and open [localhost:8765](http://127.0.0.1:8765/).
+1. Start `./dex review` and open [localhost:8765](http://127.0.0.1:8765/).
 2. Find the suspect glyph, inspect its original shape and contextual examples,
    and select the appropriate Unicode character from the palette.
 3. Save the correction. SQLite is updated immediately; physical JSON is not
    rewritten.
-4. Stop the server with Ctrl+C, then run `./dex relabel`.
+4. Stop the server with Ctrl+C, then run `./dex glyph-refresh`.
 5. Inspect the affected document pages. The original visual scene must remain
    unchanged. If the correction was mistaken, undo it in the reviewer and run
-   relabel again.
+   glyph-refresh again.
 
-Relabel applies stored Unicode and typography corrections to registered
+Glyph refresh applies stored Unicode and typography corrections to registered
 occurrences, updates physical JSON and refreshes its page byte offsets and
 registry metadata. No HTML is generated. It does not reopen PDFs, scan the
-manifest or perform OCR. Repeated relabel without new changes should not rewrite
-files. Use the same output corpus for extraction, review and relabel.
+manifest or perform OCR. Repeated glyph-refresh without new changes should not rewrite
+files. Use the same output corpus for extraction, review and glyph-refresh.
 
 The Source examples section displays up to three samples at a time. Previous
 examples and Next examples traverse additional occurrences.
 
 ### 2.8 Document review
 
-Choose Document Review in the same localhost interface. The default rendering
+Choose Document Review in the same localhost interface. The document selector, zoom slider, Glyph boxes and Original PDF controls appear in the first toolbar row only in this mode. The default rendering
 uses recognised Unicode from the extracted physical JSON plus a read-only
 preview of current dictionary decisions. Document-derived Unicode is used
 without requiring human approval. Unresolved painted glyphs appear as red question marks, including glyphs with
@@ -544,16 +565,16 @@ dictionary entry. If the graphical association is ambiguous, select one of the
 candidate identities instead of silently guessing. The clicked occurrence is
 the first contextual sample. Return to document restores page, zoom, scroll
 position and selection. A dictionary correction is visible in the preview when
-returning; only relabel writes the effective labels to physical.json.
+returning; only glyph-refresh writes the effective labels to physical.json.
 
-#### 2.8.1 Immediate feedback versus batch relabel
+#### 2.8.1 Immediate feedback versus batch glyph refresh
 
 | Operation | SQLite dictionary | physical.json |
 | --- | --- | --- |
 | Save or approve a glyph correction | Updated immediately | Unchanged |
 | Undo a correction | Updated immediately | Unchanged |
 | Return to document review | Current labels read for display | Unchanged |
-| Run `./dex relabel` after stopping the reviewer | Saved decisions read | Changed documents rewritten and page offsets refreshed |
+| Run `./dex glyph-refresh` after stopping the reviewer | Saved decisions read | Changed documents rewritten and page offsets refreshed |
 
 The server's `registered_page()` returns the stored page plus
 occurrence-to-identity mappings and current dictionary labels. The renderer's
@@ -563,12 +584,12 @@ current dictionary, so correcting one identity can remove many occurrences from
 navigation immediately. No PDF extraction or OCR is repeated. To check this
 independently, compare
 `sha256sum /mnt/c/QtProjects/NSFTest/output/6424/physical.json` before and after
-a correction and then after relabel. The first two hashes should match; the
+a correction and then after glyph-refresh. The first two hashes should match; the
 third changes if effective labels in that document change.
 
 Both modes share the same API page reader and scene.js renderer.
 A page byte offset in glyph_pages allows the server to seek directly to
-that page. Only the requested page is sent to the browser. Navigation uses
+that page. Only the requested physical page is sent to the browser during normal navigation; Entire JSON explicitly requests the full matching semantic sidecar. Navigation uses
 existing occurrences joined to dictionary decisions, grouped by the current
 layout sidecar's PAGE ownership, without a new table. The physical page API
 remains unchanged for glyph contexts.
@@ -576,15 +597,14 @@ No offline review HTML, PDF reopening, OCR or external services are involved.
 
 ### 2.9 Page-layout backgrounds in Document Review
 
-Open the existing reviewer and select Document Review. In the same page
+Open the existing reviewer and select Document Review. In the right-hand
 panel, use the **Page-layout classes** drop-down. Its **All** checkbox
 selects or clears all classes; a mixed selection is indicated by the
-indeterminate state. Each class has a separate visibility checkbox and
-separate expandable colour and pattern selectors, fixed on the left.
+indeterminate state. Each class has a separate visibility checkbox and one combined colour-and-pattern swatch, fixed on the left. Click the swatch to expand both palettes and the opacity slider.
 The names form a grammar-derived tree with deeper nesting, vertical branches
 and T-shaped connectors. The grammatical sequence takes priority; equivalent
 alternatives are alphabetised. Shared productions are shown once at their
-shallowest rank. There are ten choices: pastel red,
+shallowest rank. Maths is under Paragraph because the revised grammar excludes mathematical expressions from Heading. There are ten choices: pastel red,
 orange, yellow, green, turquoise, blue, violet and pink, plus light grey
 and grey. Existing saved colours remain unchanged until explicitly selected.
 
@@ -608,8 +628,113 @@ outlines, glyph boxes and logical-page navigation remain available. With no
 current layout sidecar the existing physical review is still available.
 Preference-save errors are reported in the control area.
 
-The browser does not perform recognition and never edits the logical tree.
-The layout classification is currently a read-only diagnostic view.
+The browser does not perform recognition. It can request explicit line corrections to the saved semantic tree.
+By default the right pane shows a readable grammatical tree of the saved
+logical page. Only the page root opens automatically; its immediate children
+are visible but collapsed. Use **Current page** to return to this view and
+**Collapse all** to close every descendant of the current tree root. This
+keeps the root expanded and does not discard unsaved editors. Closing any
+individual parent also collapses all its descendants; reopening it reveals
+only its immediate children, still collapsed. Each paragraph
+and heading displays its text continuously in a larger proportional font;
+expand the element to see its individual lines with Locate, Edit and Delete. Expand a line to inspect its constituent text and maths.
+Other grammatical elements are individually collapsible. Nested elements
+are indented with continuous CSS-drawn connectors. The vertical lines run
+beside previews, maths and editors and terminate at the last sibling. After
+a line correction, the matching ancestor path reopens for convenience.
+Bounding boxes, occurrence IDs and the
+JSON children-array wrapper are not displayed in this view.
+Locate highlights the original physical bounds with a bright orange dashed
+3-point rectangle at constant screen thickness, and navigates to the matching
+logical page if necessary. Entire JSON selects the complete matching
+page-layout.json, including metadata and physical sheets. Enable Raw JSON
+to see all of the original stored properties and arrays, including bbox.
+Physical properties and existing glyph editing remain in their separate
+collapsible section.
+
+**Line corrections:** Expand a paragraph or heading, then select Edit on the
+desired line. One editor accepts prose and inline Presentation MathML
+(e.g. `<math><msub><mi>x</mi><mn>2</mn></msub></math>`). The existing rendered
+math preview remains above the editor; unchanged formula structures are
+retained. The editor is textual, not a graphical formula authoring tool.
+Headings do not accept MathML expressions. Save applies the change immediately;
+Cancel discards the draft. Delete asks for confirmation and removes only the
+semantic line. Undo line correction reverses the latest active correction in
+the selected document, including deleted lines. Repeat Undo to step back.
+If a sole line is deleted, its empty paragraph/heading is removed; empty
+optional wrappers are pruned without deleting sibling content. Line controls
+are available for paragraph and heading lines, not arbitrary graphical labels.
+
+The original PDF and physical.json are not changed. The existing
+glyphs.sqlite3 stores a line correction journal and the uncorrected tree of
+each edited physical sheet so that deletion and undo do not require
+re-extraction. The actual page-layout.json is rewritten atomically and
+published in corrected form, including in Raw JSON. Keep the database to
+retain corrections; it is migrated automatically. Both run and page-layout
+reapply corrections to the same registered source when the exact original
+line occurrence set still matches. A changed grouping is reported as an
+unmatched correction and remains in the database; it is never applied to a
+different line by approximation. A different source identity is not treated
+as the same document. Undo remains separate from character corrections.
+After glyph-refresh, regenerate page-layout.json as before. After any layout
+regeneration or line edit, run the RAG exporter again when ready to publish
+the corrected document. The RAG file is a snapshot, not an editable tree.
+
+### 2.10 RAG export and hyperlinks
+
+```bash
+./dex rag
+./dex rag -i 6424.pdf
+./dex rag -o /path/to/output
+```
+
+Use the registered output corpus; there is no need to retain the PDF for
+export, to initialise Ollama, or to repeat page-layout recognition. The
+exporter writes one atomic `rag.json` next to each current page-layout.json.
+A missing/stale layout is an error, not a reason to rerun recognition
+automatically. The document tree preserves metadata, reading order,
+paragraphs, headings, MathML and its structured children, lists, footnotes,
+tables, figures and captions. Each logical page includes its source label
+(e.g. 1-a). Glyph occurrence IDs, recognition diagnostics, font metrics and
+ordinary bounding boxes are omitted. Table cells in newly generated layouts
+include one-based row/column and rowspan/colspan values, including merged
+and multiline cells. Older tables without these indices retain their
+existing cell bounds as legacy_cell_bounds; regenerate page-layout once to
+obtain explicit spans. Figure image references identify the physical JSON,
+sheet and scene crop. Each image has figure-relative x, y, width and height;
+all figure text uses the same figure-relative coordinates. Older figure
+trees must be regenerated before RAG export. The referenced scene is the original image evidence,
+not a separately rendered raster asset. Keep the physical JSON alongside
+the RAG file if the consumer needs to resolve figures.
+The RAG consumer performs chunking, embeddings and retrieval; DEX is
+independent of its model or vector database.
+
+New PDF extraction records supported link annotations in each physical
+page's links array, including anchor text, glyph association IDs, displayed
+sheet bounds, destination and PDF annotation reference. Internal page
+destinations are one-based; the target point is retained when available.
+A pre-existing physical file without links has no recoverable annotation
+information: rerun extraction (fast mode is sufficient) to obtain it.
+The exporter attaches link IDs to the existing semantic nodes and includes
+the destination in the logical page's links list. Deleted text does not
+reappear as an anchor. Unanchored links remain page annotations.
+
+In Document Review, expand Hyperlinks in the right pane for anchor text,
+destination, Locate and Open where supported. The Hyperlinks checkbox
+highlights clickable regions on the left; hover to see the destination.
+Open navigates an internal page link or explicitly opens HTTP, HTTPS or
+mailto destinations. Named, external-file and unsupported actions remain
+inspectable but are not automatically executed. No link is visited by
+extraction or export. The editable Document content view is still the saved
+page-layout tree; the Exported RAG JSON button reads the actual rag.json,
+read-only, and reports if it is outdated. Regenerate the export after
+corrections, including glyph refresh followed by page-layout.
+
+The layout-classes selector uses ├─ for a continuing sibling and └─ for
+the last sibling. The editable tree draws the equivalent continuous lines
+over the full height of each branch instead of inserting text prefixes.
+The completion line for processing a document uses rounded-up minutes and
+seconds, e.g. 305.55 seconds becomes 5 min 6 sec.
 
 ## 3. Source code, data structures and development history
 
@@ -620,20 +745,22 @@ document-extractor/
 ├── dex
 ├── dex.conf
 ├── dex_manual.md
-├── grammar.txt
-├── params.json
+├── grammar.md
 ├── requirements.txt
 ├── .gitignore
 ├── src/
 │   ├── cli-check-tools.py
 │   ├── cli-manifest.py
 │   ├── cli-glyph-reference.py
-│   ├── cli-glyph-review.py
-│   ├── cli-glyph-relabel.py
+│   ├── cli-review.py
+│   ├── cli-rag.py
+│   ├── cli-glyph-refresh.py
 │   ├── glyph-catalogue.py
 │   ├── pdf2json.py
+│   ├── params.json
 │   ├── parser.py
 │   ├── parser_context.py
+│   ├── line_review.py
 │   ├── geometry.py
 │   ├── emitter.py
 │   ├── review.html
@@ -659,7 +786,7 @@ implementation. When `run` is selected, the returned manifest is passed to
 `pdf2json.extract()` . The entry point determines worker count and resolves the
 import path once.
 
-The glyph-review command opens the unified review server; relabel applies stored
+The review command opens the unified review server; glyph-refresh applies stored
 decisions. Glyph-audit remains pending.
 
 #### 3.1.2 `src/cli-check-tools.py` — environment inspection
@@ -816,9 +943,9 @@ final page records in the original order. The worker count is determined
 centrally by dex. Each worker independently opens the PDF instead of sharing a
 PDF handle across workers. The -j option controls both the font importer and
 extraction. The main process executes catalogue registration, optional OCR,
-relabel and page layout after the physical page workers finish. The fast
+glyph refresh and page layout after the physical page workers finish. The fast
 flag is passed directly from the CLI to extract; it skips only creation
-of LocalOCR and the recognise_document call, not the relabel step.
+of LocalOCR and the recognise_document call, not the glyph refresh step.
 
 Important MuPDF calls and their purpose:
 
@@ -841,9 +968,9 @@ be displayed before we know what Unicode character it represents.
 #### 3.1.6 Physical JSON access in pdf2json.py
 
 - document_directory(): maps a source PDF path to the output folder.
-- write_document(): shared JSON writer used by run and relabel. Writes
+- write_document(): shared JSON writer used by run and glyph-refresh. Writes
   binary UTF-8, records page number, starting byte offset and byte length.
-- read_document(): reads full JSON for catalogue and relabel operations.
+- read_document(): reads full JSON for catalogue and glyph refresh operations.
 - index_pages(): one-time legacy JSON indexing using the JSON decoder.
 - check_document(): verifies registered size and nanosecond timestamp.
 - read_page(): seeks directly to a single indexed page and verifies freshness.
@@ -862,7 +989,7 @@ be displayed before we know what Unicode character it represents.
   The stable content identity still scopes opaque font glyphs; registration
   identity also includes the absolute physical JSON path. Thus extracting
   the same PDF into a second directory does not delete the first entry.
-- cli-glyph-review.py: HTTP server on loopback port 8765; routes document
+- cli-review.py: HTTP server on loopback port 8765; routes document
   selection, page retrieval, glyph queries, examples, save and undo.
   The same registered_page function loads the selected page for both modes.
   It checks registered paths and does not scan the source collection.
@@ -871,25 +998,26 @@ be displayed before we know what Unicode character it represents.
 - scene.js: common SVG construction, page rendering, coordinate conversion
   and highlighting. Uses unique SVG definition prefixes to avoid collisions.
 
-#### 3.1.8 cli-glyph-relabel.py
+#### 3.1.8 cli-glyph-refresh.py
 
 Reads registered JSON and the dictionary, applies automatic and human decisions
 by occurrence identity, retains original Unicode and geometry, and refreshes
 the byte index and file metadata. It never calls PDF extraction or generates
 HTML. An unchanged second invocation does not rewrite the document.
-Undo becomes effective in JSON after relabel.
+Undo becomes effective in JSON after glyph-refresh.
 
-#### Recursive page-layout implementation (Stage A through Stage B4/B5)
+#### Recursive page-layout implementation (Stage A through Stage C)
 
 | File | Responsibility |
 | --- | --- |
-| `grammar.txt` | Human-readable grammar with document → physical_page+ and physical_page → page or page page; not read at runtime. |
-| `params.json` | Shared tolerances and all 22 protected maths operator definitions; loaded once per run or page-layout command. |
-| `src/parser.py` | Direct page-level productions, column/block repetition, heading, paragraph and figure recognition, neutral geometry lookahead, and retained detailed productions. |
+| `grammar.md` | Human-readable grammar with document → physical_page+ and physical_page → page or page page; read by the reviewer to order the class selector; not interpreted by the parser. |
+| `src/params.json` | Shared tolerances and all 22 protected maths operator definitions; loaded once per run or page-layout command. |
+| `src/parser.py` | Direct page-level productions, column/block repetition, heading, paragraph and figure recognition, neutral geometry lookahead, lists, footnotes and active Presentation MathML productions. |
+| `src/line_review.py` | Explicit line correction journal, reversible sheet projection, supplied MathML validation and replay after the unchanged physical recognizer. |
 | `src/parser_context.py` | Physical ID ownership, sibling scopes, transaction journal, boundary state and shared transactional helpers. Detailed isolated productions retain the existing repetition combinators. |
 | `src/geometry.py` | Coordinate transforms, candidate baseline bands, bounds, distances, gap expansion and extraction-time measurement of glyph outlines and bitmap rectangles. |
 | `src/emitter.py` | Unchanged structural node creation, MathML serialization and atomic JSON output. |
-| `tests/test_page_layout.py` | Nine general test groups covering the active grammar, physical extraction and reviewer behaviour. Dormant detailed recognition is tested when activated. |
+| `tests/test_page_layout.py` | Nine general test groups covering the active grammar, physical extraction and reviewer behaviour. Stage C adds focused maths, metadata and actual JSON endpoint fixtures within the same groups. |
 
 The grammar remains hard-coded, with every named nonterminal represented
 by a function in parser.py. Before physical_page(), document() intersects
@@ -946,7 +1074,7 @@ params.json, including the revised margin and thin-rule tolerances. The
 agreed 2% typography, script displacement and table-alignment rules and the
 three-times-gap factor remain unchanged.
 
-Stage B4/B5 preserves column → block* and the earlier PAGE, physical_page
+Stage C preserves column → block* and the earlier PAGE, physical_page
 and layout_region productions. column() obtains candidate baseline bands
 only from its scope. block_rows() anchors longer bands first and attaches
 nearby displaced ink to the nearest original anchor; a script fragment
@@ -956,7 +1084,7 @@ the existing extended range for bitmap fonts. The column keeps its
 original bounding box.
 
 column() repeats block() with a progress check. block() transactionally
-tries table(), figure(), heading(), then paragraph() as the default.
+tries table(), figure(), heading(), list(), block_separator(), then paragraph() as the default.
 There is no preliminary graphic or caption classification in column().
 A failed table attempt consumes no objects. Table and figure proposals
 operate only on remaining occurrences in the current column.
@@ -989,7 +1117,20 @@ paragraph_extent() uses actual line spacing, continuation indentation,
 item evidence, strong heading transitions and intervening graphics. A
 font change alone is not a boundary. A parenthesised reference at the
 start of a continuation line does not by itself start another paragraph.
-paragraph() emits deferred text and line_break nodes in physical order.
+paragraph() calls text_content() inside each bounded line, emitting compact
+ordinary text with original occurrence IDs, decorated subtrees, MathML
+expressions and line breaks. Heading calls text() only and rejects positive
+formula evidence; the revised grammar is heading_number? (text | line_break)+.
+Formula cues and ordinary word boundaries select local spans, not whole lines
+or columns indiscriminately. Protected operator and recursively displaced
+script bands join the local anchor; script, fraction, root, array and delimiter
+productions consume their own IDs and serialize Presentation MathML.
+Known complete delimiter component stacks can emit a stretchy operator; missing
+components are not reconstructed. Not every mathematical form or isolated
+ambiguous variable can be positively identified from PDF geometry.
+Ordinary text is stored compactly with its glyph IDs and value rather than a
+separate JSON object per ordinary character; explicit decorated children
+retain their individual IDs.
 
 figure() recognises a leading graphic band in the current sibling scope,
 using graphic extent, existing three-times-gap grouping and caption
@@ -1002,22 +1143,32 @@ A frame containing repeated aligned cell text is not a figure solely
 because the frame is large. A caption identifier can have multiple
 numeric components separated by dots, dashes or slashes.
 An explicit panel marker or repeated prominent isolated letter supports
-subfigure partitioning; an unmarked compound illustration is kept as
-one subfigure. The image() production retains physical scene IDs and
-scene_crop in displayed physical-sheet coordinates; subfigure_marker() emits text, figure_text_label() emits text
-and coordinates relative to that subfigure's image bounds. Rotated labels
-are grouped by PDF sequence and direction. Labels and graphic objects
-are assigned to exactly one subfigure. figure_caption() repeats the
-same paragraph() production until the bounded caption is consumed.
-There is no separate caption paragraph algorithm or maximum line count.
-Subfigure segmentation, especially without explicit panel markers,
-remains geometry-based rather than image-understanding classification.
+image partitioning; an unmarked compound illustration is kept as one image.
+image() requires owned graphics and retains physical object IDs and scene_crop
+in displayed physical-sheet coordinates. image_marker() emits optional text.
+figure_text() emits text and coordinates relative to the completed figure,
+not to any individual image. Rotated labels are grouped by PDF sequence and
+direction. For an uncaptioned graphic band, region_proposal() can include
+external runs with matching label typography and alignment, bounded by local
+relative gaps and prose obstacles. Uncertain external labels are left in their
+original recognition path. figure_caption() repeats the same paragraph()
+production until the bounded caption is consumed, without a maximum line
+count. Image segmentation remains geometry-based rather than semantic
+image-understanding classification.
 
-The ownership validator checks figure and table child-production order.
+The ownership validator checks heading, paragraph, figure, table, list, footnote and author child-production order.
 Residual graphics remain owned once by column; recognised text, tables
 and figures own their original occurrence IDs. No child can consume from
 another column or reserved margin; cells own disjoint occurrence IDs.
-Detailed maths, lists and individual footnotes remain inactive.
+Lists consume marker plus bounded item blocks; a hanging continuation stays
+within its item paragraph. Numbered and lettered lists require positive
+continuation or aligned adjacent markers, not just any numbered sentence.
+A footnote section owns only marked notes in each rule-bounded column; material
+before its first real marker remains in layout. Unmarked notes are not assigned
+invented markers. Metadata author fields can carry explicit institution and
+email associations when supplied.
+The parser context retains original ID ordering within each scope, so line
+recognition need not scan the entire page on every terminal operation.
 All protected maths operators and tolerances remain in params.json.
 No new parser module, configuration file or alternative page parser
 was introduced. THIRD_PARTY_LICENSES.txt records the adapted algorithms
@@ -1026,7 +1177,7 @@ Tabula; Nurminen's thesis is the academic reference. The source does not
 depend on any of these extraction engines at runtime.
 
 Both run and page-layout use the same write_layout() routine. run invokes
-it after successful extraction, catalogue recognition and relabel, before printing
+it after successful extraction, catalogue recognition and glyph refresh, before printing
 the single document completion line. page-layout selects existing registered
 documents without extracting them again. The routine verifies
 the physical JSON revision, parses and validates the derived tree, checks
@@ -1039,19 +1190,58 @@ unassigned IDs. `outside_layout` records marginal/off-page objects without
 silently deleting them. This checks ownership integrity, not semantic accuracy.
 
 The reviewer serves the physical scene and matching sidecar together.
-layout_tree() projects grammar.txt onto the configured visible classes
+The reviewable() predicate excludes only assigned whitespace from the
+glyph catalogue and glyph editor; document geometry, physical occurrences
+and unknown identities are unaffected. /api/unicode-names uses the same
+Python Unicode database as glyph names and supplies all palette names in
+one request. The browser uses a fixed direction for each sortable field.
+The commands are review and glyph-refresh, with no aliases for the former
+command names.
+
+grammar_productions() reads only the ANTLR fenced code blocks in grammar.md;
+layout_tree() projects those documented productions onto the configured visible classes
 using shallowest rank for shared productions, alphabetising alternatives.
-The separate left-hand controls preserve the same preference schema.
+The single combined swatch preserves the same preference schema. /api/rag
+serves the matching saved sidecar; the existing page endpoint serves the
+current physical sheet subtree. jsonBranch() projects each typed node
+directly onto the reviewer tree, with lazy expansion of its children
+without an intervening array container. previewContent() displays saved text
+and line breaks as flowing text and mathPreview() builds passive native
+MathML elements from the existing mathematical subtree using an allowlist.
+Raw JSON shows the unchanged selected subtree or entire saved sidecar.
+The original bbox is still used by Locate and scene.js; only the selected
+rectangle receives the orange dashed non-scaling stroke. lineGroups() splits
+the already parsed paragraph/heading at its line_break children for display.
+The authenticated line-review POST endpoint validates the selected line
+against the current sidecar and calls line_review.save(). It writes no
+physical data and has no second recognition algorithm. The correction layer
+uses exact source occurrence sets, retaining a base tree only for edited
+sheets. New explicit user MathML is checked against supported elements and
+basic child arities, then serialized through the existing emitter.
+Changed components retain their source-line provenance rather than fabricated
+per-character positions. Deletion moves the removed physical IDs into existing
+unassigned lists and removes empty mandatory-content wrappers; validate()
+checks grammar and disjoint ownership before publication. Undo replays the
+remaining active journal from the saved uncorrected sheet. write_layout()
+replays corrections in the same database transaction as updating the baseline
+for a new parser run. Unmatched edits are recorded as line_review_conflicts
+in the sidecar and shown in the reviewer; no fuzzy reassignment is attempted.
+Physical extraction, recognition functions, grammar and preferences are
+unchanged.
 The existing authenticated preference GET/POST endpoint preserves visibility,
 All, pastel colours, patterns and opacity in dex.conf. Legacy preference
 records are normalized on reading. scene.js defines the eight SVG patterns
 once for both the swatches and the page layer. The outside pointer event collapses
 the classes drop-down without intercepting the clicked page control.
-The same SVG scene continues to render the glyphs and layout backgrounds.
+The same SVG scene continues to render the glyphs and layout backgrounds. The existing reviewer test group
+also exercises the readable projection with Node.js, when available:
+direct children, paragraph text, native MathML, raw JSON, Locate across a
+logical-page boundary and unchanged source data. Node.js is not needed to
+run DEX. This test uses a minimal DOM fixture rather than a browser engine.
 
 ### 3.2 Persistent SQLite database
 
-The seven application tables have the following responsibilities. The schema and
+The nine application tables have the following responsibilities. The schema and
 visual evidence storage have been checked against the recognised-character
 review source.
 
@@ -1064,6 +1254,8 @@ review source.
 | `glyph_occurrences` | `doc`, `page`, `occurrence`, `glyph`, `visual`, `bbox`: locations and graphical references for each occurrence |
 | `glyph_pages` | `doc`, `page`, `offset`, `length`: UTF-8 byte range of an individual physical page |
 | `glyph_history` | `id`, `batch`, `glyph`, `at`, `before`, `after`, `undone`: saved decisions and Undo history |
+| `line_edits` | `id`, `doc`, `sheet`, `anchor`, `value`, `undone`: document-local line correction journal; JSON null represents deletion |
+| `line_bases` | `doc`, `sheet`, `size`, `stamp`, `tree`: uncorrected semantic tree of an edited sheet at the current physical revision; needed for replay and undo |
 
 Reference faces are keyed by fingerprint and face index. Reference glyphs add
 glyph ID and codepoint. Document identities are keyed by a hash of scope, glyph
@@ -1086,8 +1278,8 @@ sqlite3 -readonly ../glyphs/glyphs.sqlite3 ".schema"
 The persistent SQLite file is `~/airesearch/glyphs/glyphs.sqlite3` with the
 default configuration. It is outside the application source directory.
 `glyph-reference` maintains the two reference tables; `run` populates the
-document catalogue; `glyph-review` maintains editable identities and history;
-`relabel` applies decisions to extracted documents. The reviewer does not scan
+document catalogue; `review` maintains editable identities, line corrections and history;
+`glyph-refresh` applies decisions to extracted documents. The reviewer does not scan
 the collection on startup.
 
 #### 3.2.2 Field-by-field reference
@@ -1442,7 +1634,7 @@ painted occurrences.
 
 There is an important distinction here: the current association code establishes
 occurrence-level links. The subsequent catalogue stage implements persistent
-identities and occurrence grouping; the implemented relabel command applies
+identities and occurrence grouping; the implemented glyph-refresh command applies
 corrections. Local GLM-OCR now receives a raster crop of measured original glyph ink,
 enlarged and padded, through Ollama's loopback chat endpoint. A response must
 be exactly one valid non-whitespace Unicode character; ambiguous/multi-character
@@ -1670,7 +1862,7 @@ edits. JavaScript syntax and state/handler checks passed. Full live browser
 visual testing was unavailable in the development environment.
 
 
-#### Relabel tests (reported in the subsequent development conversation)
+#### Glyph-refresh tests (reported in the subsequent development conversation)
 
 The earlier relabel package was reported tested on 6424.pdf and the first three
 pages of abdi.primer.pdf: 430 corrected occurrences and eight updated review
@@ -1855,7 +2047,7 @@ The parser, physical extractor, grammar, version and preferences are unchanged.
 
 The base is dex_v0.1_Stage_A_Logical_Page_Review_Source.zip
 (SHA-256 81ecd5f8bea24ef956e0958b3a44022d728fcd0b4607387d956a9928d1ffb978).
-Version 0.1, grammar.txt, physical extraction, parser_context.py, emitter.py,
+Version 0.1, grammar.md, physical extraction, parser_context.py, emitter.py,
 and the established page-level productions are unchanged. No GitHub changes
 or commits are made.
 
@@ -1913,7 +2105,7 @@ No final standalone HTML, RAG export or complete maths interpretation was delive
 
 The source base is dex_v0.1_Stage_B1_B2_Source.zip
 (SHA-256 bd4fb53ec66c2634de749338ae221cc31b5474728335df68f85f87e3c115e1ea).
-Version 0.1, grammar.txt, page-level productions, physical extraction,
+Version 0.1, grammar.md, page-level productions, physical extraction,
 glyph catalogue and correction rules, reviewer code/preferences,
 params.json, parser_context.py and emitter.py remain unchanged.
 No GitHub changes or commits are made.
@@ -2017,6 +2209,171 @@ index/definition entries can resemble tables. The original PDFs for all five
 were not available; checks used the supplied physical archives and available
 original pages. Live browser visual acceptance and real OCR/GPU inference
 were not performed. No GitHub changes or commits were made.
+
+### 3.11 Stage C source provenance and verification
+
+The source baseline is the verified repository main commit
+fc108c0e09cc894ce53bdcf7dba6c79e68880e90 (more page layout recognition).
+Each of the 21 known tracked source paths was verified against its Git blob;
+dex.conf and the then-current grammar.txt were fetched at that exact commit and differ from
+the previous ZIP. The nine-group local regression test file was not available
+at the GitHub path and was retained from Stage B4/B5. The authoritative
+grammar(4).txt matches the committed grammar.txt byte for byte. Its productions
+are preserved unchanged in the current grammar.md. No commit or
+push was made. Version 0.1, physical extraction and local preference values
+are preserved; no runtime dependency was added.
+
+Stage C activates marker-scoped lists and footnotes, full paragraph
+text-content dispatch, protected operators, nested and left/right scripts,
+fractions, roots, fenced arrays and complete delimiter stacks. The grammar
+refers to mathml_element, not the entire W3C MathML standard's grammar.
+Ambiguous/unknown glyphs remain available in the text and physical source;
+not all mathematical constructions can be reliably inferred. Real OCR,
+pix2tex verification and GPU inference were not tested or changed.
+
+Nine test groups pass. Independent fixtures parse nested subscripts, left/right
+scripts, summation limits, fractions, roots, arrays and complete delimiter
+stacks; check disjoint sibling ownership, author metadata, heading constraints,
+and the actual JSON endpoint. Python compilation and rendered JavaScript syntax
+checks pass. A Node DOM-behaviour fixture checks toolbar visibility, the single
+combined swatch and lazy JSON expansion; a full browser test could not run
+because the Chromium executable is absent.
+
+| Document | Sheets | Pages | Regions | Columns | Headers | Footers | Tables | Figures | Headings | Paragraphs | List items | Footnotes | Maths |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| 6424 | 7 | 7 | 11 | 17 | 0 | 6 | 1 | 4 | 8 | 145 | 63 | 5 | 54 |
+| abdi.primer | 36 | 36 | 36 | 36 | 35 | 0 | 1 | 13 | 8 | 491 | 0 | 0 | 2 |
+| bullier04rivage | 78 | 78 | 78 | 78 | 73 | 72 | 0 | 27 | 18 | 876 | 0 | 0 | 176 |
+| wallis96model | 32 | 32 | 32 | 32 | 0 | 32 | 0 | 27 | 9 | 263 | 0 | 0 | 2 |
+| IntroCyb | 156 | 297 | 297 | 297 | 117 | 217 | 36 | 143 | 50 | 3525 | 533 | 0 | 1138 |
+| Total | 309 | 450 | 454 | 460 | 225 | 327 | 38 | 214 | 93 | 5300 | 596 | 5 | 1372 |
+
+IntroCyb has 36 table candidates versus 31 in B4/B5; the five additional candidates require visual review.
+
+The corpus benchmark uses the supplied physical archives, omitting unused
+payload fields in memory without altering input files. Counts are parser
+outputs, not manually annotated ground truth; visual review is still needed.
+The six two-cell rows in 6424 page 1 and the 15-, 7- and 7-line figure
+captions on pages 3–5 are checked. Its page 2 has real §, ¶ and ‖ footnote
+markers; preceding unmarked material retains paragraph status. Existing
+figure and table heuristics can still misclassify or miss candidates. No
+document-specific production rules were added.
+
+### 3.12 Stage D: RAG export, links and review refinements
+
+The baseline is the Stage C Parameter Relocation source archive. Version
+0.1 and grammar.md are unchanged; there are no new dependencies or GitHub
+writes. All 44 numerical parameters and both mathematical registries remain
+in src/params.json; no unused numerical key was found, and no overlapping
+tolerance was proven redundant. Two unused functions, children_in and
+layout_page, and their obsolete parser import were removed.
+
+- pdf2json.py: page_links extracts the supported PDF annotations in displayed
+  coordinates. Links are not ParserContext objects and do not change
+  physical occurrence ownership. The original destination and anchor
+  occurrence membership survive glyph-refresh.
+- parser.py: table_positions translates the already recognised cell
+  boundaries into integer grid coordinates; recognition and ownership
+  are unchanged. The exporter does not infer tables or maths again.
+- cli-rag.py: validates the registered physical revision and matching saved
+  tree, projects it recursively, reads indexed physical pages for annotations,
+  and writes an atomic sidecar. Semantic values/attributes and MathML are
+  copied, not reconstructed. layout_sha256 is a canonical digest of the
+  reviewed layout snapshot, used by the reviewer to detect stale exports.
+- emitter.py: shared elapsed-time formatting, matching-layout reader,
+  canonical layout digest, existing atomic JSON writer.
+- glyph-catalogue.py: shared source selection for page-layout and rag.
+- cli-review.py and review.html: physical annotation view and safe explicit
+  navigation, read-only export endpoint, and shared branch punctuation for
+  both hierarchies. Line review and preference persistence are unchanged.
+
+The exporter does not automatically run on extraction or edit: use dex rag
+after the final corrections. No extraneous image assets are generated; the
+image reference retains the original physical scene crop. This is a
+model-agnostic interchange format, not a vector database or RAG engine.
+
+Verification: the nine general test groups include real synthetic PDF URI,
+mailto, internal and rotated annotations, CLI RAG export without PDF access,
+merged horizontal and vertical grid positions, corrected/deleted linked
+lines and stale-export rejection, plus JavaScript tree and link-overlay
+behaviour. All nine groups pass. The five supplied physical archives were
+parsed afresh and projected to RAG; every emitted grammar-node type,
+semantic value, MathML, attribute and grid index was checked for preservation.
+All 309 physical sheets and 450 logical pages passed ownership validation.
+The recognition counts in the Stage C table are unchanged; 86,971 grammar
+nodes were exported without ordinary bounding boxes or occurrence IDs.
+The supplied older physical archives have no extracted hyperlink annotations;
+link extraction is tested with independent PDFs, not those archives. The
+local Chromium launcher lacks its actual executable; a real browser test
+could not be completed. Live GLM-OCR and downstream LLM retrieval accuracy
+were not measured in this build.
+
+### 3.13 Stage D review and mathematical-rule refinement
+
+The Stage D RAG source archive is the baseline. Grammar, version 0.1,
+physical extraction, RAG schema, parameters and stored reviewer preferences
+remain unchanged. Separator recognition now retains the original scoped
+glyph evidence after those glyphs have been consumed. Residual strokes
+near that evidence, or inside the bounds of an already emitted formula,
+are not standalone dividers. The shared fraction
+operand proposal is also used to reject positive fraction rules in outer
+margin and footnote candidates; tight drawn overbars and underbars on
+mathematical operands can emit mover or munder with their physical path
+owned exactly once. Ambiguous nearby strokes that cannot be interpreted
+remain physical residual evidence, not invented mathematical characters.
+Validation rejects a separator outside a legal block parent or anywhere
+inside a mathematical expression. MathML punctuation remains legitimate.
+
+In review.html, per-sibling CSS borders and pseudo-elements draw continuous
+vertical and horizontal connectors over the rendered branch height, including
+paragraph previews and line editors. Lazy expansion starts with only
+the current root open, and Collapse all closes descendants without
+rebuilding the tree or losing editor drafts. The layout-class palette
+retains its existing hierarchy. The line-edit replay reopens only
+matching ancestor branches. The raw and exported JSON views have no
+collapsible content.
+
+Verification: all nine general test groups passed, including synthetic
+fractions adjacent to page margins, overbars, underbars, genuine dividers
+and tree expansion/collapse. All five supplied physical archives passed
+ownership validation and RAG projection: 309 physical sheets, 450 logical
+pages, 38 tables, 214 figures and 1,372 mathematical expressions. Principal
+recognition counts in the Stage C table remain unchanged; 86,939 grammar
+nodes were preserved in the RAG projection. This is structural validation,
+not visual ground truth. A real browser was unavailable; JavaScript DOM
+behaviour and CSS connector rules were tested. Live OCR was not rerun.
+
+### 3.14 Figure grammar simplification and recursive collapse
+
+The Stage D Maths Review Refinement source is the baseline. The amended
+grammar(5) has figure : image+ figure_text* figure_caption? and image :
+image_marker?. The old wrapper production is removed; each image retains
+mandatory owned graphical evidence. Figure text is a sibling of images, not
+assigned to the nearest image. The figure bounding box encloses its recognised
+text and caption; the actual graphical scene crops remain distinct. The
+new image coordinate fields are projected directly by cli-rag.py, with
+figure-relative text coordinates and no ordinary bounding-box clutter.
+Old figure grammar is rejected at RAG export with a regeneration instruction.
+
+The reviewer derives class hierarchy from grammar.md. The three old palette
+keys migrate once in dex.conf, retaining saved choices. The same
+closeDescendants helper handles both parent-toggle and Collapse all events;
+loaded child elements and unsaved drafts are retained.
+
+Verification: all nine general test groups passed, including external and
+shared labels, half/normal/double scaling, sibling scope, relative positions,
+obsolete-grammar rejection, recursive collapse and unsaved line drafts.
+All five scientific archives passed physical ownership validation and RAG
+projection (309 physical sheets, 450 logical pages, 86,726 grammar nodes).
+The 214 figures, 1,372 mathematical expressions and page-level recognition
+counts are unchanged. There are 227 images and 1,773 figure text elements.
+The table count is 37 rather than 38: the former table on Abdi logical
+page 18 consisted of two repeated “Modifiable synapses” diagram labels;
+both pairs of words are now figure text. Two fewer headings and nine fewer
+paragraphs reflect changed figure classification; the absent Abdi and
+Wallis headings are “Modifiable” and “Location”. Corpus checks are structural,
+not complete visual ground truth. The real browser executable was unavailable;
+JavaScript DOM and syntax checks passed. Live OCR was not rerun.
 
 [link-1]: #1-purpose-operating-principles-and-intended-use
 [link-2]: #2-user-interface-and-operating-examples

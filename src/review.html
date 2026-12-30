@@ -5,13 +5,15 @@
 <title>DEX review</title>
 <style>
 :root{font:14px Arial,sans-serif;color:#162437;background:#f5f7fa}
-body{margin:0}header{display:flex;align-items:center;gap:24px;padding:5px 12px;background:white;border-bottom:1px solid #cbd5e1}header .toolbar{margin:0}
+body{margin:0}header{display:flex;align-items:center;gap:12px;flex-wrap:wrap;padding:5px 12px;background:white;border-bottom:1px solid #cbd5e1}header .toolbar{margin:0}#docControls{display:flex;gap:8px;align-items:center;flex-wrap:wrap}#docSelect{max-width:26vw}#docZoom{width:100px;padding:0}
 h1{font-size:20px;margin:0}h2{font-size:18px;margin:12px 0}
 main{display:grid;grid-template-columns:minmax(0,1.18fr) minmax(0,1fr);gap:20px;padding:20px;align-items:start}
 .panel{background:white;border:1px solid #d5dce5;border-radius:8px;padding:16px;min-width:0}
 input,select,button{font:inherit;padding:8px;border:1px solid #a7b5c6;border-radius:5px;background:white;color:inherit}
 button{cursor:pointer}button:hover{background:#eaf0f7}button.primary{background:#175eaa;color:white;border-color:#175eaa}
 button:disabled{opacity:.45;cursor:default}.toolbar{display:flex;flex-wrap:wrap;gap:8px;margin:12px 0;align-items:center}
+.statusPicker{display:inline-flex;align-items:center;gap:6px}#statusHelp{width:25px;height:25px;border-radius:50%;background:#ffd740;color:#352900;font-weight:bold;padding:0;border:1px solid #b79500}#statusHelp:hover{background:#ffe57f}
+#statusDialog{max-width:min(480px,85vw);border:1px solid #a7b5c6;border-radius:8px;padding:18px;color:inherit}#statusDialog::backdrop{background:#0005}#statusDialog dt{font-weight:bold;margin-top:10px}#statusDialog dd{margin:3px 0 0}
 #search{flex:1;min-width:140px}.catalogue-table{overflow-x:auto}table{border-collapse:collapse;width:100%}
 th,td{text-align:left;padding:9px 5px;border-bottom:1px solid #e4e9f0}th button{font-weight:bold;border:0;padding:3px;white-space:nowrap}
 tbody tr{cursor:pointer}tbody tr:hover,tbody tr.selected{background:#e3effa}
@@ -26,10 +28,30 @@ td.big{font-size:20px}td.unicode-name{min-width:7em;font-size:12px;overflow-wrap
 .inline-char{width:4em;min-width:3em;padding:5px;font-size:17px}.pending{border:2px solid #175eaa;background:#eef6ff}
 .muted,small{color:#526176}.details{font-size:12px;color:#526176;overflow-wrap:anywhere}
 #message,#batchMessage{overflow-wrap:anywhere;color:#16562e;font-weight:bold}.error{color:#a32424!important}
-#relabelReminder,#batchRelabelReminder{color:#a32424;font-weight:bold}.context{border:1px solid #d5dce5;min-height:40px}
+#glyphRefreshReminder,#batchRefreshReminder{color:#a32424;font-weight:bold}.context{border:1px solid #d5dce5;min-height:40px}
 .context svg{display:block;width:100%;max-height:720px}.occ{max-height:250px;overflow:auto}.occ button{margin:3px;font-size:13px}
 details{margin:10px 0}pre{white-space:pre-wrap;overflow-wrap:anywhere}#assignChar{width:6em;font-size:18px}
-#documentMode{grid-template-columns:minmax(0,2fr) minmax(0,1fr)}
+#documentMode{grid-template-columns:minmax(0,1.55fr) minmax(0,1fr)}
+#ragTree{overflow:auto;max-height:72vh;font:15px/1.55 Arial,sans-serif}
+#ragTree details{margin:0}#ragTree summary{cursor:pointer;overflow-wrap:anywhere;list-style:none}
+#ragTree summary::-webkit-details-marker{display:none}
+#ragTree summary>.jsonLabel:after{content:' ▸';color:#526176}
+#ragTree details[open]>summary>.jsonLabel:after{content:' ▾'}
+#ragTree .jsonNode{position:relative;padding:2px 0}
+#ragTree .jsonChildren{padding-left:9px}
+#ragTree .jsonChildren>.jsonNode{padding-left:14px;border-left:1px solid transparent}
+#ragTree .jsonChildren>.jsonNode:not(:last-child){border-left-color:#526176}
+#ragTree .jsonChildren>.jsonNode>:first-child{position:relative}
+#ragTree .jsonChildren>.jsonNode>:first-child::before{content:'';position:absolute;left:-15px;top:.775em;width:12px;border-top:1px solid #526176;pointer-events:none}
+#ragTree .jsonChildren>.jsonNode:last-child>:first-child::before{top:-2px;height:calc(2px + .775em);border:solid #526176;border-width:0 0 1px 1px}
+#documentLinks{overflow-wrap:anywhere}#documentLinks button{padding:2px 6px;margin:3px}
+#ragTree .jsonLabel{font-weight:bold}#ragTree .jsonPreview{display:block;margin:3px 0 7px 1em;overflow-wrap:anywhere;font-weight:normal}
+#ragTree button{padding:2px 6px;margin-left:6px;font-size:12px}
+#ragTree .lineEditor{display:block;width:100%;box-sizing:border-box;min-height:5em;font:inherit;padding:6px;resize:vertical}
+#ragTree .lineGroup{box-shadow:inset 0 -1px #d5dce5}
+#lineMessage{margin:3px 0;overflow-wrap:anywhere}
+#ragTree .jsonActive{background:#e3effa}#ragTree pre{font:13px/1.45 monospace;margin:0}
+#docInfo{max-height:30vh;overflow:auto}#layoutMenu{margin-bottom:8px}#layoutOptions{right:0;left:auto!important}
 #paper{overflow:auto;background:#dce1e7;padding:12px;max-height:80vh}#paper svg{display:block;background:white;margin:auto;overflow:hidden}
 #pageIndex{max-height:150px;overflow:auto;display:grid;grid-template-columns:repeat(auto-fill,minmax(64px,1fr));gap:5px}
 #documentMode{gap:10px;padding:8px}#documentMode .panel{padding:8px}
@@ -49,26 +71,28 @@ details{margin:10px 0}pre{white-space:pre-wrap;overflow-wrap:anywhere}#assignCha
 .layoutChoices button[aria-pressed=true]{outline:2px solid #175eaa}
 .layoutOpacity{display:flex;align-items:center;gap:6px}.layoutOpacity input{min-width:0;flex:1}
 .layoutPalette button{height:25px;padding:1px}.layoutPalette [hidden]{display:none!important}
-[hidden]{display:none!important}@media(max-width:1000px){main{grid-template-columns:1fr;padding:10px}}
+[hidden]{display:none!important}@media(max-width:1000px){main,#documentMode{grid-template-columns:1fr;padding:10px}}
 </style>
 </head>
 <body>
-<header><h1>DEX</h1><nav class="toolbar"><button id="glyphModeButton" class="primary">Glyph Review</button><button id="documentModeButton">Document Review</button><button id="returnDocument" hidden>Return to document</button></nav></header>
-<main id="documentMode" hidden>
-<section class="panel">
-<div class="toolbar"><label>Document <select id="docSelect"></select></label>
+<header><h1>DEX</h1><nav class="toolbar"><button id="glyphModeButton" class="primary">Glyph Review</button><button id="documentModeButton">Document Review</button><div id="docControls" hidden>
+<select id="docSelect" aria-label="Document"></select>
 <label>Zoom <input type="range" min="25" max="250" value="100" id="docZoom"></label>
 <label><input type="checkbox" id="docBoxes">Glyph boxes</label>
-<label><input type="checkbox" id="originalOutlines">Original PDF</label>
-<div id="layoutMenu"><button type="button" id="layoutToggle" aria-expanded="false" aria-controls="layoutOptions">Page-layout classes ▾</button>
-<div id="layoutOptions" hidden><label><input type="checkbox" id="layoutAll">All</label><hr><div id="layoutClasses"></div></div></div>
-<span id="layoutStatus" class="details" role="status"></span></div>
+<label><input type="checkbox" id="originalOutlines">Original PDF</label><label><input type="checkbox" id="docLinks">Hyperlinks</label></div><button id="returnDocument" hidden>Return to document</button></nav></header>
+<main id="documentMode" hidden>
+<section class="panel">
 <div class="toolbar navline"><label>Pages: <select id="docPage"></select></label>
 <a href="#" id="docIndex">Page Index</a><a href="#" id="docPrev">Previous Page</a><a href="#" id="docNext">Next Page</a></div>
 <div class="toolbar navline"><span>Unresolved Glyphs:</span><a href="#" id="glyphPrev">Previous Glyph</a><a href="#" id="glyphNext">Next Glyph</a><span id="glyphCount"></span></div>
 <p id="docStats" class="muted"></p>
 <div id="pageIndex" hidden></div><p id="docError" role="status"></p><div id="paper"></div>
-</section><section class="panel"><h2>Physical properties</h2><div id="docEdit"></div><pre id="docInfo"></pre></section>
+</section><section class="panel"><div id="layoutMenu"><button type="button" id="layoutToggle" aria-expanded="false" aria-controls="layoutOptions">Page-layout classes ▾</button>
+<div id="layoutOptions" hidden><label><input type="checkbox" id="layoutAll">All</label><hr><div id="layoutClasses"></div></div></div>
+<span id="layoutStatus" class="details" role="status"></span>
+<details id="linkDetails"><summary>Hyperlinks <span id="linkCount"></span></summary><div id="documentLinks"></div></details>
+<h2>Document content</h2><div class="toolbar"><button id="ragPage">Current page</button><button id="ragCollapse" disabled>Collapse all</button><button id="ragFull">Entire JSON</button><button id="ragExport">Exported RAG JSON</button><label><input type="checkbox" id="ragRaw">Raw JSON</label><button id="lineUndo" disabled>Undo line correction</button></div><p id="lineMessage" class="details" role="status"></p>
+<div id="ragTree"></div><details id="physicalDetails"><summary>Physical properties</summary><div id="docEdit"></div><pre id="docInfo"></pre></details></section>
 </main>
 <main id="glyphMode">
 <section class="panel">
@@ -77,16 +101,24 @@ details{margin:10px 0}pre{white-space:pre-wrap;overflow-wrap:anywhere}#assignCha
 <div class="toolbar">
 <input id="search" placeholder="Exact Unicode character" aria-label="Search">
 <select id="searchMode" aria-label="Search mode"><option value="exact">Exact character</option><option value="general">Name, font, ID, status</option></select>
-<select id="filter" aria-label="Filter status"><option value="">All glyphs</option><option>Unidentified</option><option>From document</option><option>From geometry</option><option>GLM-OCR</option><option>Human verified</option></select>
+<span class="statusPicker"><select id="filter" aria-label="Filter status"><option value="">All glyphs</option><option>Unidentified</option><option>From document</option><option value="From geometry">From Geometry</option><option>GLM-OCR</option><option>Human verified</option></select><button id="statusHelp" type="button" title="Explain glyph statuses" aria-label="Explain glyph statuses" aria-haspopup="dialog">?</button></span>
+<dialog id="statusDialog" aria-labelledby="statusTitle"><h2 id="statusTitle">Glyph recognition statuses</h2><dl>
+<dt>All glyphs</dt><dd>All reviewable glyphs in the selected output, excluding identified whitespace.</dd>
+<dt>Unidentified</dt><dd>No Unicode identity has been assigned, or it was marked unknown.</dd>
+<dt>From document</dt><dd>Initial Unicode identity supplied by the PDF; not necessarily independently verified.</dd>
+<dt>From Geometry</dt><dd>Identity inferred from physical geometry. Currently this identifies empty glyphs with positive advance as spaces, which are hidden in this catalogue.</dd>
+<dt>GLM-OCR</dt><dd>Identity obtained from the local GLM-OCR recogniser, without human approval.</dd>
+<dt>Human verified</dt><dd>Identity explicitly approved or corrected by the reviewer.</dd>
+</dl><form method="dialog"><button autofocus>Close</button></form></dialog>
 <button id="refresh">Refresh</button></div>
 <div id="count"></div>
 <div class="toolbar"><button id="selectVisible">Select visible</button><button id="clearSelection">Clear selection</button><button class="primary" id="approveBatch">Approve selected</button><span id="batchCount"></span></div>
 <div class="toolbar"><label>Same Unicode text <input id="assignChar" autocomplete="off" placeholder="e.g. 1"></label><button class="primary" id="assignBatch">Assign and approve selected</button></div>
 <div class="toolbar"><label>Bold <select id="batchBold"><option value="">Preserve</option><option value="true">Yes</option><option value="false">No</option></select></label><label>Italic <select id="batchItalic"><option value="">Preserve</option><option value="true">Yes</option><option value="false">No</option></select></label><button class="primary" id="styleBatch">Change selected styles</button></div>
 <div class="toolbar"><button class="primary" id="changeSelected">Change Selected</button><button class="primary" id="saveDrafts">Save all corrections</button><button id="clearDrafts">Discard unsaved corrections</button><button id="undoBatch">Undo batch</button></div>
-<p class="muted" id="batchHint"></p><p id="batchMessage" role="status"></p><p id="batchRelabelReminder" hidden>Don't forget to run relabel after you have finished!</p>
+<p class="muted" id="batchHint"></p><p id="batchMessage" role="status"></p><p id="batchRefreshReminder" hidden>Don't forget to run ./dex glyph-refresh after you have finished!</p>
 <div class="catalogue-table"><table>
-<thead><tr><th>Select</th><th>Original</th><th><button data-sort="char">Current ↕</button></th><th>Name</th><th>New character</th><th><button data-sort="status">Status ↕</button></th><th><button data-sort="uses">Uses ↕</button></th><th>Stored style</th><th>Font</th></tr></thead>
+<thead><tr><th>Select</th><th>Original</th><th><button data-sort="char">Current ↑</button></th><th>Name</th><th>New character</th><th><button data-sort="status">Status ↑</button></th><th><button data-sort="uses">Uses ↓</button></th><th>Stored style</th><th>Font</th></tr></thead>
 <tbody id="rows"></tbody></table></div>
 <div class="toolbar"><button id="back">Previous</button><span id="pageinfo"></span><button id="forward">Next</button></div>
 </section>
@@ -106,13 +138,13 @@ details{margin:10px 0}pre{white-space:pre-wrap;overflow-wrap:anywhere}#assignCha
 <label>Ligatures (semantic text)</label><div class="palette" id="ligatures"></div>
 <label>Latin letters and numbers</label><div class="palette" id="latin"></div>
 <div class="toolbar"><button class="primary" id="save">Save correction</button><button id="unknown">Mark unknown</button><button id="undo">Undo last change</button></div>
-<p id="message" role="status"></p><p id="relabelReminder" hidden>Don't forget to run relabel after you have finished!</p>
+<p id="message" role="status"></p><p id="glyphRefreshReminder" hidden>Don't forget to run ./dex glyph-refresh after you have finished!</p>
 <h2>Source examples</h2><div class="toolbar" id="examples"></div>
 <details open><summary>All occurrences <span id="uses"></span></summary><div class="occ" id="occurrences"></div></details>
 <div class="toolbar"><button id="examplePrev">Previous examples</button><span id="contextInfo" class="details"></span><button id="exampleNext">Next examples</button></div><div id="context" class="context" hidden></div>
 <details><summary>Document recognition evidence</summary><pre id="evidence"></pre></details>
 <details><summary>Reference matching diagnostics</summary><p>Reference matching is not implemented in this stage.</p></details>
-<details><summary>GLM-OCR suggestions</summary><p>OCR recognition is not implemented in this stage.</p></details>
+<details><summary>GLM-OCR suggestions</summary><p>GLM-OCR can recognise unresolved glyphs during run; the current recognition status and evidence are shown above.</p></details>
 <details><summary>Correction history</summary><div id="history"></div></details>
 </div></section>
 </main>
@@ -122,7 +154,7 @@ const ns='http://www.w3.org/2000/svg', $=id=>document.getElementById(id);
 __SCENE_JS__
 const token="__TOKEN__", size=50, limit=500;
 let exampleStart=0, exampleTotal=0;
-let all=[],byId=new Map(),displayed=[],selected=null,page=0,sort="char",desc=false,busy=false,lastBatch=null,paintId=0,detailId=0,contextId=0,serial=0;
+let all=[],byId=new Map(),displayed=[],selected=null,page=0,sort="char",busy=false,lastBatch=null,paintId=0,detailId=0,contextId=0,serial=0;
 const checked=new Map(),drafts=new Map();
 const api=async(name,query={},body=null)=>{
  const r=await fetch('/api/'+name+'?'+new URLSearchParams(query),body===null?{}:{method:'POST',headers:{'Content-Type':'application/json','X-Glyph-Session':token},body:JSON.stringify(body)});
@@ -195,17 +227,23 @@ async function paint(){
 function filter(reset=true){
  const q=$('search').value,exact=$('searchMode').value==='exact',status=$('filter').value;
  displayed=all.filter(r=>(!status||r.status===status)&&(!q||(exact?r.char===q:[r.char,r.name,r.font,r.id,r.status].join(' ').toLowerCase().includes(q.toLowerCase()))));
- displayed.sort((a,b)=>{let d=sort==='uses'?a.uses-b.uses: String(a[sort]??'\uffff').localeCompare(String(b[sort]??'\uffff'));return (desc?-d:d)||a.id.localeCompare(b.id)});
+ displayed.sort((a,b)=>(sort==='uses'?b.uses-a.uses:String(a[sort]??'\uffff').localeCompare(String(b[sort]??'\uffff')))||a.id.localeCompare(b.id));
  page=reset?0:Math.min(page,Math.max(0,Math.ceil(displayed.length/size)-1));
  $('count').textContent=displayed.length+' of '+all.length+' unique glyphs · '+all.filter(r=>r.char===null).length+' unidentified';paint();
 }
 async function refresh(){
- all=await api('list');byId=new Map(all.map(r=>[r.id,r]));lastBatch=(await api('last-batch')).batch;filter(false);
- if(selected&&byId.has(selected.id))await choose(selected.id,false);
+ all=await api('list');byId=new Map(all.map(r=>[r.id,r]));lastBatch=(await api('last-batch')).batch;
+ for(const pending of [checked,drafts])for(const id of pending.keys())if(!byId.has(id))pending.delete(id);
+ if(selected&&!byId.has(selected.id))clearGlyphSelection();
+ filter(false);
+ if(selected)await choose(selected.id,false);
+}
+function clearGlyphSelection(){
+ ++detailId;++contextId;selected=null;$('empty').hidden=false;$('editpanel').hidden=true;
 }
 async function choose(id,showContext=true,focus=null){
  const stamp=++detailId;if(showContext)++contextId;try{
-  const r=await api('glyph',{id});if(stamp!==detailId)return;selected=r;
+  const r=await api('glyph',{id});if(stamp!==detailId)return;if(!r.reviewable){clearGlyphSelection();actions();return}selected=r;
   $('empty').hidden=true;$('editpanel').hidden=false;
   $('current').textContent=character(r);$('name').textContent=r.name;$('state').replaceChildren(badge(r));
   $('identity').textContent=r.font+' · glyph '+r.gid+' · '+r.scope+' · ID '+r.id;
@@ -264,7 +302,7 @@ let documentData=null, documentRequest=0, navigation=null, viewNumber=1, focusGl
 const currentView=()=>navigation?.views[viewNumber-1];
 const ordinal=id=>Number(id.split('-g').pop());
 function mode(glyph){
- $('glyphMode').hidden=!glyph;$('documentMode').hidden=glyph;
+ $('glyphMode').hidden=!glyph;$('documentMode').hidden=glyph;$('docControls').hidden=glyph;
  $('glyphModeButton').classList.toggle('primary',glyph);$('documentModeButton').classList.toggle('primary',!glyph);
  $('returnDocument').hidden=!glyph||!returnState;
 }
@@ -278,6 +316,7 @@ function editOccurrence(g){
  const id=documentData.identities[g.id];
  if(!id){inspectDocument({glyph:g,error:'No dictionary identity for this occurrence'});return}
  selectOccurrence(g);
+ if(documentData.labels?.[id]?.reviewable===false)return;
  const p=$('paper');
  returnState={doc:$('docSelect').value,page:documentData.page.number,view:viewNumber,glyph:g.id,
   left:p.scrollLeft,top:p.scrollTop,windowX:window.scrollX,windowY:window.scrollY};
@@ -285,14 +324,14 @@ function editOccurrence(g){
  window.scrollTo(0,0);
 }
 function selectOccurrence(g,scroll=false){
- focusGlyph=g.id;
+ $('physicalDetails').open=true;focusGlyph=g.id;
  const svg=$('paper').querySelector('svg');if(!svg)return;
  svg.querySelector('#selectedGlyph')?.remove();
  // Use the original ink bounds when available, including Type 3 fonts.
  const r=markBounds(svg,glyphBounds(svg,documentData.page,g),'#c06b00');
  r.id='selectedGlyph';
  inspectDocument({glyph:g,recognised:documentValue(g),identity:documentData.identities[g.id]});
- if(documentData.identities[g.id]){
+ if(documentData.identities[g.id]&&documentData.labels?.[documentData.identities[g.id]]?.reviewable!==false){
   const b=text('button','Edit glyph');b.onclick=()=>editOccurrence(g);$('docEdit').append(b);
  }
  if(scroll)r.scrollIntoView({block:'center',inline:'nearest'});
@@ -321,9 +360,9 @@ function refreshLayout(){
 const layoutTree=__LAYOUT_TREE__;
 function* treeRows(nodes,prefix=''){
  for(const [i,n] of nodes.entries()){
-  const last=i===nodes.length-1;
-  yield [n.name,prefix+(last?'└─ ':'├─ ')];
-  yield* treeRows(n.children,prefix+(last?'   ':'│  '));
+  const [branch,next]=treeBranch(prefix,i,nodes.length);
+  yield [n.name,branch];
+  yield* treeRows(n.children,next);
  }
 }
 function buildLayoutOptions(){
@@ -333,15 +372,10 @@ function buildLayoutOptions(){
   const row=text('div','','layoutOption'),label=text('label',''),cb=document.createElement('input');
   cb.type='checkbox';cb.checked=value.enabled;cb.onchange=()=>{value.enabled=cb.checked;refreshLayout()};
   label.className='layoutTreeLabel';label.append(text('span',branch,'layoutBranch'),document.createTextNode(name==='mathml_expression'?'Maths':name.replaceAll('_',' ').replace(/^./,s=>s.toUpperCase())));cb.id='layout-class-'+name;label.htmlFor=cb.id;
-  const swatch=text('span','','swatch'),patternSwatch=text('span','','swatch');
-  const chooser=text('button','','');chooser.type='button';chooser.append(swatch);chooser.setAttribute('aria-label','Select colour for '+name);chooser.setAttribute('aria-expanded','false');
-  const patternChooser=text('button','');patternChooser.type='button';patternChooser.append(patternSwatch);
-  patternChooser.setAttribute('aria-label','Select pattern for '+name);patternChooser.setAttribute('aria-expanded','false');
+  const swatch=text('span','','swatch');
+  const chooser=text('button','','');chooser.type='button';chooser.append(swatch);chooser.setAttribute('aria-label','Select colour and pattern for '+name);chooser.setAttribute('aria-expanded','false');
   const palette=text('div','','layoutPalette');palette.hidden=true;
-  function show(which){const open=palette.hidden||palette.dataset.kind!==which;palette.hidden=!open;palette.dataset.kind=which;
-   colors.hidden=which!=='colour';patterns.hidden=which!=='pattern';opacityLabel.hidden=which!=='pattern';
-   chooser.setAttribute('aria-expanded',String(open&&which==='colour'));patternChooser.setAttribute('aria-expanded',String(open&&which==='pattern'))}
-  chooser.onclick=()=>show('colour');patternChooser.onclick=()=>show('pattern');
+  chooser.onclick=()=>{palette.hidden=!palette.hidden;chooser.setAttribute('aria-expanded',String(!palette.hidden))};
   const colors=text('div','','layoutChoices'),patterns=text('div','','layoutChoices');
   const opacity=document.createElement('input');opacity.type='range';opacity.min=0;opacity.max=100;opacity.step=5;opacity.value=value.opacity;
   opacity.setAttribute('aria-label','Pattern opacity for '+name);
@@ -353,7 +387,7 @@ function buildLayoutOptions(){
   const colorButtons=Object.entries(pastels).map(([label,color])=>[color,sampleButton(label,colors,()=>value.color=color)]);
   const patternButtons=['none',...Object.keys(layoutPatterns)].map(pattern=>[pattern,sampleButton(pattern.replaceAll('-',' '),patterns,()=>value.pattern=pattern)]);
   function preview(){
-   swatch.replaceChildren(layoutSwatch({...value,pattern:'none'}));patternSwatch.replaceChildren(layoutSwatch(value));
+   swatch.replaceChildren(layoutSwatch(value));
    for(const [color,b] of colorButtons){b.replaceChildren(layoutSwatch({...value,color,pattern:'none'}));b.setAttribute('aria-pressed',String(color.toLowerCase()===value.color.toLowerCase()))}
    for(const [pattern,b] of patternButtons){b.replaceChildren(layoutSwatch({...value,pattern}));b.setAttribute('aria-pressed',String(pattern===value.pattern))}
    amount.textContent=value.opacity+'%';
@@ -362,7 +396,7 @@ function buildLayoutOptions(){
   opacity.onchange=()=>refreshLayout();
   palette.append(colors,patterns,opacityLabel);
   preview();
-  row.append(cb,chooser,patternChooser,label);$('layoutClasses').append(row,palette);
+  row.append(cb,chooser,label);$('layoutClasses').append(row,palette);
  }
  updateLayoutAll();
 }
@@ -376,6 +410,226 @@ document.addEventListener('pointerdown',e=>{
 $('layoutAll').onchange=()=>{for(const v of Object.values(layoutPrefs))v.enabled=$('layoutAll').checked;buildLayoutOptions();refreshLayout()};
 api('layout-preferences').then(p=>{layoutPrefs=p;buildLayoutOptions();if(documentData)renderDocument()}).catch(e=>msg('layoutStatus',e.message,true));
 
+// The readable tree is a projection of the saved JSON, not a second parser.
+function treeBranch(prefix,index,count){
+ const last=index===count-1;
+ return [prefix+(last?'└─ ':'├─ '),prefix+(last?'   ':'│  ')];
+}
+let ragRequest=0,ragFullData=null,ragFullDoc=null,ragValue=null,ragSheet=null,openAfterEdit=new Set(),lineBusy=false;
+const mathTags=new Set('mi mn mo mtext mspace mrow msub msup msubsup mmultiscripts mprescripts none mover munder munderover mfrac msqrt mroot mtable mtr mtd'.split(' '));
+const mathAttributes=new Set('stretchy largeop movablelimits fence separator mathvariant'.split(' '));
+function mathPreview(n){
+ const e=document.createElementNS('http://www.w3.org/1998/Math/MathML',mathTags.has(n.type)?n.type:'mrow');
+ if(n.value!=null)e.textContent=String(n.value);
+ for(const [k,v] of Object.entries(n.attributes||{}))if(mathAttributes.has(k))e.setAttribute(k,String(v));
+ for(const c of n.children||[])e.append(mathPreview(c));
+ return e;
+}
+function previewContent(host,n){
+ if(n.type==='mathml_expression'){
+  const math=document.createElementNS('http://www.w3.org/1998/Math/MathML','math');
+  for(const c of n.children||[])math.append(mathPreview(c));
+  host.append(math);
+ }else if(n.type==='line_break')host.append(document.createTextNode(' '));
+ else if(n.value!=null)host.append(document.createTextNode(typeof n.value==='string'?n.value:JSON.stringify(n.value)));
+ else for(const [i,c] of (n.children||[]).entries()){
+  if(i&&c.type!=='line_break'&&n.children[i-1].type!=='line_break')host.append(document.createTextNode(' '));
+  previewContent(host,c);
+ }
+}
+function reviewButton(label,action){
+ const b=text('button',label);b.type='button';
+ b.onclick=e=>{e.preventDefault();e.stopPropagation();return action()};
+ return b;
+}
+function locateButton(summary,box,sheet,logical){
+ const select=reviewButton('Locate',async()=>{
+  const i=navigation.views.findIndex(v=>v.page===sheet&&(logical!==null?v.logical===logical:v.bbox&&box[0]<v.bbox[2]&&box[2]>v.bbox[0]));
+  if(i>=0&&i+1!==viewNumber)await navigateDocument(i+1,null,false,true);
+  const svg=$('paper').querySelector('svg');if(!svg||documentData.page.number!==sheet)return;
+  svg.querySelector('#selectedJson')?.remove();
+  const r=markBounds(svg,box,'#FF7900');r.id='selectedJson';
+  r.setAttribute('stroke-width','4');r.setAttribute('stroke-dasharray','12 7');r.setAttribute('vector-effect','non-scaling-stroke');
+  $('ragTree').querySelector('.jsonActive')?.classList.remove('jsonActive');summary.classList.add('jsonActive');
+  r.scrollIntoView({block:'nearest',inline:'nearest'});
+ });
+ select.title='Highlight this region on the PDF';return select;
+}
+function sourceIds(n){return [...(n.objects||[]),...(n.children||[]).flatMap(sourceIds)]}
+function lineGroups(children){
+ const groups=[[]];
+ for(const c of children)c.type==='line_break'?groups.push([]):groups.at(-1).push(c);
+ return groups.filter(g=>g.length);
+}
+function lineValue(line){return line.map(n=>n.type==='mathml_expression'?n.mathml:n.value??'').join(' ')}
+function lineBounds(line){
+ const boxes=line.map(n=>n.bbox).filter(Boolean);
+ return boxes.length?[Math.min(...boxes.map(b=>b[0])),Math.min(...boxes.map(b=>b[1])),
+ Math.max(...boxes.map(b=>b[2])),Math.max(...boxes.map(b=>b[3]))]:null;
+}
+async function lineAction(action,sheet=null,logical=null,line=null,value=null,parent=null){
+ if(lineBusy)return false;
+ lineBusy=true;
+ const doc=$('docSelect').value;
+ try{
+  const result=await api('line-review',{}, {doc,action,sheet,line,value});
+  if(doc!==$('docSelect').value)return true;
+  openAfterEdit=new Set(parent?sourceIds(parent):[]);
+  ragFullData=null;ragFullDoc=null;
+  const target=navigation.views.findIndex(v=>v.page===result.sheet&&v.logical===logical);
+  const fallback=navigation.views.findIndex(v=>v.page===result.sheet);
+  const index=target>=0?target:currentView()?.page===result.sheet?viewNumber-1:fallback;
+  await navigateDocument(index>=0?index+1:viewNumber,null,true);
+  openAfterEdit.clear();
+  msg('lineMessage',action==='undo'?'Line correction undone.':action==='delete'?'Line deleted from RAG output.':'Line correction saved.');
+  if(result.conflicts)msg('lineMessage',result.conflicts+' unmatched correction(s) retained in database.',true);
+  return true;
+ }catch(e){msg('lineMessage',e.message,true);return false}
+ finally{lineBusy=false}
+}
+function closeDescendants(element){
+ for(const child of element.querySelectorAll('details[open]'))child.open=false;
+}
+function lineBranch(parent,line,i,sheet,logical){
+ const element=document.createElement('details');element.className='jsonNode lineGroup';
+ const summary=document.createElement('summary');element.append(summary);
+ summary.append(text('span','Line '+(i+1),'jsonLabel'));
+ const box=lineBounds(line);
+ if(box)summary.append(locateButton(summary,box,sheet,logical));
+ const editor=text('div','');editor.hidden=true;
+ const preview=text('span','','jsonPreview');previewContent(preview,{children:line});
+ if(line.some(n=>sourceIds(n).length)){
+  const edit=reviewButton('Edit',()=>{
+   if(!editor.hidden)return;
+   element.open=true;editor.hidden=false;
+   const input=document.createElement('textarea');input.className='lineEditor';input.value=lineValue(line);
+   const save=reviewButton('Save',async()=>{save.disabled=true;
+    if(!await lineAction('edit',sheet,logical,line,input.value,parent))save.disabled=false;
+   });
+   editor.replaceChildren(input,text('small','Edit prose directly; formulas use inline MathML.'),save,
+                          reviewButton('Cancel',()=>{editor.hidden=true;editor.replaceChildren()}));
+   input.focus();
+  });
+  const del=reviewButton('Delete',()=>{if(confirm('Delete this line from the RAG output?'))return lineAction('delete',sheet,logical,line,null,parent)});
+  summary.append(edit,del);
+ }
+ summary.append(preview);element.append(editor);
+ element.ontoggle=()=>{
+  if(!element.open){closeDescendants(element);return}
+  if(element.dataset.loaded)return;element.dataset.loaded='true';
+  const host=text('div','','jsonChildren');
+  for(const c of line)host.append(jsonBranch(c,sheet,false,logical));
+  element.append(host);
+ };
+ return element;
+}
+function jsonBranch(value,sheet=null,open=false,logical=null){
+ const children=value.children||[], expandable=children.length>0;
+ const element=document.createElement(expandable?'details':'div');
+ element.className='jsonNode';
+ const summary=document.createElement(expandable?'summary':'div');
+ const name=value.type==='mathml_expression'?'Maths':value.type.replaceAll('_',' ').replace(/^./,s=>s.toUpperCase());
+ if(value.type==='physical_page')sheet=value.number;
+ if(value.type==='page')logical=value.number;
+ const label=value.type==='page'?navigation?.views.find(v=>v.page===sheet&&v.logical===logical)?.label??value.number:value.number;
+ summary.append(text('span',name+(label!=null?' '+label:''),'jsonLabel'));
+ element.append(summary);
+ if(value.bbox&&sheet!==null)summary.append(locateButton(summary,value.bbox,sheet,logical));
+ if(value.value!=null||['paragraph','heading','mathml_expression','image_marker','figure_text','author_name','institution','email'].includes(value.type)){
+  const preview=text('span','','jsonPreview');previewContent(preview,value);summary.append(preview);
+ }
+ if(expandable){
+  function expand(){if(!element.open){closeDescendants(element);return}
+  if(element.dataset.loaded)return;element.dataset.loaded='true';
+   const host=text('div','','jsonChildren');
+   if(sheet!==null&&['paragraph','heading'].includes(value.type)){
+    const lines=lineGroups(children);
+    lines.forEach((line,i)=>host.append(lineBranch(value,line,i,sheet,logical)));
+   }else for(const c of children)host.append(jsonBranch(c,sheet,false,logical));
+   element.append(host);
+  }
+  element.ontoggle=expand;
+  element.open=open||Boolean(openAfterEdit.size&&sourceIds(value).some(id=>openAfterEdit.has(id)));
+  if(element.open)expand();
+ }
+ return element;
+}
+function renderRag(){
+ const host=$('ragTree');host.replaceChildren();
+ $('ragCollapse').disabled=!ragValue||ragValue.format==='dex-rag'||$('ragRaw').checked;
+ if(!ragValue){host.textContent='No matching saved JSON. Run dex page-layout.';return}
+ if(ragValue.format==='dex-rag'||$('ragRaw').checked)host.append(text('pre',JSON.stringify(ragValue,null,2)));
+ else host.append(jsonBranch(ragValue.document||ragValue,ragSheet,true));
+}
+function showRagPage(){
+ ++ragRequest;
+ const sheet=documentData?.layout,pg=sheet?.children.find(c=>c.number===currentView()?.logical);
+ $('lineUndo').disabled=!documentData?.line_review?.undo;
+ const conflicts=documentData?.line_review?.conflicts||0;
+ msg('lineMessage',conflicts?conflicts+' unmatched correction(s) retained in database.':'',!!conflicts);
+ ragValue=pg||null;ragSheet=sheet?.number??null;renderRag();
+}
+$('ragPage').onclick=showRagPage;
+$('ragCollapse').onclick=()=>{
+ const root=$('ragTree').firstElementChild;
+ if(!root||$('ragCollapse').disabled)return;
+ root.open=true;
+ closeDescendants(root);
+};
+$('lineUndo').onclick=()=>lineAction('undo');
+$('ragRaw').onchange=renderRag;
+$('ragFull').onclick=async()=>{
+ const request=++ragRequest,doc=$('docSelect').value;const host=$('ragTree');host.textContent='Loading saved JSON…';
+ try{if(ragFullDoc!==doc||!ragFullData){ragFullData=await api('rag',{doc});ragFullDoc=doc}
+  if(request===ragRequest&&doc===$('docSelect').value){ragValue=ragFullData;ragSheet=null;renderRag()}
+ }catch(e){if(request===ragRequest)host.textContent=e.message}
+};
+$('ragExport').onclick=async()=>{
+ const request=++ragRequest,doc=$('docSelect').value,host=$('ragTree');
+ host.textContent='Loading exported RAG JSON…';
+ try{
+  const data=await api('rag-export',{doc});
+  if(request===ragRequest&&doc===$('docSelect').value){ragValue=data;ragSheet=null;renderRag()}
+ }catch(e){if(request===ragRequest)host.textContent=e.message}
+};
+function linkDestination(link){
+ const d=link.destination;
+ return d.uri||[d.file,d.page>0?'page '+d.page:null,d.nameddest||d.name].filter(Boolean).join(' — ')||JSON.stringify(d);
+}
+function linkAction(link){
+ const d=link.destination;
+ if(link.kind_name==='internal'&&d.page>0){
+  const views=navigation.views,point=Array.isArray(d.to)?d.to:null;
+  const i=views.findIndex(v=>v.page===d.page&&(!point||!v.bbox||point[0]>=v.bbox[0]&&point[0]<v.bbox[2]));
+  const j=i>=0?i:views.findIndex(v=>v.page===d.page);
+  if(j>=0)return ()=>navigateDocument(j+1);
+ }
+ if(d.uri){
+  try{
+   const url=new URL(d.uri);
+   if(['http:','https:','mailto:'].includes(url.protocol))return ()=>window.open(url.href,'_blank','noopener,noreferrer');
+  }catch(e){}
+ }
+ return null;
+}
+function renderLinks(svg,page,box){
+ const host=$('documentLinks');host.replaceChildren();
+ const links=(page.links||[]).filter(l=>Math.min(box[2],l.bbox[2])>Math.max(box[0],l.bbox[0])&&Math.min(box[3],l.bbox[3])>Math.max(box[1],l.bbox[1]));
+ $('linkCount').textContent='('+links.length+')';
+ for(const link of links){
+  const destination=linkDestination(link),row=text('div','');
+  row.append(text('strong',link.anchor_text||'Link'),text('div',destination,'details'),
+             locateButton(row,link.bbox,page.number,currentView()?.logical??null));
+  const open=linkAction(link);
+  if(open)row.append(reviewButton('Open',open));
+  host.append(row);
+  if($('docLinks').checked){
+   const [x,y,X,Y]=link.bbox,r=svgNode('rect',{x,y,width:X-x,height:Y-y,fill:'#00b8d4','fill-opacity':'.12',stroke:'#087c9c','stroke-width':'1','stroke-dasharray':'4 2'});
+   const title=svgNode('title');title.textContent=destination;r.append(title);svg.append(r);
+  }
+ }
+ if(!links.length)host.textContent=page.links?'No hyperlinks on this logical page.':'Hyperlinks not extracted; rerun dex run.';
+}
 function renderDocument(){
  if(!documentData)return;
  const d=documentData,p=d.page, glyphById=new Map(p.glyphs.map(g=>[g.id,g])),
@@ -385,7 +639,7 @@ function renderDocument(){
   // Coincident records with the same identity can be edited directly.
   const ids=new Set(gs.map(g=>d.identities[g.id]));
   if(gs.length&&ids.size===1&&!ids.has(undefined)){editOccurrence(gs[0]);return}
-  for(const g of gs)if(d.identities[g.id]){
+  for(const g of gs)if(d.identities[g.id]&&d.labels?.[d.identities[g.id]]?.reviewable!==false){
    const b=text('button','Edit '+g.id+' ('+(documentValue(g).char??'?')+')');
    b.onclick=()=>editOccurrence(g);$('docEdit').append(b);
   }
@@ -396,7 +650,7 @@ function renderDocument(){
   else inspectDocument({id:n.id,tag:n.tag,attributes:n.attributes});
  },$('originalOutlines').checked?null:{value:documentValue,select:editOccurrence,ambiguous});
  renderLayoutBackgrounds(svg,d.layout,layoutPrefs);
- msg('layoutStatus',d.layout?'Page layout available; rerun after relabel':'No current page layout; run dex page-layout');
+ msg('layoutStatus',d.layout?'Page layout available; rerun after glyph-refresh':'No current page layout; run dex page-layout');
  // The original scene and all glyph coordinates stay in physical-sheet space.
  const [x,y,X,Y]=currentView().bbox||[0,0,p.width,p.height],zoom=Number($('docZoom').value)/100;
  svg.setAttribute('viewBox',[x,y,X-x,Y-y].join(' '));
@@ -408,6 +662,7 @@ function renderDocument(){
    r.onclick=e=>{e.stopPropagation();editOccurrence(g)};group.append(r)}
   svg.append(group);
  }
+ renderLinks(svg,p,[x,y,X,Y]);
  const g=glyphById.get(focusGlyph);
  if(g)selectOccurrence(g);
  else inspectDocument({source:d.source,page:currentView().label,physical_page:p.number,rotation:p.rotation,glyphs:currentView().total,
@@ -435,14 +690,14 @@ function updateNavigation(){
  const c=currentView(),total=navigation.views.reduce((sum,r)=>sum+r.total,0);
  $('docStats').textContent='Page: '+(c.total-c.unresolved)+' identified, '+c.unresolved+' unresolved / '+c.total+
   ' ('+c.unique_unknown+' unique unresolved) · Document: '+(total-rows.length)+' identified, '+rows.length+' unresolved / '+total+
-  ' ('+navigation.distinct+' unique unresolved) · Dictionary preview; relabel saves JSON.';
+  ' ('+navigation.distinct+' unique unresolved) · Dictionary preview; glyph-refresh saves JSON.';
 }
-async function navigateDocument(number,occurrence=null,refreshNav=false){
+async function navigateDocument(number,occurrence=null,refreshNav=false,keepJson=false){
  const stamp=++documentRequest, doc=$('docSelect').value;if(!doc)return;
  $('docError').textContent='Loading page…';$('pageIndex').hidden=true;
  for(const id of ['docPrev','docNext','glyphPrev','glyphNext'])navLink(id,null);
  try{
-  const reload=refreshNav||navigation?.doc!==doc;
+  const reload=refreshNav||navigation?.doc!==doc;if(reload){ragFullData=null;ragFullDoc=null}
   const nav=reload?await api('unresolved',{doc}):navigation;
   if(stamp!==documentRequest)return;
   const target=nav.views[number-1];
@@ -453,7 +708,7 @@ async function navigateDocument(number,occurrence=null,refreshNav=false){
   const select=$('docPage');
   if(reload){select.replaceChildren();nav.views.forEach((v,i)=>{const o=text('option',v.label);o.value=i+1;select.append(o)})}
   select.value=number;
-  $('docError').textContent='';renderDocument();updateNavigation();
+  $('docError').textContent='';renderDocument();updateNavigation();if(!keepJson)showRagPage();
   $('paper').scrollTop=0;$('paper').scrollLeft=0;
   if(occurrence){const g=d.page.glyphs.find(g=>g.id===occurrence);if(g)selectOccurrence(g,true)}
  }catch(e){if(stamp===documentRequest)$('docError').textContent=e.message}
@@ -480,19 +735,19 @@ async function returnDocument(){
 $('returnDocument').onclick=returnDocument;$('documentModeButton').onclick=returnDocument;
 $('docSelect').onchange=()=>navigateDocument(1);
 $('docPage').onchange=()=>navigateDocument(Number($('docPage').value));
-$('docZoom').oninput=$('docBoxes').onchange=$('originalOutlines').onchange=renderDocument;
+$('docZoom').oninput=$('docBoxes').onchange=$('originalOutlines').onchange=$('docLinks').onchange=renderDocument;
 $('docIndex').onclick=e=>{
  e.preventDefault();if(!documentData)return;const host=$('pageIndex');host.hidden=!host.hidden;host.replaceChildren();
  if(!host.hidden)navigation.views.forEach((v,i)=>{const a=text('a','Page '+v.label);a.href='#';a.onclick=e=>{e.preventDefault();navigateDocument(i+1)};host.append(a)})
 };
-// Save only SQLite decisions. Physical JSON is updated explicitly by relabel.
+// Save only SQLite decisions. Physical JSON is updated explicitly by glyph-refresh.
 async function save(entries=null,undo=null,channel='batchMessage'){
  if(busy)return;busy=true;actions();
  try{
   const result=undo?await api('undo',{},undo):await api('save',{},{entries});
   if(entries)for(const e of entries){checked.delete(e.id);drafts.delete(e.id)}
   else{checked.clear();drafts.clear()}
-  msg(channel,result.count+' glyph(s) '+(undo?'restored.':'saved.'));$(channel==='message'?'relabelReminder':'batchRelabelReminder').hidden=false;await refresh();
+  msg(channel,result.count+' glyph(s) '+(undo?'restored.':'saved.'));$(channel==='message'?'glyphRefreshReminder':'batchRefreshReminder').hidden=false;await refresh();
  }catch(e){msg(channel,e.message,true)}finally{busy=false;actions()}
 }
 $('approveBatch').onclick=()=>save([...checked.values()].map(e=>drafts.get(e.id)||{...e,approve:true}));
@@ -509,7 +764,8 @@ $('clearSelection').onclick=()=>{checked.clear();paint()};$('clearDrafts').oncli
 $('search').oninput=()=>filter();$('searchMode').onchange=$('filter').onchange=()=>filter();
 $('refresh').onclick=()=>refresh().catch(e=>msg('batchMessage',e.message,true));
 $('back').onclick=()=>{page--;paint()};$('forward').onclick=()=>{page++;paint()};
-for(const b of document.querySelectorAll('[data-sort]'))b.onclick=()=>{desc=sort===b.dataset.sort?!desc:false;sort=b.dataset.sort;filter()};
+for(const b of document.querySelectorAll('[data-sort]'))b.onclick=()=>{sort=b.dataset.sort;filter()};
+$('statusHelp').onclick=()=>$('statusDialog').showModal();
 for(const id of ['char','assignChar'])$(id).oninput=actions;
 for(const id of ['batchBold','batchItalic'])$(id).onchange=actions;
 // Unicode palettes include complete symbols, individual combining marks and
@@ -525,7 +781,17 @@ const palettes={
  ligatures:['ff','fi','fl','ffi','ffl','ſt','st','æ','œ','ß'],
  latin:[...'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789']
 };
-for(const [id,values] of Object.entries(palettes))for(const c of values){const b=text('button',id==='accents'?'◌'+c:c);b.title=Array.from(c).map(x=>'U+'+x.codePointAt(0).toString(16).toUpperCase().padStart(4,'0')).join(' ');b.onclick=()=>{$('char').value=c;actions()};$(id).append(b)}
+function paletteTooltip(value,names={}){
+ return [...value].map(c=>[names[c],'U+'+c.codePointAt(0).toString(16).toUpperCase().padStart(4,'0')].filter(Boolean).join(' — ')).join('; ');
+}
+const paletteButtons=[];
+for(const [id,values] of Object.entries(palettes))for(const c of values){
+ const b=text('button',id==='accents'?'◌'+c:c);b.title=paletteTooltip(c);
+ b.onclick=()=>{$('char').value=c;actions()};$(id).append(b);paletteButtons.push([b,c]);
+}
+api('unicode-names',{chars:[...new Set(paletteButtons.flatMap(([,c])=>[...c]))].join('')})
+ .then(names=>{for(const [b,c] of paletteButtons)b.title=paletteTooltip(c,names)})
+ .catch(e=>msg('batchMessage','Unicode names unavailable: '+e.message,true));
 refresh().catch(e=>msg('batchMessage',e.message,true));
 </script>
 </body>

@@ -31,6 +31,8 @@ class ParserContext:
                         g['dir']=[m[0]*d[0]+m[2]*d[1],m[1]*d[0]+m[3]*d[1]]
                     self.objects[g['id']]=g
         self.scope_ids=set(self.objects)
+        self.scope_order=tuple(self.objects)
+        self.order={k:i for i,k in enumerate(self.objects)}
         self.consumed=set()
         self.journal=[]
         self.boundaries=set()
@@ -49,8 +51,8 @@ class ParserContext:
         return ParserContext(info,self.params,objects)
 
     def available(self, kind=None):
-        return [g for k,g in self.objects.items() if k in self.scope_ids
-                and k not in self.consumed and (kind is None or g['kind']==kind)]
+        return [self.objects[k] for k in self.scope_order if k not in self.consumed
+                and (kind is None or self.objects[k]['kind']==kind)]
 
     def checkpoint(self):
         return len(self.journal)
@@ -74,15 +76,16 @@ class ParserContext:
 
     @contextmanager
     def scope(self, items):
-        old=self.scope_ids
+        old,old_order=self.scope_ids,self.scope_order
         ids={i['id'] for i in items}
         if not ids<=old:
             raise ValueError('Scope exceeds parent')
         self.scope_ids=ids
+        self.scope_order=tuple(sorted(ids,key=self.order.__getitem__))
         try:
             yield
         finally:
-            self.scope_ids=old
+            self.scope_ids,self.scope_order=old,old_order
 
     @contextmanager
     def production(self):

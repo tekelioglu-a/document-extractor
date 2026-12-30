@@ -14,14 +14,11 @@ from time import monotonic
 from importlib import import_module
 import geometry as geo
 from parser_context import (ParserContext, NoMatch, attempt, alternative,
-                            optional, zero_or_more, one_or_more, terminal)
-from emitter import node, atomic_json, mathml
+                            optional, one_or_more, terminal)
+from emitter import node, atomic_json, mathml, elapsed
 from xml.etree.ElementTree import tostring
 
-ROOT=Path(__file__).resolve().parent.parent
-
-
-def load_parameters(path=ROOT/'params.json'):
+def load_parameters(path=Path(__file__).resolve().with_name('params.json')):
     p=json.loads(Path(path).read_text(encoding='utf-8'))
     for section in ('paragraph','scripts','table','grouping','geometry'):
         for key,value in p[section].items():
@@ -135,11 +132,6 @@ def row_runs(ctx,row):
 def scoped(ctx, items, fn):
     with ctx.scope(items):
         return attempt(ctx,fn)
-
-
-def children_in(ctx, items, fn):
-    with ctx.scope(items):
-        return zero_or_more(ctx,fn)
 
 
 def glyph_node(ctx,g,kind='glyph'):
@@ -295,32 +287,43 @@ def finish_page(ctx,p,physical_number):
 def metadata(physical):
     values=dict(physical.get('metadata') or {})
     values.update(physical.get('source_metadata') or {})
-    return node('metadata',[metadata_item(k,v) for k,v in values.items() if v not in (None,'',[])])
+    return node('metadata',[metadata_item(k,v) for k,value in values.items()
+                            for v in (value if k.lower() in ('author','authors') and isinstance(value,builtins.list) else [value])
+                            if v not in (None,'',[])])
 
 
 def metadata_item(key,value):
     field=key.lower().replace(' ','_')
     if field in ('author','authors'):
         return author(value)
+    aliases={'datepublished':'publication_date',
+             'abstract':'abstract','categories':'category'}
+    field=aliases.get(field,field)
     allowed={'title','publisher','publication_date','identifier','abstract','keywords','subject','category','language','copyright','source_identifier'}
     return node(field if field in allowed else 'custom_metadata',key=key,value=value)
 
 
 def author(value):
-    names=value if isinstance(value,builtins.list) else [value]
-    return node('author',[author_name(v) for v in names])
+    if not isinstance(value,dict):
+        return node('author',[author_name('; '.join(map(str,value)) if isinstance(value,builtins.list) else value)])
+    names=value.get('name',value.get('author_name',''))
+    def values(key):
+        v=value.get(key,[])
+        return v if isinstance(v,builtins.list) else [v] if v else []
+    return node('author',[author_name(names),*[institution(v) for v in values('institution')],
+                          *[email(v) for v in values('email')]])
 
 
 def author_name(value):
-    return node('author_name',value=value)
+    return node('author_name',[node('text',value=str(value))])
 
 
 def institution(value):
-    return node('institution',value=value)
+    return node('institution',[node('text',value=str(value))])
 
 
 def email(value):
-    return node('email',value=value)
+    return node('email',[node('text',value=str(value))])
 
 
 def page(ctx):
@@ -334,7 +337,9 @@ def page(ctx):
             foot,foot_rules=margin_candidate(ctx,False)
             tail={g['id'] for g in foot+foot_rules}
             notes,note_rules=footnote_candidate(ctx,[g for g in ctx.available() if g['id'] not in tail])
-            tail.update(g['id'] for g in notes+note_rules)
+            if notes and not optional_probe(ctx,lambda c:footnote_section(c,notes)):
+                notes,note_rules=[],[]
+            tail.update(g['id'] for g in list_flat(notes)+note_rules)
             regions=[]
             with ctx.scope([g for g in ctx.available() if g['id'] not in tail]):
                 while region:=layout_region(ctx):
@@ -444,6 +449,8 @@ def margin_observation(ctx,top):
         return [],[],False,[]
     lo,hi=(b[3],inner[1]) if top else (inner[3],b[1])
     rules=[g for g in items if rule_like(ctx,g,local) and lo<=g['bbox'][1]<=g['bbox'][3]<=hi and geo.overlap(g['bbox'],b,0)>0]
+    if any(mathematical_rule(ctx,g,gs,local) for g in rules):
+        return [],[],False,[]
     # A figure label is not page furniture; a genuine thin separator is.
     if any(g['kind']!='glyphs' and visible_ink(g) and g not in rules and
            geo.gap(g['bbox'],b,1)<s and geo.overlap(g['bbox'],b,0)>0 for g in items):
@@ -496,8 +503,8 @@ def claim_margin(ctx,name,items):
                     ctx.consume(run)
                     children.append(node('page_number',items=run,value=value))
                 else:
-                    children.append(text(ctx,deferred=True))
-        return node(name,children,contents_deferred=True,bbox=display_bounds(ctx,items))
+                    children.append(text(ctx))
+        return node(name,children,bbox=display_bounds(ctx,items))
 
 
 def header(ctx,items=None):
@@ -537,10 +544,18 @@ def footnote_candidate(ctx,body):
         if any(geo.size(r)>=s*(1-p['layout_margin_size_ratio']) and
                geo.bounds(r)[2]-geo.bounds(r)[0]>edge-x-s for r in below):
             continue
+        if mathematical_rule(ctx,bar,[g for g in body if g['kind']=='glyphs'],s):
+            continue
         selected=[g for g in body if g['kind']=='glyphs' and centre(g,1)>Y and
                   x-s<=centre(g,0)<=edge+s]
         if selected:
-            notes.extend(g for g in selected if g not in notes); bars.append(bar)
+            rows=block_rows(ctx,selected)
+            start=next((i for i,r in enumerate(rows) if marker_match(ctx,r,footnote=True)),None)
+            if start is not None:
+                used={g['id'] for g in list_flat(notes)}
+                group=[g for g in list_flat(rows[start:]) if g['id'] not in used]
+                if group:
+                    notes.append(group);bars.append(bar)
     return notes,bars
 
 
@@ -713,16 +728,35 @@ def block_rows(ctx,glyphs):
     bands=geo.baseline_rows(glyphs,p['baseline_tolerance'])
     # Long horizontal bands anchor prose; short script bands cannot connect
     # two independent anchors. Process larger bands first.
-    anchors=[]
+    anchors=[]; operators=[]
     for r in sorted(bands,key=len,reverse=True):
         b=geo.bounds(r); scale=geo.size(r); baseline=row_baseline(r)
         nearby=[(abs(baseline-y),i) for i,(q,y,z,t) in enumerate(anchors)
                 if abs(baseline-y)<=p['block_line_band_em']*max(scale,z)
                 and geo.overlap(b,t,1)>0 and geo.gap(b,t,0)<=p['script_gap_em']*max(scale,z)]
+        if not nearby:
+            # Protected operators may have limit bands beyond ordinary
+            # script displacement. Only small, horizontally aligned bands join.
+            nearby=[(abs(baseline-geo.baseline(base[0])),i)
+                    for i,base in operators
+                    if scale<=geo.size(base) and geo.overlap(b,geo.bounds(base),0)>0
+                    and b[2]-b[0]<=geo.size(base)*p['script_band_width_em']
+                    and abs(baseline-geo.baseline(base[0]))<=p['operator_limit_shift_em']*geo.size(base)]
+        if not nearby:
+            # A small recursively displaced band can join an already attached
+            # script, but cannot link two ordinary full-size rows.
+            nearby=[(abs(baseline-geo.baseline(g)),i) for i,(q,y,z,t) in enumerate(anchors)
+                    for g in q if abs(geo.baseline(g)-y)>p['baseline_tolerance']*z
+                    and scale<=geo.size([g]) and
+                    ctx.params['scripts']['minimum_relative_baseline_displacement']*geo.size([g])<=abs(baseline-geo.baseline(g))<=p['script_max_shift_em']*geo.size([g])
+                    and geo.gap(b,g['bbox'],0)<=p['script_gap_em']*geo.size([g])
+                    and b[2]-b[0]<=p['script_band_width_em']*scale]
         if nearby:
             anchors[min(nearby)[1]][0].extend(r)
         else:
             anchors.append((r[:],baseline,scale,b))
+            operators.extend((len(anchors)-1,base) for j,g in enumerate(r) if glyph_value(g)[0] in ctx.params['_operator_index']
+                             for op,base in [operator_prefix(ctx,r[j:])] if op)
     return [sorted(r,key=lambda g:(g['bbox'][0],geo.baseline(g)))
             for r,y,_,_ in sorted(anchors,key=lambda a:a[1])]
 
@@ -762,7 +796,7 @@ def column(ctx,allow_empty=False):
         children=[]
         while rows or ctx.available('images') or ctx.available('paths'):
             before=ctx.checkpoint()
-            result=optional(ctx,lambda c:block(c,rows,normal,body))
+            result=optional(ctx,lambda c:block(c,rows,normal,body,children))
             if result is None:
                 break
             if ctx.checkpoint()==before:
@@ -777,11 +811,11 @@ def column(ctx,allow_empty=False):
                        {'bbox':ctx.page['raster_bbox']} if 'raster_bbox' in ctx.page else {}))
 
 
-def block(ctx,rows=None,normal=None,body=None):
-    if rows is None:
-        return alternative(ctx,table,figure,list,heading,block_separator,paragraph)
+def block(ctx,rows=None,normal=None,body=None,previous=()):
+    rows=block_rows(ctx,ctx.available('glyphs')) if rows is None else rows
     return alternative(ctx,lambda c:table(c,rows,normal),lambda c:figure(c,rows,normal),
-                       lambda c:heading(c,rows,normal,body),lambda c:paragraph(c,rows,normal))
+                       lambda c:heading(c,rows,normal,body),lambda c:list(c,rows,normal),
+                       lambda c:block_separator(c,previous),lambda c:paragraph(c,rows,normal))
 
 
 def caption_start(ctx,row):
@@ -864,23 +898,33 @@ def paragraph_extent(ctx,rows=None,normal=None):
 
 
 def paragraph(ctx,rows=None,normal=None):
-    if rows is None:
+    rows=block_rows(ctx,ctx.available('glyphs')) if rows is None else rows
+    if not rows:
+        raise NoMatch()
+    items=list_flat(rows)
+    with ctx.scope(items):
         matrix=optional(ctx,mathematical_array)
-        if matrix is not None:
-            return node('paragraph',[node('mathml_expression',[matrix],mathml=ElementMath(matrix))])
+    if matrix is not None:
+        return node('paragraph',[node('mathml_expression',[matrix],mathml=ElementMath(matrix))])
     selected=paragraph_extent(ctx,rows,normal)
     children=[]
+    # Merge only independently supported formula bands, within this paragraph.
+    gs=list_flat(selected); box=geo.bounds(gs); scale=geo.size(gs)
+    margin=scale*ctx.params['geometry']['fraction_margin_em']
+    paths=[p for p in ctx.available('paths') if geo.overlap(box,p['bbox'],0)>0 and box[1]-margin<=p['bbox'][1]<=p['bbox'][3]<=box[3]+margin
+           and p['bbox'][3]-p['bbox'][1]<=scale*ctx.params['geometry']['fraction_bar_height_em']]
+    if paths:
+        with ctx.scope(gs+paths):
+            grouped=anchor_rows(ctx)
+        if len(grouped)<len(selected):
+            selected=grouped
     for i,r in enumerate(selected):
         if i:
             children.append(node('line_break'))
-        if rows is not None:
-            children.append(scoped(ctx,r,lambda c:text(c,deferred=True)))
-            continue
-        b=geo.bounds(r)
-        paths=[p for p in ctx.available('paths') if geo.overlap(p['bbox'],b,0)>0 and p['bbox'][0]>=b[0]-geo.size(r) and p['bbox'][2]<=b[2]+geo.size(r) and b[1]<=p['bbox'][1]<=b[3] and p['bbox'][3]-p['bbox'][1]<=geo.size(r)*ctx.params['geometry']['fraction_bar_height_em']]
-        children.extend(children_in(ctx,r+paths,text_content))
-    if not children:
-        raise NoMatch()
+        b=geo.bounds(r); margin=geo.size(r)*ctx.params['geometry']['fraction_margin_em']
+        bars=[p for p in paths if p['id'] not in ctx.consumed and geo.overlap(b,p['bbox'],0)>0 and b[1]-margin<=p['bbox'][1]<=p['bbox'][3]<=b[3]+margin]
+        with ctx.scope(r+bars):
+            children.extend(text_content(ctx))
     return node('paragraph',children)
 
 
@@ -888,12 +932,12 @@ def heading(ctx,rows=None,normal=None,body=None):
     rows=block_rows(ctx,ctx.available('glyphs')) if rows is None else rows
     if not rows:
         raise NoMatch()
-    body=geo.size(list_flat(rows[1:])) if body is None else body
+    body=geo.size(list_flat(rows[1:]) or rows[0]) if body is None else body
     normal=normal or normal_spacing(rows,body,ctx.params['geometry'])
     box=geo.bounds([g for g in ctx.objects.values() if g['id'] in ctx.scope_ids])
     width=box[2]-box[0]
     selected=heading_rows(ctx,rows,normal,body,width)
-    if not selected:
+    if not selected or any(math_evidence(ctx,t) for r in selected for t in math_tokens(ctx,r)):
         raise NoMatch()
     children=[]
     # A numeric heading prefix is a leaf, not another paragraph/list item.
@@ -916,57 +960,128 @@ def heading(ctx,rows=None,normal=None,body=None):
     for i,row in enumerate(selected):
         if i:
             children.append(node('line_break'))
-        children.append(scoped(ctx,row,lambda c:text(c,deferred=True)))
+        children.append(scoped(ctx,row,text))
     return node('heading',children)
 
 
-def text_content(ctx):
-    return alternative(ctx,mathml_expression,text)
-
-
 def optional_probe(ctx,fn):
-    mark=ctx.checkpoint()
+    mark=ctx.checkpoint(); boundaries=ctx.boundaries.copy()
     try:
         return optional(ctx,fn) is not None
     finally:
-        ctx.rollback(mark)
+        ctx.rollback(mark);ctx.boundaries=boundaries
 
 
-def text(ctx,deferred=False):
-    if deferred:
-        items=ctx.available('glyphs')
-        d=items[0].get('dir',[1,0]) if items else [1,0]
-        if any(g.get('dir',[1,0])!=d for g in items):
-            d=[1,0]
-        items.sort(key=lambda g:g['origin'][0]*d[0]+g['origin'][1]*d[1])
-        ctx.consume(items)
-        return node('text',items=items,value=plain(ctx,items),contents_deferred=True)
-    r=first_row(ctx)
-    children=[]
-    baseline_uniform=all(abs(geo.baseline(g)-geo.baseline(r[0]))<ctx.params['scripts']['minimum_relative_baseline_displacement']*geo.size(r) for g in r)
-    with ctx.scope(r):
-        if baseline_uniform:
-            for i,g in enumerate(r):
-                if i and operator_prefix(ctx,r[i:])[0]:
-                    break
-                if i and word_gap(ctx,r[i-1],g):
-                    children.append(node('glyph',value=' ',inferred=True))
-                with ctx.scope([g]):
-                    children.append(attempt(ctx,text_element))
+def math_tokens(ctx,items):
+    """Whitespace and measured word gaps bound ordinary words; math evidence is local."""
+    tokens=[]
+    for g in items:
+        if not tokens or glyph_value(g).isspace() or glyph_value(tokens[-1][-1]).isspace() or word_gap(ctx,tokens[-1][-1],g):
+            tokens.append([])
+        tokens[-1].append(g)
+    out=[]; i=0
+    while i<len(tokens):
+        op,base=operator_prefix(ctx,list_flat(tokens[i:])) if glyph_value(tokens[i][0])[0] in ctx.params['_operator_index'] else (None,[])
+        if op:
+            group=[];j=i
+            while j<len(tokens) and len(group)<len(base):
+                group.extend(tokens[j]);j+=1
+            out.append(group);i=j
         else:
-            previous=None
-            while ctx.available('glyphs'):
-                if children and optional_probe(ctx,mathml_element):
+            out.append(tokens[i]);i+=1
+    return out
+
+
+def math_evidence(ctx,token):
+    value=plain(ctx,token)
+    if not value:
+        return False
+    operators=any(operator_prefix(ctx,token[i:])[0] for i in range(len(token)) if glyph_value(token[i])[0] in ctx.params['_operator_index'])
+    return (any(c in ''.join(''.join(v) for v in ctx.params['maths']['delimiter_components'].values()) for c in value)
+            or any(c in '=≠≤≥≈≡∼∝√∛∜∂∇±∓×÷∞∈∉⊂⊆→↔' for c in value)
+            or operators and (not value.isalpha() or len(geo.baseline_rows(token,ctx.params['geometry']['baseline_tolerance']))>1)
+            or any(c in '+−*/' for c in value) and any(c.isdigit() for c in value))
+
+
+def text_content(ctx):
+    """TEXT_CONTENT+ in the caller's line scope; positive maths, otherwise text."""
+    gs=maths_order(ctx); paths=ctx.available('paths')
+    if not gs:
+        raise NoMatch()
+    # Fraction/radical proposals precede text; never consume a bar without its operands.
+    if paths:
+        formula=optional(ctx,lambda c:mathml_expression(c,structural=True))
+        if formula:
+            return [formula]+(text_content(ctx) if ctx.available('glyphs') else [])
+    tokens=math_tokens(ctx,gs)
+    evidence=[math_evidence(ctx,t) for t in tokens]
+    if not any(evidence):
+        return [text(ctx)]
+    def boundary(t):
+        v=plain(ctx,t)
+        return len(v)>1 and v.isalpha() and not operator_prefix(ctx,t)[0] and not math_evidence(ctx,t)
+    # Extend each cue across adjacent operand tokens until prose or sentence punctuation.
+    for i,flag in enumerate(evidence[:]):
+        if not flag:
+            continue
+        for direction in (-1,1):
+            j=i+direction
+            while 0<=j<len(tokens) and not boundary(tokens[j]) and plain(ctx,tokens[j]) not in (',',';',':','.'):
+                evidence[j]=True
+                j+=direction
+    out=[]; start=0
+    while start<len(tokens):
+        end=start+1
+        while end<len(tokens) and evidence[end]==evidence[start]:
+            end+=1
+        group=list_flat(tokens[start:end])
+        if evidence[start]:
+            b=geo.bounds(group); tol=geo.size(group)*ctx.params['geometry']['fraction_margin_em']
+            group+=[p for p in ctx.available('paths') if geo.contains(b,p['bbox'],tol)]
+        out.append(scoped(ctx,group,mathml_expression if evidence[start] else text))
+        start=end
+    return out
+
+
+def text(ctx):
+    """Compact ordinary text owns its glyph IDs; decorated text has explicit children."""
+    items=ctx.available('glyphs')
+    if not items:
+        raise NoMatch()
+    d=items[0].get('dir',[1,0])
+    if any(g.get('dir',[1,0])!=d for g in items):
+        d=[1,0]
+    items.sort(key=lambda g:g['origin'][0]*d[0]+g['origin'][1]*d[1])
+    value=plain(ctx,items)
+    children=[]; ordinary=[]
+    if abs(d[0])>=abs(d[1]) and len(geo.baseline_rows(items,ctx.params['geometry']['baseline_tolerance']))>1:
+        p=ctx.params; min_shift=p['scripts']['minimum_relative_baseline_displacement']
+        for i,g in enumerate(items):
+            if g['id'] in ctx.consumed:
+                continue
+            # A local script proposal needs a displaced adjoining glyph with
+            # a genuine size/overlap contrast, not bitmap baseline jitter.
+            near=[]; scale=geo.size([g])
+            for q in items[i+1:]:
+                if q['bbox'][0]>g['bbox'][2]+p['geometry']['script_gap_em']*scale:
                     break
-                current=maths_order(ctx)[0]
-                if previous is not None and word_gap(ctx,previous,current):
-                    children.append(node('glyph',value=' ',inferred=True))
-                children.append(attempt(ctx,text_element))
-                previous=current
-    return node('text',children)
+                if q['id'] not in ctx.consumed and min_shift*scale<=abs(geo.baseline(q)-geo.baseline(g))<=p['geometry']['script_max_shift_em']*scale and geo.relative_difference(q.get('size',1),g.get('size',1))>=p['paragraph']['minimum_relative_font_size_difference']:
+                    near.append(q)
+            if near:
+                # Include the contiguous displaced run, in the current text scope.
+                group=[g]+near
+                candidate=optional(ctx,lambda c:scoped(c,group,lambda q:text_element(q,decorated_only=True)))
+                if candidate is not None:
+                    children.append(candidate);continue
+            ordinary.append(g);ctx.consume([g])
+    else:
+        ordinary=items;ctx.consume(items)
+    return node('text',children,items=ordinary,value=value)
 
 
-def text_element(ctx):
+def text_element(ctx,decorated_only=False):
+    if decorated_only:
+        return decorated_expression(ctx)
     if len(ctx.available('glyphs'))==1:
         return ordinary_glyph(ctx)
     return alternative(ctx,decorated_expression,ordinary_glyph)
@@ -1017,7 +1132,7 @@ def script_candidates(ctx,base,others,operator=None):
         if abs(dy)<ymin:
             continue
         gb=g['bbox']; side='right' if gb[0]>=b[0] else 'left'
-        if operator and geo.overlap(b,gb,0)>0 and abs(dy)<=p['geometry']['operator_limit_shift_em']*s:
+        if (operator or all(unicodedata.category(c).startswith('M') or c in '¯ˆ˜˙¨⃗' for c in glyph_value(g))) and geo.overlap(b,gb,0)>0 and abs(dy)<=p['geometry']['operator_limit_shift_em']*s:
             key='below' if dy>0 else 'above'
         elif geo.gap(b,gb,0)<=maxgap and abs(dy)<=maxshift and (
                 gb[0]>=b[2]-maxgap if side=='right' else gb[2]<=b[0]+maxgap):
@@ -1041,6 +1156,13 @@ def script_candidates(ctx,base,others,operator=None):
                 continue
             if abs(geo.baseline(g)-geo.baseline(root))<ymin:
                 continue
+            # An intervening ordinary baseline glyph ends this operator/base's
+            # right/left script run; do not reach through a sibling operand.
+            if key.endswith('right') or key.endswith('left'):
+                lo,hi=sorted((centre(anchor,0),centre(g,0)))
+                if any(lo<centre(q,0)<hi and abs(geo.baseline(q)-geo.baseline(root))<ymin
+                       and not glyph_value(q).isspace() for q in others):
+                    continue
             if (geo.baseline(g)-geo.baseline(root))*(geo.baseline(anchor)-geo.baseline(root))<=0:
                 continue
             if any(geo.gap(g['bbox'],q['bbox'],0)<=p['geometry']['script_gap_em']*geo.size([q]) and abs(geo.baseline(g)-geo.baseline(q))<=p['geometry']['script_max_shift_em']*geo.size([q]) for q in chosen):
@@ -1093,7 +1215,9 @@ def math_leaf(ctx,items,op=None):
 def maths_subtree(ctx,items):
     if not items:
         return node('none')
-    with ctx.scope(items):
+    b=geo.bounds(items); tol=geo.size(items)*ctx.params['geometry']['fraction_margin_em']
+    paths=[g for g in ctx.available('paths') if geo.contains(b,g['bbox'],tol)]
+    with ctx.scope(items+paths):
         return mrow(ctx)
 
 
@@ -1153,10 +1277,23 @@ def decorated_expression(ctx):
 def mrow(ctx):
     children=[]
     while ctx.available('glyphs'):
-        n=optional(ctx,decorated_expression)
+        n=optional(ctx,mathml_element)
         if n is None:
-            items=maths_order(ctx); op,base=operator_prefix(ctx,items)
-            n=math_leaf(ctx,base or items[:1],op)
+            items=maths_order(ctx)
+            if glyph_value(items[0]).isspace():
+                ctx.consume(items[:1])
+                children.append(node('mspace',items=items[:1]))
+                continue
+            # Coalesce adjacent numerals, retaining exact occurrence IDs.
+            base=items[:1]
+            if glyph_value(base[0]).isdecimal():
+                for g in items[1:]:
+                    if not glyph_value(g).isdecimal() or word_gap(ctx,base[-1],g):
+                        break
+                    if abs(geo.baseline(g)-geo.baseline(base[0]))>=ctx.params['scripts']['minimum_relative_baseline_displacement']*geo.size(base):
+                        break
+                    base.append(g)
+            n=math_leaf(ctx,base)
         children.append(n)
     if not children:
         raise NoMatch()
@@ -1164,7 +1301,27 @@ def mrow(ctx):
 
 
 def mathml_element(ctx):
-    return alternative(ctx,mfrac,mroot,msqrt,decorated_expression,protected_operator)
+    return alternative(ctx,mathematical_array,mfrac,mroot,msqrt,bar_decoration,extensible_delimiter,decorated_expression,protected_operator)
+
+
+def extensible_delimiter(ctx):
+    gs=maths_order(ctx)
+    if not gs:
+        raise NoMatch()
+    first=gs[0]
+    for symbol,parts in ctx.params['maths']['delimiter_components'].items():
+        if glyph_value(first) not in parts:
+            continue
+        scale=geo.size([first]); b=first['bbox']; tol=scale*ctx.params['geometry']['baseline_tolerance']
+        group=[g for g in gs if glyph_value(g) in parts and abs(centre(g,0)-centre(first,0))<=tol]
+        group.sort(key=lambda g:g['bbox'][1])
+        if not group or glyph_value(group[0])!=parts[0] or glyph_value(group[-1])!=parts[-1]:
+            continue
+        if any(geo.gap(a['bbox'],q['bbox'],1)>scale*ctx.params['geometry']['script_gap_em'] for a,q in zip(group,group[1:])):
+            continue
+        ctx.consume(group)
+        return node('mo',items=group,value=symbol,attributes={'stretchy':'true'})
+    raise NoMatch()
 
 
 def protected_operator(ctx):
@@ -1174,8 +1331,8 @@ def protected_operator(ctx):
     return math_leaf(ctx,base,op)
 
 
-def mathml_expression(ctx):
-    result=mathml_element(ctx)
+def mathml_expression(ctx,structural=False):
+    result=alternative(ctx,mfrac,mroot,msqrt,bar_decoration) if structural else mrow(ctx)
     wrapper=ElementMath(result)
     return node('mathml_expression',[result],mathml=wrapper)
 
@@ -1184,24 +1341,77 @@ def ElementMath(result):
     return '<math xmlns="http://www.w3.org/1998/Math/MathML">'+tostring(mathml(result),encoding='unicode')+'</math>'
 
 
+def fraction_operands(ctx,path,gs,s):
+    """Shared geometric proposal for a fraction rule and its operands."""
+    b=path['bbox']; p=ctx.params['geometry']
+    if b[2]-b[0]<s*p['fraction_min_width_em'] or b[3]-b[1]>s*p['fraction_bar_height_em']:
+        return [],[]
+    candidates=[g for g in gs if b[0]-s*p['fraction_margin_em']<=g['bbox'][0] and g['bbox'][2]<=b[2]+s*p['fraction_margin_em']]
+    above=[g for g in candidates if 0<b[1]-geo.baseline(g)<s*p['fraction_shift_em']]
+    below=[g for g in candidates if 0<geo.baseline(g)-b[3]<s*p['fraction_shift_em']]
+    return above,below
+
+
 def mfrac(ctx):
-    # Fraction bar must be horizontal and have glyphs centred above and below.
     gs=ctx.available('glyphs')
     if not gs:
         raise NoMatch()
-    first=first_row(ctx)[0]
+    first=first_row(ctx)[0]; s=geo.size(gs)
     for path in ctx.available('paths'):
-        b=path['bbox']; s=geo.size(gs)
-        if b[2]-b[0]<s*ctx.params['geometry']['fraction_min_width_em'] or b[3]-b[1]>s*ctx.params['geometry']['fraction_bar_height_em']:
-            continue
-        if not b[0]-s*ctx.params['geometry']['fraction_margin_em']<=first['bbox'][0]<=b[2]+s*ctx.params['geometry']['fraction_margin_em']:
-            continue
-        candidates=[g for g in gs if b[0]-s*ctx.params['geometry']['fraction_margin_em']<=g['bbox'][0] and g['bbox'][2]<=b[2]+s*ctx.params['geometry']['fraction_margin_em']]
-        above=[g for g in candidates if geo.baseline(g)<b[1] and b[1]-geo.baseline(g)<s*ctx.params['geometry']['fraction_shift_em']]
-        below=[g for g in candidates if geo.baseline(g)>b[3] and geo.baseline(g)-b[3]<s*ctx.params['geometry']['fraction_shift_em']]
+        above,below=fraction_operands(ctx,path,gs,s)
         if above and below and first in above+below:
             ctx.consume([path])
             return node('mfrac',[maths_subtree(ctx,above),maths_subtree(ctx,below)],items=[path])
+    raise NoMatch()
+
+
+def mathematical_rule(ctx,path,gs,s):
+    """Exclude positive formula rules from margin/footnote boundary evidence."""
+    if path['kind']!='paths':
+        return False
+    above,below=fraction_operands(ctx,path,gs,s)
+    b=path['bbox']; tol=s*ctx.params['geometry']['fraction_margin_em']
+    if above and below:
+        boxes=[geo.bounds(r) for r in (above,below)]
+        # A wide real page rule can have prose on either side. Require
+        # aligned operand centres and at least one operand fitting the bar.
+        if all(abs((q[0]+q[2]-b[0]-b[2])/2)<=s for q in boxes) and any(
+                abs(q[0]-b[0])<=tol and abs(q[2]-b[2])<=tol for q in boxes):
+            return True
+    near=[g for g in gs if geo.gap(b,g['bbox'],1)<=tol and geo.overlap(b,g['bbox'],0)>0]
+    for row in geo.baseline_rows(near,ctx.params['geometry']['baseline_tolerance']):
+        if optional_probe(ctx,lambda c:scoped(c,row+[path],bar_decoration)):
+            return True
+    return False
+
+
+def bar_decoration(ctx):
+    """A tight drawn over/underbar on a mathematical operand, not a divider."""
+    paths=ctx.available('paths')
+    if not paths:
+        raise NoMatch()
+    gs=maths_order(ctx)
+    if not gs:
+        raise NoMatch()
+    first=gs[0]; s=geo.size([first]); p=ctx.params['geometry']
+    tol=s*p['fraction_margin_em']
+    for path in paths:
+        b=path['bbox']
+        if b[2]-b[0]<s*p['fraction_min_width_em'] or b[3]-b[1]>s*p['fraction_bar_height_em']:
+            continue
+        base=[g for g in gs if b[0]-tol<=g['bbox'][0] and g['bbox'][2]<=b[2]+tol
+              and abs(geo.baseline(g)-geo.baseline(first))<=s*p['baseline_tolerance']]
+        if first not in base or not (len(base)==1 and glyph_value(first).isalnum() or math_evidence(ctx,base)):
+            continue
+        box=geo.bounds(base)
+        if abs(box[0]-b[0])>tol or abs(box[2]-b[2])>tol:
+            continue
+        above=0<=box[1]-b[3]<=tol
+        below=0<=b[1]-box[3]<=tol
+        if above or below:
+            ctx.consume([path])
+            return node('mover' if above else 'munder',
+                        [maths_subtree(ctx,base),node('mo',value='¯' if above else '_')],items=[path])
     raise NoMatch()
 
 
@@ -1250,7 +1460,7 @@ def matrix_parts(ctx):
     scale=geo.size(gs)
     fence_candidates=[g for g in gs if glyph_value(g) in set(fences)|set(fences.values()) and g['bbox'][3]-g['bbox'][1]>=scale*1.8]
     for left in sorted(fence_candidates,key=lambda g:g['bbox'][0]):
-        if glyph_value(left) not in fences:
+        if glyph_value(left) not in fences or any(g['bbox'][2]<left['bbox'][0] and not glyph_value(g).isspace() for g in gs):
             continue
         lb=left['bbox']
         for right in fence_candidates:
@@ -1406,6 +1616,7 @@ def table(ctx,rows=None,normal=None):
     if len(rows)<2:
         raise NoMatch()
     plans,rules,band=table_rules(ctx,rows)
+    ruled=bool(plans)
     if not plans:
         if not band:
             raise NoMatch()
@@ -1429,9 +1640,9 @@ def table(ctx,rows=None,normal=None):
         title=scoped(ctx,list_flat(title_rows),table_title) if title_rows else None
         ctx.consume(rules)
         out=[]
-        for cells in plans:
+        for cells,positions in zip(plans,table_positions(plans,ruled)):
             with ctx.scope(list_flat([gs for gs,_ in cells])):
-                out.append(table_row(ctx,cells))
+                out.append(table_row(ctx,cells,positions))
         if ctx.available():
             raise NoMatch()
     note=None
@@ -1551,21 +1762,40 @@ def table_title(ctx):
     return node('table_title',one_or_more(ctx,paragraph))
 
 
-def table_row(ctx,cells):
+def table_positions(plans,ruled):
+    """Convert already recognised cell edges to one-based grid positions."""
+    boxes=[b for cells in plans for _,b in cells]
+    xs=sorted({x for b in boxes for x in (b[0],b[2])}) if ruled else sorted({b[2] for cells in plans for _,b in cells[:-1]})
+    ys=sorted({y for b in boxes for y in (b[1],b[3])}) if ruled else []
+    for i,cells in enumerate(plans):
+        positions=[]
+        for j,(_,b) in enumerate(cells):
+            if ruled:
+                c,C=xs.index(b[0]),xs.index(b[2])
+                r,R=ys.index(b[1]),ys.index(b[3])
+            else:
+                c=0 if j==0 else xs.index(b[0])+1
+                C=len(xs)+1 if j==len(cells)-1 else xs.index(b[2])+1
+                r,R=i,i+1
+            positions.append(dict(row=r+1,column=c+1,rowspan=R-r,colspan=C-c))
+        yield positions
+
+
+def table_row(ctx,cells,positions):
     children=[]
-    for gs,box in cells:
+    for (gs,box),position in zip(cells,positions):
         with ctx.scope(gs):
-            children.append(table_cell(ctx,box))
+            children.append(table_cell(ctx,box,**position))
     return node('table_row',children)
 
 
-def table_cell(ctx,box=None):
+def table_cell(ctx,box=None,**position):
     # Same block/paragraph production, but wholly within a single cell.
     children=[]
     while ctx.available():
         rows=block_rows(ctx,ctx.available('glyphs'))
-        children.append(attempt(ctx,lambda c:block(c,rows)))
-    return node('table_cell',children,**({'bbox':box} if box else {}))
+        children.append(attempt(ctx,lambda c:block(c,rows,previous=children)))
+    return node('table_cell',children,**position,**({'bbox':box} if box else {}))
 
 
 def table_note(ctx):
@@ -1632,6 +1862,47 @@ def figure(ctx,rows=None,normal=None):
     label_glyphs=[g for r in (rows[:cap] if cap is not None else rows) for g in r
                   if g['bbox'][3]<=limit and geo.gap(b,g['bbox'],0)<=margin
                   and (geo.gap(b,g['bbox'],1)<=margin if cap is not None else geo.overlap(b,g['bbox'],1)>0)]
+    # Extend complete, isolated external label runs using the same bounded
+    # region proposal as graphics. Never expand through ordinary body text.
+    if cap is None and label_glyphs:
+        inner=[r for r in block_rows(ctx,label_glyphs) for r in row_runs(ctx,r)]
+        selected={g['id'] for g in label_glyphs}
+        proposals=[];obstacles=[]
+        def same_style(a,q):
+            return (row_font(a)==row_font(q) and geo.relative_difference(geo.size(a),geo.size(q))
+                    <ctx.params['paragraph']['minimum_relative_font_size_difference'])
+        for r in rows:
+            q=geo.bounds(r)
+            if geo.overlap(b,q,1)>0 or q[3]>limit or geo.gap(b,q,1)>margin:
+                continue
+            for run in row_runs(ctx,r):
+                box=geo.bounds(run)
+                if (geo.contains([b[0]-margin,b[1]-margin,b[2]+margin,limit],box)
+                        and geo.overlap(b,box,0)>0
+                        and all(glyph_value(g)!='�' for g in run)
+                        and box[2]-box[0]<=p['heading_relative_line_length']*(b[2]-b[0])
+                        and not any(g['id'] in selected for g in run)):
+                    proposals.append(dict(id=len(proposals),bbox=box,run=run))
+                else:
+                    obstacles.append(box)
+        # Grow only from established label typography. Adjacent stacked
+        # runs and repeated aligned labels stay together, not half a label.
+        associated=[q for q in proposals if any(same_style(q['run'],r)
+                    and geo.overlap(q['bbox'],geo.bounds(r),0)>0 for r in inner)]
+        while True:
+            remaining=[q for q in proposals if q not in associated]
+            added=[q for q in remaining if any(same_style(q['run'],r['run'])
+                    and (geo.overlap(q['bbox'],r['bbox'],0)>0
+                         and geo.gap(q['bbox'],r['bbox'],1)<=geo.size(q['run'])
+                         or geo.overlap(q['bbox'],r['bbox'],1)>0
+                         and plain(ctx,q['run'])==plain(ctx,r['run'])) for r in associated)]
+            if not added:
+                break
+            associated.extend(added)
+        obstacles.extend(q['bbox'] for q in proposals if q not in associated)
+        seed=dict(id=-1,bbox=b)
+        grown=geo.region_proposal(seed,[seed,*associated],obstacles,margin,factor)
+        label_glyphs+=list_flat([q['run'] for q in grown if q['id']!=-1])
     # Rotated labels are separate from horizontal baselines. PDF text
     # sequence and direction retain the actual reading order.
     horizontal=[g for g in label_glyphs if abs(g.get('dir',[1,0])[0])>=abs(g.get('dir',[1,0])[1])]
@@ -1654,8 +1925,8 @@ def figure(ctx,rows=None,normal=None):
     labels.extend(rotated.values())
     markers.extend(r for r in labels if re.fullmatch(r'\([A-Za-z0-9]+\)',plain(ctx,r)))
     labels.extend(r for r in markers if r not in labels)
-    # Explicit panel markers partition the graphic band. With no markers,
-    # preserve a composite illustration as one subfigure.
+    # Only explicit panel markers partition graphics. All other text has
+    # the figure as owner, even when it lies inside one particular image.
     def distance(item,marker):
         a,q=geo.bounds(item),geo.bounds(marker)
         return geo.gap(a,q,0)**2+geo.gap(a,q,1)**2+((a[0]+a[2]-q[0]-q[2])/2)**2+((a[1]+a[3]-q[1]-q[3])/2)**2
@@ -1663,18 +1934,19 @@ def figure(ctx,rows=None,normal=None):
     for g in group:
         k=min(range(len(markers)),key=lambda i:distance([g],markers[i])) if markers else 0
         panels[k].append(g)
-    active=[i for i,panel in enumerate(panels) if panel]
-    assigned=[[] for _ in active]
+    out=[];used_markers=set()
+    for i,panel in enumerate(panels):
+        if not panel:
+            continue
+        marker=markers[i] if markers else []
+        used_markers.update(g['id'] for g in marker)
+        with ctx.scope(panel+marker):
+            out.append(image(ctx,marker))
     for r in labels:
-        k=next((j for j,i in enumerate(active) if markers and r is markers[i]),None)
-        if k is None:
-            k=min(range(len(active)),key=lambda j:distance(r,panels[active[j]]))
-        assigned[k].append(r)
-    panels=[panels[i] for i in active]
-    out=[]
-    for panel,runs in zip(panels,assigned):
-        with ctx.scope(panel+list_flat(runs)):
-            out.append(subfigure(ctx,runs,{id(r) for r in markers}))
+        if any(g['id'] in used_markers for g in r):
+            continue
+        with ctx.scope(r):
+            out.append(figure_text(ctx))
     caption=None
     if cap is not None:
         caption_rows=rows[cap:]
@@ -1689,43 +1961,37 @@ def figure(ctx,rows=None,normal=None):
             end+=1
         with ctx.scope(list_flat(caption_rows[:end])):
             caption=figure_caption(ctx,caption_rows[:end],spacing)
-    return node('figure',[*out,caption])
+    result=node('figure',[*out,caption])
+    x,y=result['bbox'][:2]
+    for child in out:
+        if child['type']=='figure_text':
+            pos=child['children'][1]
+            pos['x']-=x;pos['y']-=y
+        else:
+            a,b,A,B=child['scene_crop']
+            child.update(x=a-ctx.page.get('offset',0)-x,y=b-y,width=A-a,height=B-b)
+    return result
 
 
-def subfigure(ctx,rows=None,marker_ids=None):
-    graphics=ctx.available('images')+ctx.available('paths')
-    if not graphics:
-        raise NoMatch()
-    im=image(ctx)
-    rows=block_rows(ctx,ctx.available('glyphs')) if rows is None else rows
-    marker_ids=marker_ids or {id(r) for r in rows if re.fullmatch(r'\([A-Za-z0-9]+\)',plain(ctx,r))}
-    marker=None; labels=[]
-    for r in rows:
-        with ctx.scope(r):
-            if marker is None and id(r) in marker_ids:
-                marker=subfigure_marker(ctx)
-            else:
-                labels.append(figure_text_label(ctx,im['bbox']))
-    return node('subfigure',[im,marker,*labels])
-
-
-def image(ctx):
+def image(ctx,marker=()):
     graphics=ctx.available('images')+ctx.available('paths')
     if not graphics:
         raise NoMatch()
     ctx.consume(graphics)
     x,y,X,Y=geo.bounds(graphics)
     offset=ctx.page.get('offset',0)
-    return node('image',items=graphics,scene_crop=[x+offset,y,X+offset,Y])
+    with ctx.scope(marker):
+        mark=image_marker(ctx) if marker else None
+    return node('image',[mark],items=graphics,scene_crop=[x+offset,y,X+offset,Y])
 
 
-def subfigure_marker(ctx):
-    return node('subfigure_marker',[text(ctx,deferred=True)])
+def image_marker(ctx):
+    return node('image_marker',[text(ctx)])
 
 
-def figure_text_label(ctx,origin=None):
-    t=text(ctx,deferred=True)
-    return node('figure_text_label',[t,coordinates(t['bbox'],origin)])
+def figure_text(ctx):
+    t=text(ctx)
+    return node('figure_text',[t,coordinates(t['bbox'])])
 
 
 def coordinates(box,origin=None):
@@ -1747,14 +2013,29 @@ def figure_caption(ctx,rows=None,normal=None):
 
 # Lists and footnotes: marker belongs to the item, continuation lines belong
 # to its paragraph. A sibling item can never be consumed inside the scope.
-def marker_match(ctx,row):
-    # Unicode numbers, letters, symbols; no arbitrary marker length cap.
-    value=''.join((' ' if i and word_gap(ctx,row[i-1],g) else '')+glyph_value(g) for i,g in enumerate(row))
-    return re.match(r'^\s*(?:[•◦▪‣●○–—-]|\(?[\w]+[.)]|[*†‡§¶]+)\s+',value)
+def marker_match(ctx,row,footnote=False):
+    value=plain(ctx,row)
+    # A marker is isolated from the first word; words themselves are not markers.
+    form=r'(?:[•◦▪‣●○–—-]|\(?[^\W_]+[.)]|[*†‡§¶]+)'
+    if footnote:
+        form=r'(?:[•◦▪‣●○–—-]|\(?[^\W_]+[.)]|[*†‡§¶]+|\d+)'
+    match=re.match(r'^\s*'+form+r'\s+',value)
+    if footnote and not match:
+        # Symbolic markers can touch the note text; superscript numeric
+        # markers can have a different baseline with no inferred space.
+        match=re.match(r'^\s*[*†‡§¶‖∥]+',value)
+        if not match and len(row)>1 and glyph_value(row[0]).isdigit() and (
+                abs(geo.baseline(row[0])-row_baseline(row))>=ctx.params['scripts']['minimum_relative_baseline_displacement']*geo.size(row)):
+            match=re.match(r'^\s*\d+',value)
+    return match
 
 
-def item_marker(ctx):
-    r=first_row(ctx); match=marker_match(ctx,r)
+def item_marker(ctx,footnote=False):
+    rows=block_rows(ctx,ctx.available('glyphs'))
+    if not rows:
+        raise NoMatch()
+    r=rows[0]
+    match=marker_match(ctx,r,footnote)
     if not match:
         raise NoMatch()
     n=match.end(); gs=[]; k=0
@@ -1764,72 +2045,99 @@ def item_marker(ctx):
         if k>=n:
             break
         gs.append(g); k+=len(glyph_value(g))
-        if k>=n:
-            break
     ctx.consume(gs)
-    return node('item_marker',items=gs,value=plain(ctx,gs))
-
-
-def list_item(ctx):
-    rows=anchor_rows(ctx)
-    if not rows or not marker_match(ctx,rows[0]):
-        raise NoMatch()
-    items=list_flat(rows[0:1])
-    for r in rows[1:]:
-        if marker_match(ctx,r):
-            break
-        if geo.bounds(r)[0]<=geo.bounds(rows[0])[0] and not marker_match(ctx,r):
-            break
-        items.extend(r)
-    with ctx.scope(items):
-        marker=item_marker(ctx)
-        content=one_or_more(ctx,block)
-    return node('list_item',[marker,*content])
+    return node('footnote_marker' if footnote else 'item_marker',items=gs,value=plain(ctx,gs))
 
 
 def list_flat(rows):
     return [g for r in rows for g in r]
 
 
-def list(ctx):
-    rows=anchor_rows(ctx)
-    if not rows or not marker_match(ctx,rows[0]):
+def item_rows(ctx,rows,normal,footnote=False):
+    if not rows or not marker_match(ctx,rows[0],footnote):
         raise NoMatch()
-    return node('list',one_or_more(ctx,list_item))
+    first=rows[0]; b=geo.bounds(first); s=geo.size(first)
+    p=ctx.params['geometry']; spacing=normal or normal_spacing(rows,s,p)
+    extent=[first]
+    for previous,r in zip(rows,rows[1:]):
+        q=geo.bounds(r)
+        if (footnote and marker_match(ctx,r,True)) or (not footnote and (
+                row_baseline(r)-row_baseline(previous)>spacing*p['paragraph_spacing_ratio'] or
+                q[0]<b[0]+p['indent_em']*s)):
+            break
+        extent.append(r)
+    return extent
+
+
+def list_item(ctx,rows=None,normal=None,footnote=False):
+    rows=block_rows(ctx,ctx.available('glyphs')) if rows is None else rows
+    extent=item_rows(ctx,rows,normal,footnote)
+    with ctx.scope(list_flat(extent)):
+        marker=footnote_marker(ctx) if footnote else item_marker(ctx)
+        content=one_or_more(ctx,block)
+        if ctx.available():
+            raise NoMatch()
+    return node('footnote' if footnote else 'list_item',[marker,*content])
+
+
+def list(ctx,rows=None,normal=None):
+    rows=block_rows(ctx,ctx.available('glyphs')) if rows is None else rows
+    extent=item_rows(ctx,rows,normal)
+    first=plain(ctx,rows[0])
+    # Bullet is positive evidence. Numbered/lettered prose needs a hanging
+    # continuation or another aligned marked item at the next boundary.
+    if not re.match(r'^[•◦▪‣●○–—*†‡§¶-]',first) and len(extent)==1 and (
+            len(rows)<2 or not marker_match(ctx,rows[1]) or
+            abs(geo.bounds(rows[0])[0]-geo.bounds(rows[1])[0])>geo.size(rows[0])*ctx.params['geometry']['indent_em']):
+        raise NoMatch()
+    out=[]
+    while rows and marker_match(ctx,rows[0]):
+        item=optional(ctx,lambda c:list_item(c,rows,normal))
+        if item is None:
+            break
+        out.append(item)
+        rows=[[g for g in r if g['id'] not in ctx.consumed] for r in rows]
+        rows=[r for r in rows if r]
+    if not out:
+        raise NoMatch()
+    return node('list',out)
 
 
 def footnote_marker(ctx):
-    m=item_marker(ctx);m['type']='footnote_marker';return m
+    return item_marker(ctx,footnote=True)
 
 
-def footnote(ctx):
-    rows=anchor_rows(ctx)
-    if not rows or not marker_match(ctx,rows[0]):
+def footnote(ctx,rows=None,normal=None):
+    return list_item(ctx,rows,normal,footnote=True)
+
+
+def footnote_section(ctx,groups):
+    out=[]
+    for items in groups:
+        with ctx.scope(items):
+            out.extend(one_or_more(ctx,footnote))
+            if ctx.available():
+                raise NoMatch()
+    if not out:
         raise NoMatch()
-    items=list_flat(rows[:1])
-    for r in rows[1:]:
-        if marker_match(ctx,r):
-            break
-        items.extend(r)
-    with ctx.scope(items):
-        marker=footnote_marker(ctx)
-        content=one_or_more(ctx,block)
-    return node('footnote',[marker,*content])
+    return node('footnote_section',out)
 
 
-def footnote_section(ctx,items):
-    with ctx.production():
-        ctx.consume(items)
-        return node('footnote_section',items=items,contents_deferred=True,bbox=display_bounds(ctx,items))
-
-
-def block_separator(ctx):
-    """Dormant block-level separator, retained for isolated legacy tests."""
+def block_separator(ctx,previous=()):
+    """A standalone horizontal divider in the enclosing block scope."""
     gs=ctx.available('glyphs')
-    s=geo.size(gs); top=min((g['bbox'][1] for g in gs),default=float('inf'))
+    # A residual stroke beside already parsed text/math is not suddenly a
+    # standalone separator just because its glyphs were consumed.
+    evidence=[g for g in ctx.objects.values() if g['id'] in ctx.scope_ids and g['kind']=='glyphs']
+    s=geo.size(evidence); top=min((g['bbox'][1] for g in gs),default=float('inf'))
+    def inside_maths(n,b):
+        return ('bbox' in n and geo.contains(n['bbox'],b) and
+                (n['type']=='mathml_expression' or any(inside_maths(c,b) for c in n['children'])))
     for g in sorted(ctx.available('paths'),key=lambda g:g['bbox'][1]):
         b=g['bbox']
-        if b[1]<=top and b[2]-b[0]>ctx.params['geometry']['separator_min_width_em']*s and b[3]-b[1]<ctx.params['geometry']['separator_max_height_em']*s:
+        if (b[1]<=top and rule_like(ctx,g,s)
+                and not any(inside_maths(n,b) for n in previous)
+                and not any(geo.overlap(b,q['bbox'],0)>0 and geo.gap(b,q['bbox'],1)<=max(s,geo.size([q])) for q in evidence)):
             ctx.consume([g])
             return node('separator',items=[g])
     raise NoMatch()
@@ -1848,24 +2156,40 @@ def separator(ctx,rules):
 
 def validate(root):
     """Check leaf ownership, including explicit unassigned physical objects."""
-    productions={'figure':r'subfigure(?: subfigure)*(?: figure_caption)?',
-                     'subfigure':r'image(?: subfigure_marker)?(?: figure_text_label)*',
-                     'image':r'', 'subfigure_marker':r'text',
-                     'figure_text_label':r'text coordinates', 'coordinates':r'',
+    blocks=r'(?:heading|paragraph|table|figure|list|separator)'
+    productions={'heading':r'(?:heading_number )?(?:text|line_break)(?: (?:text|line_break))*',
+                     'paragraph':r'(?:text|mathml_expression|line_break)(?: (?:text|mathml_expression|line_break))*',
+                     'list':r'list_item(?: list_item)*',
+                     'list_item':r'item_marker(?: '+blocks+r')+',
+                     'footnote_section':r'footnote(?: footnote)*',
+                     'footnote':r'footnote_marker(?: '+blocks+r')+',
+                     'table_cell':r'(?:'+blocks+r'(?: '+blocks+r')*)?',
+                     'author':r'author_name(?: institution)*(?: email)*',
+                     'author_name':r'text','institution':r'text','email':r'text',
+                     'figure':r'image(?: image)*(?: figure_text)*(?: figure_caption)?',
+                     'image':r'(?:image_marker)?', 'image_marker':r'text',
+                     'figure_text':r'text coordinates', 'coordinates':r'',
                      'figure_caption':r'paragraph(?: paragraph)*',
                      'table':r'(?:table_title )?table_row(?: table_row)*(?: table_note)?',
                      'table_row':r'table_cell(?: table_cell)*',
                      'table_title':r'paragraph(?: paragraph)*', 'table_note':r'paragraph(?: paragraph)*'}
-    def walk(n,seen):
+    def walk(n,seen,parent=None,in_maths=False):
+        in_maths=in_maths or n['type']=='mathml_expression'
+        if n['type']=='image' and (parent!='figure' or not n.get('objects') or 'scene_crop' not in n):
+            raise ValueError('Image requires owned graphics in a figure')
+        if n['type']=='figure_text' and parent!='figure' or n['type']=='image_marker' and parent!='image':
+            raise ValueError('Invalid figure text or image marker owner')
+        if n['type']=='separator' and (in_maths or parent not in ('column','table_cell','list_item','footnote') or n['children']):
+            raise ValueError('Separator outside grammatical block scope')
         if n['type'] in productions and not re.fullmatch(productions[n['type']],
                 ' '.join(c['type'] for c in n['children'])):
-            raise ValueError('Invalid figure production: '+n['type'])
+            raise ValueError('Invalid grammar production: '+n['type'])
         for k in n.get('objects',[]):
             if k in seen:
                 raise ValueError('Duplicate emitted physical ID '+k)
             seen.add(k)
         for child in n.get('children',[]):
-            walk(child,seen)
+            walk(child,seen,n['type'],in_maths)
     sheets=[s for s in root['children'] if s['type']=='physical_page']
     if not sheets or len(sheets)!=len(root['children'])-1:
         raise ValueError('Document requires physical pages')
@@ -1896,7 +2220,7 @@ def validate(root):
             raise ValueError('Assigned object also unassigned')
 
 
-def write_layout(record,params):
+def write_layout(record,params,db=None):
     """Parse exactly one registered physical revision and publish its sidecar."""
     from pdf2json import read_document,check_document
     path=Path(record['path'])
@@ -1904,9 +2228,20 @@ def write_layout(record,params):
     result=document(read_document(path),params)
     validate(result)
     check_document(record)
-    atomic_json(path.with_name('page-layout.json'),dict(format='dex-page-layout',
-        source=record['source'],physical_size=record['size'],
-        physical_stamp=record['stamp'],document=result))
+    data=dict(format='dex-page-layout',source=record['source'],
+              physical_size=record['size'],physical_stamp=record['stamp'],document=result)
+    if db is None:
+        atomic_json(path.with_name('page-layout.json'),data)
+    else:
+        from line_review import replay
+        with db:
+            db.execute('BEGIN IMMEDIATE')
+            conflicts=replay(db,record,data,refresh_base=True)
+            validate(result)
+            check_document(record)
+            atomic_json(path.with_name('page-layout.json'),data)
+        if conflicts:
+            print(f'WARNING: {record["source"]}: {len(conflicts)} line correction(s) could not be matched; retained in database',flush=True)
 
 
 def page_layout(source,output,glyph_directory):
@@ -1916,18 +2251,18 @@ def page_layout(source,output,glyph_directory):
     params=load_parameters()
     failures=0; processed=0
     with closing(catalogue.connect(catalogue.database_path(glyph_directory))) as db:
+        db.executescript(catalogue.SCHEMA)
         documents=catalogue.catalogued_documents(db,output)
         if not documents:
             raise ValueError('No catalogued documents; run dex run first')
         for record in documents:
-            path=Path(record['path'])
-            if source is not None and Path(source).resolve()!=path.resolve() and not (Path(source).resolve().is_dir() and Path(source).resolve() in path.resolve().parents) and str(record['source'])!=str(source) and not str(record['source']).startswith(str(source).rstrip('/')+'/') and not str(Path(source)).endswith('/'+record['source']):
+            if source is not None and not catalogue.matches_source(record,source):
                 continue
             processed+=1
             start=monotonic()
             try:
-                write_layout(record,params)
-                print(f'{record["source"]}: {monotonic()-start:.2f} s',flush=True)
+                write_layout(record,params,db)
+                print(f'{record["source"]}: {elapsed(monotonic()-start)}',flush=True)
             except (ValueError, OSError, NoMatch) as e:
                 failures+=1
                 print(f'ERROR {record["source"]}: {e}',flush=True)

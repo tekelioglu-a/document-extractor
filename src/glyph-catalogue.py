@@ -30,6 +30,13 @@ CREATE TABLE IF NOT EXISTS glyph_history(
  id INTEGER PRIMARY KEY, batch TEXT NOT NULL, glyph TEXT NOT NULL,
  at REAL NOT NULL, before TEXT NOT NULL, after TEXT NOT NULL, undone INTEGER DEFAULT 0);
 CREATE INDEX IF NOT EXISTS glyph_history_identity ON glyph_history(glyph,id);
+CREATE TABLE IF NOT EXISTS line_edits(
+ id INTEGER PRIMARY KEY, doc TEXT NOT NULL, sheet INTEGER NOT NULL,
+ anchor TEXT NOT NULL, value TEXT NOT NULL, undone INTEGER NOT NULL DEFAULT 0);
+CREATE INDEX IF NOT EXISTS line_edits_document ON line_edits(doc,sheet,id);
+CREATE TABLE IF NOT EXISTS line_bases(
+ doc TEXT NOT NULL, sheet INTEGER NOT NULL, size INTEGER NOT NULL,
+ stamp INTEGER NOT NULL, tree TEXT NOT NULL, PRIMARY KEY(doc,sheet));
 CREATE TABLE IF NOT EXISTS glyph_pages(
  doc TEXT NOT NULL, page INTEGER NOT NULL, offset INTEGER NOT NULL,
  length INTEGER NOT NULL, PRIMARY KEY(doc,page));
@@ -107,11 +114,21 @@ def catalogued_documents(db, output):
     """Select registered documents belonging to an output directory.
 
     Paths are absolute and resolved when registered. Use the database rather
-    than walking the filesystem, so review and relabel select the same corpus.
+    than walking the filesystem, so review and glyph-refresh select the same corpus.
     """
     root = Path(output).resolve()
     return [row for row in db.execute('SELECT * FROM glyph_documents ORDER BY path')
             if root in Path(row['path']).parents]
+
+
+def matches_source(record,source):
+    """One selection rule for registered-document commands."""
+    path=Path(record['path']).resolve()
+    selected=Path(source).resolve()
+    name=str(source).rstrip('/')
+    return (selected==path or selected.is_dir() and selected in path.parents
+            or record['source']==str(source) or record['source'].startswith(name+'/')
+            or str(Path(source)).endswith('/'+record['source']))
 
 
 def save_page_index(db, doc, offsets):

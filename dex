@@ -11,13 +11,13 @@ import sys
 VERSION = "0.1"
 COMMANDS = (
     "check-tools", "glyph-reference", "manifest", "run",
-    "glyph-review", "glyph-audit", "relabel", "page-layout",
+    "review", "glyph-audit", "glyph-refresh", "page-layout", "rag",
 )
 
 
 def main():
     """Parse command-line arguments and report the selected function."""
-    parser = argparse.ArgumentParser(description="Document extractor")
+    parser = argparse.ArgumentParser(description="Document extractor. Use rag to export reviewed page-layout JSON without re-extraction.")
     parser.add_argument("command", choices=COMMANDS)
     parser.add_argument("-v", action="version", version="Document Extractor Version " + VERSION)
     parser.add_argument("-i", metavar="SOURCE", help="Input file or directory")
@@ -68,12 +68,14 @@ def main():
             return import_module("cli-check-tools").check_tools(available)
         if args.command == "glyph-reference":
             return import_module("cli-glyph-reference").glyph_reference(directory, args.s or "all", config["WSL"] == "Y", workers)
-        if args.command == "glyph-review":
-            return import_module("cli-glyph-review").glyph_review(directory, args.o, root / "dex.conf")
+        if args.command == "review":
+            return import_module("cli-review").review(directory, args.o, root / "dex.conf")
         if args.command == "page-layout":
             return import_module("parser").page_layout(layout_source, args.o, directory)
-        if args.command == "relabel":
-            return import_module("cli-glyph-relabel").relabel(directory, args.o)
+        if args.command == "rag":
+            return import_module("cli-rag").rag(layout_source, args.o, directory)
+        if args.command == "glyph-refresh":
+            return import_module("cli-glyph-refresh").glyph_refresh(directory, args.o)
         if args.command in ("manifest", "run"):
             source = Path(args.i)
             tree = import_module("cli-manifest").manifest(source.parent if source.is_file() else source)

@@ -34,6 +34,7 @@ from time import monotonic
 from xml.etree import ElementTree as ET
 from fontTools import agl
 from geometry import measure_glyphs
+from emitter import elapsed
 import pymupdf as pdf
 
 
@@ -217,6 +218,33 @@ def associate_glyphs(doc, page, glyphs, scene, font_records):
     return uses
 
 
+def page_links(page,glyphs,prefix):
+    """PDF link annotations use displayed coordinates, unlike text traces."""
+    links=page.get_links()
+    if not links:
+        return []
+    names={pdf.LINK_GOTO:'internal',pdf.LINK_URI:'uri',pdf.LINK_LAUNCH:'file',
+           pdf.LINK_NAMED:'named',pdf.LINK_GOTOR:'remote'}
+    textpage=page.get_textpage()
+    def centre(g):
+        r=pdf.Rect(g['ink_bbox']) if g.get('ink_bbox') else pdf.Rect(g['bbox'])*page.rotation_matrix
+        return (r.tl+r.br)/2
+    centres=[(g['id'],centre(g)) for g in glyphs]
+    result=[]
+    for link in links:
+        destination={k:v for k,v in link.items() if k not in ('from','id','xref','kind')}
+        if 'page' in destination and destination['page']>=0:
+            destination['page']+=1
+        box=link['from']
+        native=box*page.derotation_matrix
+        kind=link['kind']
+        result.append(dict(id=prefix+f'l{len(result)+1}',kind=kind,kind_name=names.get(kind,'unknown'),
+                           bbox=list(box),destination=destination,xref=link.get('xref'),
+                           anchor_objects=[i for i,c in centres if box.contains(c)],
+                           anchor_text=page.get_textbox(native,textpage=textpage).strip()))
+    return result
+
+
 def page_data(task):
     """Open an independent PDF handle in a worker and extract one page."""
     filename, index = task
@@ -255,6 +283,7 @@ def page_data(task):
                     images=[dict(d,id=prefix+f'i{i}') for i,d in enumerate(p.get_image_info(xrefs=True))],
                     fonts=font_records)
         measure_glyphs(result)
+        result['links']=page_links(p,glyphs,prefix)
         return result
 
 
@@ -273,7 +302,7 @@ def document_directory(output, source):
 
 
 def read_document(path):
-    """Read the complete physical document for catalogue and relabel operations."""
+    """Read the complete physical document for catalogue and glyph refresh operations."""
     return json.loads(Path(path).read_bytes())
 
 
@@ -380,7 +409,7 @@ def extract(source, output, manifest, glyph_directory, workers, fast=False):
     params = layout.load_parameters()
     failures = 0
     ocr = None if fast else catalogue.LocalOCR()
-    relabel = import_module('cli-glyph-relabel')
+    glyph_refresh = import_module('cli-glyph-refresh')
     with ProcessPoolExecutor(max_workers=workers) as pool:
         for record in manifest['documents']:
             for row in record['attachments']:
@@ -414,11 +443,11 @@ def extract(source, output, manifest, glyph_directory, workers, fast=False):
                                             (str(target.resolve()),)).fetchone()
                         if ocr is not None:
                             catalogue.recognise_document(db, document, path, ocr)
-                        relabel.apply_document(db, document)
+                        glyph_refresh.apply_document(db, document)
                         document = db.execute('SELECT * FROM glyph_documents WHERE id=?',
                                               (document['id'],)).fetchone()
-                    layout.write_layout(document,params)
-                    print(f'{row["file"]}: {monotonic()-start:.2f} s',flush=True)
+                    layout.write_layout(document,params,db)
+                    print(f'{row["file"]}: {elapsed(monotonic()-start)}',flush=True)
                 except Exception as exc:
                     failures += 1
                     traceback.print_exc()
