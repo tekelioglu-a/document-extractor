@@ -108,7 +108,7 @@ def prepare_reference(database):
         names={r[0] for r in db.execute("SELECT name FROM sqlite_master WHERE type='table'")}
         obsolete=names & {'document_glyphs','glyph_documents','glyph_occurrences','glyph_document_labels',
                           'glyph_history','line_edits','line_bases','refresh_pending','glyph_pages'}
-        if names-obsolete-{'reference_faces','reference_glyphs'}:
+        if names-obsolete-{'reference_faces','reference_glyphs','reference_outline_index','reference_outline_faces'}:
             raise ValueError('Unrecognised tables in glyph database; migrate manually')
         if not obsolete:
             return
@@ -209,7 +209,7 @@ def page_index(db, document):
     return [tuple(row) for row in rows]
 
 
-def catalogue_document(db, path, offsets=None):
+def catalogue_document(db, path, offsets=None, disabled=()):
     """Index one physical document; keep stable identities for local corrections.
 
     The scene hashes identify the source independently of later Unicode edits.
@@ -296,7 +296,7 @@ def catalogue_document(db, path, offsets=None):
                         with_preview.add(key)
                 occurrences.append((doc, page['number'], g['id'], key, g.get('visual_id'), packed(g['bbox'])))
                 if key not in labels:
-                    labels[key]=glyph_label(doc,key,g,fonts,old)
+                    labels[key]=glyph_label(doc,key,g,fonts,old,disabled)
             db.executemany('INSERT INTO glyph_occurrences VALUES(?,?,?,?,?,?)', occurrences)
         db.execute('DELETE FROM glyph_document_labels WHERE doc=?',(doc,))
         db.executemany('INSERT INTO glyph_document_labels VALUES(?,?,?,?,?,?)',labels.values())
@@ -306,7 +306,7 @@ def catalogue_document(db, path, offsets=None):
 
 
 
-def glyph_label(doc,key,g,fonts,old):
+def glyph_label(doc,key,g,fonts,old,disabled=()):
     char=g.get('unicode')
     status=g.get('unicode_source') or ('From document' if char is not None else 'Unidentified')
     style=g.get('label') or {}
@@ -315,8 +315,9 @@ def glyph_label(doc,key,g,fonts,old):
     bold,italic=(int(bool(flags&16)),int(bool(flags&2))) if kind and kind!='Type3' else (None,None)
     if char is None and g.get('empty_ink') and g['bbox'][2]>g['bbox'][0]:
         char,status=' ','From geometry'
-    if char is None and old.get(key,{}).get('status')=='GLM-OCR':
-        char,status=old[key]['char'],'GLM-OCR'
+    method={'GLM-OCR':'o','Tesseract':'t','Reference outline':'d'}.get(old.get(key,{}).get('status'))
+    if char is None and method is not None and method not in disabled:
+        char,status=old[key]['char'],old[key]['status']
     return doc,key,char,status,style.get('bold',bold),style.get('italic',italic)
 
 
@@ -339,6 +340,8 @@ class LocalOCR:
     """One local Ollama connection policy per extraction run."""
     def __init__(self):
         self.available = True
+        self.calls=0
+        self.seconds=0
 
     def recognise(self, png):
         import base64
@@ -346,6 +349,8 @@ class LocalOCR:
         from urllib.request import Request, build_opener, ProxyHandler
         if not self.available:
             return None
+        self.calls+=1
+        start=time.monotonic()
         body = dict(model='glm-ocr', stream=False, options={'temperature':0},
                     messages=[dict(role='user', content='Text Recognition:',
                                    images=[base64.b64encode(png).decode('ascii')])])
@@ -358,19 +363,21 @@ class LocalOCR:
             self.available=False
             print(f'WARNING: local GLM-OCR unavailable: {error}; unresolved glyphs retained',file=sys.stderr)
             return None
+        self.seconds+=time.monotonic()-start
         # A single glyph is being recognised, not a line or a formula.
         return value if len(value)==1 and valid_text(value) and not value.isspace() else None
 
 
-def recognise_document(db, document, source, ocr):
+def recognise_document(db, document, source, ocr, languages='eng', tesseract=True):
     """Resolve unique unknown identities from their measured original ink.
     A saved correction (including an explicit unknown) always takes precedence.
     """
     import pymupdf as pdf
     from PIL import Image, ImageOps
     from io import BytesIO
-    if not ocr.available:
-        return
+    from glyph_recognition import TesseractOCR, contextual_character
+    from layout_entities import centre_in
+    tess=TesseractOCR(languages) if tesseract else None
     corrected=read_corrections(document)['glyphs']
     pending = {(r['page'],r['occurrence']):r['glyph'] for r in db.execute("""
         SELECT o.page,o.occurrence,o.glyph FROM glyph_occurrences o
@@ -386,6 +393,10 @@ def recognise_document(db, document, source, ocr):
             page=reader.read_page(document,offset)
             p=original[page['number']-1]
             display=None
+            context_cache={}
+            lines={ident:line for line in page.get('line_profiles',[]) for ident in line['glyph_ids']}
+            prose=[q['bbox'] for q in page.get('layout_proposals',[]) if q['label'] in ('text','paragraph_title','doc_title','reference_content','figure_title','footnote')]
+            maths=[q['bbox'] for q in page.get('layout_proposals',[]) if q['label'] in ('inline_formula','display_formula')]
             for g in page['glyphs']:
                 identity=pending.get((page['number'],g['id']))
                 if not identity or identity in attempted or not g.get('ink_bbox') or g.get('type')==3:
@@ -394,6 +405,9 @@ def recognise_document(db, document, source, ocr):
                 if box.is_empty or min(box.width,box.height)<=0:
                     continue
                 attempted.add(identity)
+                ordinary=tess is not None and tess.available and g['id'] in lines and any(centre_in(g['ink_bbox'],b) for b in prose) and not any(centre_in(g['ink_bbox'],b) for b in maths)
+                if not ordinary and (ocr is None or not ocr.available):
+                    continue
                 scale=96/max(box.width,box.height)
                 if display is None:
                     display=p.get_displaylist()
@@ -401,13 +415,37 @@ def recognise_document(db, document, source, ocr):
                 image=ImageOps.expand(Image.frombytes('RGB',(pix.width,pix.height),pix.samples),border=16,fill='white')
                 png=BytesIO()
                 image.save(png,format='PNG')
-                value=ocr.recognise(png.getvalue())
-                if not ocr.available:
-                    return
+                value=None; status='GLM-OCR'
+                line=lines.get(g['id'])
+                if ordinary and line:
+                    key=line['id']
+                    if key not in context_cache:
+                        crop=pdf.Rect(line['bbox']) & p.rect
+                        if not crop.is_empty:
+                            zoom=min(6,1800/max(crop.width,1))
+                            cp=display.get_pixmap(matrix=pdf.Matrix(zoom,zoom),clip=crop,colorspace=pdf.csRGB)
+                            chars=tess.context(cp.tobytes('png'),cp.width,cp.height)
+                            context_cache[key]=(zoom,cp.x,cp.y,chars)
+                        else:
+                            context_cache[key]=None
+                    context=context_cache[key]
+                    if context:
+                        z,x,y,chars=context
+                        target=[box.x0*z-x,box.y0*z-y,box.x1*z-x,box.y1*z-y]
+                        expected=contextual_character(target,chars)
+                        if expected and tess.single(png.getvalue())==expected:
+                            value,status=expected,'Tesseract'
+                if value is None and ocr is not None and ocr.available:
+                    value=ocr.recognise(png.getvalue())
                 if value is not None:
                     with db:
-                        db.execute("""UPDATE glyph_document_labels SET char=?,status='GLM-OCR'
-                                      WHERE doc=? AND glyph=? AND char IS NULL""",(value,document['id'],identity))
+                        db.execute("""UPDATE glyph_document_labels SET char=?,status=?
+                                      WHERE doc=? AND glyph=? AND char IS NULL""",(value,status,document['id'],identity))
+
+    return dict(tesseract_calls=tess.calls if tess is not None else 0,
+                tesseract_seconds=tess.seconds if tess is not None else 0,
+                glm_calls=ocr.calls if ocr is not None else 0,
+                glm_seconds=ocr.seconds if ocr is not None else 0)
 
 
 # One document-local owner for edits, revisions and undo.

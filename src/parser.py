@@ -4,7 +4,8 @@ All grammatical decisions live here. The parser consumes physical IDs only
 inside the current sibling scope. Candidate geometry is not a second parser.
 """
 import builtins
-from collections import Counter
+from collections import Counter, defaultdict
+from functools import lru_cache
 import json
 import hashlib
 import re
@@ -796,6 +797,25 @@ def block_rows(ctx,glyphs):
             anchor.extend(g for g in items if g not in anchor)
     rows=[sorted(r,key=lambda g:(g['bbox'][0],geo.baseline(g)))
           for r,y,_,_ in sorted(anchors,key=lambda a:a[1])]
+    # A single display region can span disconnected script/fraction bands.
+    # Anchor those glyphs together before paragraph boundaries are inferred.
+    # The original rows remain available as individual glyph records.
+    for proposal in ctx.page.get('layout_proposals',[]):
+        if proposal['label']!='display_formula':
+            continue
+        b=proposal['bbox']
+        members=[(i,[g for g in r if box_contains_center(g,b)]) for i,r in enumerate(rows)]
+        members=[(i,gs) for i,gs in members if gs]
+        if len(members)<2:
+            continue
+        anchor=max(members,key=lambda q:len(q[1]))[0]
+        chosen={g['id'] for _,gs in members for g in gs}
+        for i,gs in members:
+            if i!=anchor:
+                rows[i]=[g for g in rows[i] if g['id'] not in chosen]
+        rows[anchor]=sorted([g for g in rows[anchor] if g['id'] not in chosen]+
+                            list_flat([gs for _,gs in members]),key=lambda g:(g['bbox'][0],geo.baseline(g)))
+        rows=[r for r in rows if r]
     return attach_drop_capitals(ctx,rows)
 
 
@@ -855,8 +875,13 @@ def glyph_style(g,key,flag):
     return bool(g.get('flags',0)&flag) if value is None else bool(value)
 
 
+@lru_cache(maxsize=4096)
+def normal_font_name(name):
+    return re.sub(r'^[A-Z]{6}\+','',name)
+
+
 def font_name(g):
-    return re.sub(r'^[A-Z]{6}\+','',g.get('font') or '')
+    return normal_font_name(g.get('font') or '')
 
 
 def row_font(row):
@@ -981,9 +1006,17 @@ def paragraph_gaps(profiles,params):
         return bool(s and t and a['dominant_font_name']==b['dominant_font_name'] and geo.relative_difference(s,t)<tol)
     for a,b in zip(profiles,profiles[1:]):
         a['gap']=b['bbox'][1]-a['bbox'][3]
+    peers=defaultdict(builtins.list)
+    for p,q in zip(profiles,profiles[1:]):
+        if p['gap']>=0 and similar(p,q):
+            peers[p['dominant_font_name']].append(p)
+    values={}
     for a in profiles:
-        peers=[p['gap'] for p,q in zip(profiles,profiles[1:]) if p['gap']>=0 and similar(a,p) and similar(p,q)]
-        a['paragraph_spacing']=median(peers) if peers else None
+        key=a['dominant_font_name'],a['dominant_font_size']
+        if key not in values:
+            gaps=[p['gap'] for p in peers[key[0]] if similar(a,p)]
+            values[key]=median(gaps) if gaps else None
+        a['paragraph_spacing']=values[key]
 
 
 def profile_signature(params):
@@ -1041,6 +1074,7 @@ def column_profiles(ctx,col,use_saved=True,store_lines=None):
                 a['gap']=b['bbox'][1]-a['bbox'][3]
                 a['baseline_gap']=b['baseline']-a['baseline']
             store_lines.extend(lines)
+            ctx._saved_rows.update((tuple(q['glyph_ids']),q) for q in lines)
         profiles=[]; pos=0
         while rows:
             selected=paragraph_extent(ctx,rows,normal)
@@ -1120,6 +1154,7 @@ def column(ctx,allow_empty=False):
             children.append(result)
             rows=[[g for g in row if g['id'] not in ctx.consumed] for row in rows]
             rows=[r for r in rows if r]
+        children=coalesce_contained_figures(children)
         run=[]
         for child in children+[None]:
             if child is not None and child['type']=='paragraph':
@@ -1237,11 +1272,6 @@ def paragraph(ctx,rows=None,normal=None):
     rows=block_rows(ctx,ctx.available('glyphs')) if rows is None else rows
     if not rows:
         raise NoMatch()
-    items=list_flat(rows)
-    with ctx.scope(items):
-        matrix=optional(ctx,mathematical_array) if 'layout_proposals' not in ctx.page else None
-    if matrix is not None:
-        return node('paragraph',[node('mathml_expression',[matrix],mathml=ElementMath(matrix))],typography=recognised_paragraph_profile(ctx,rows))
     selected=paragraph_extent(ctx,rows,normal)
     # A displayed formula can span multiple adjacent baseline bands. Only
     # wholly enclosed rows may be joined; inline prose stays in its row.
@@ -1283,8 +1313,7 @@ def heading(ctx,rows=None,normal=None,body=None):
     box=geo.bounds([g for g in ctx.objects.values() if g['id'] in ctx.scope_ids])
     width=box[2]-box[0]
     selected=heading_rows(ctx,rows,normal,body,width)
-    if not selected or (neural_math(ctx,list_flat(selected)) if 'layout_proposals' in ctx.page else
-                        any(math_evidence(ctx,t) for r in selected for t in math_tokens(ctx,r))):
+    if not selected or neural_math(ctx,list_flat(selected)):
         raise NoMatch()
     children=[]
     # A numeric heading prefix is a leaf, not another paragraph/list item.
@@ -1319,26 +1348,6 @@ def optional_probe(ctx,fn):
         ctx.rollback(mark);ctx.boundaries=boundaries
 
 
-def math_tokens(ctx,items):
-    """Whitespace and measured word gaps bound ordinary words; math evidence is local."""
-    tokens=[]
-    for g in items:
-        if not tokens or glyph_value(g).isspace() or glyph_value(tokens[-1][-1]).isspace() or word_gap(ctx,tokens[-1][-1],g):
-            tokens.append([])
-        tokens[-1].append(g)
-    out=[]; i=0
-    while i<len(tokens):
-        op,base=operator_prefix(ctx,list_flat(tokens[i:])) if glyph_value(tokens[i][0])[0] in ctx.params['_operator_index'] else (None,[])
-        if op:
-            group=[];j=i
-            while j<len(tokens) and len(group)<len(base):
-                group.extend(tokens[j]);j+=1
-            out.append(group);i=j
-        else:
-            out.append(tokens[i]);i+=1
-    return out
-
-
 def math_evidence(ctx,token):
     value=plain(ctx,token)
     if not value:
@@ -1352,7 +1361,11 @@ def math_evidence(ctx,token):
 
 def layout_boxes(ctx,*labels):
     """Detector regions are hints in displayed coordinates, never owners."""
-    return [q['bbox'] for q in ctx.page.get('layout_proposals',[]) if q['label'] in labels]
+    if not hasattr(ctx,'_layout_box_cache'):
+        ctx._layout_box_cache={}
+    if labels not in ctx._layout_box_cache:
+        ctx._layout_box_cache[labels]=[q['bbox'] for q in ctx.page.get('layout_proposals',[]) if q['label'] in labels]
+    return ctx._layout_box_cache[labels]
 
 
 def box_contains_center(item,box):
@@ -1391,8 +1404,6 @@ def neural_math(ctx,gs):
 
 def text_content(ctx):
     """Use V4 detection, then parse original glyphs with recursive maths."""
-    if 'layout_proposals' not in ctx.page:
-        return legacy_text_content(ctx)
     gs=maths_order(ctx)
     if not gs:
         raise NoMatch()
@@ -1411,7 +1422,10 @@ def text_content(ctx):
             out.append(scoped(ctx,group,text))
         else:
             b=geo.bounds(group); tol=geo.size(group)*ctx.params['geometry']['fraction_margin_em']
-            bars=[r for r in maths_rules(ctx) if geo.contains(b,r['bbox'],tol)]
+            proposals=[q for q in layout_boxes(ctx,'display_formula','inline_formula')
+                       if all(box_contains_center(g,q) for g in group)]
+            bars=[r for r in maths_rules(ctx) if geo.contains(b,r['bbox'],tol) or
+                  any(geo.contains(q,r['bbox'],tol) for q in proposals)]
             with ctx.scope(group+bars):
                 def expression(c):
                     matrix=optional(c,mathematical_array)
@@ -1420,65 +1434,6 @@ def text_content(ctx):
                     return mathml_expression(c)
                 formula=optional(ctx,expression)
                 out.append(formula if formula is not None else text(ctx))
-        start=end
-    return out
-
-
-def legacy_text_content(ctx):
-    """TEXT_CONTENT+ in the caller's line scope; positive maths, otherwise text."""
-    gs=maths_order(ctx)
-    if not gs:
-        raise NoMatch()
-    if maths_rules(ctx):
-        mark=ctx.checkpoint()
-        formula=optional(ctx,lambda c:mathml_expression(c,structural=True))
-        if formula and not ctx.available('glyphs'):
-            return [formula]
-        ctx.rollback(mark)
-    atoms=formula_atoms(ctx,gs)
-    tokens=[]; evidence=[]; ordinary=[]
-    def flush():
-        if ordinary:
-            ts=math_tokens(ctx,ordinary)
-            tokens.extend(ts); evidence.extend(math_evidence(ctx,t) for t in ts)
-            ordinary.clear()
-    for _,items,base,op,groups in atoms:
-        if groups or op and not plain(ctx,base).isalpha():
-            flush(); tokens.append(items); evidence.append(True)
-        else:
-            ordinary.extend(items)
-    flush()
-    if not any(evidence) and maths_rules(ctx):
-        formula=optional(ctx,lambda c:mathml_expression(c,structural=True))
-        if formula:
-            return [formula]+(legacy_text_content(ctx) if ctx.available('glyphs') else [])
-    if not any(evidence):
-        return [text(ctx)]
-    def boundary(t):
-        v=plain(ctx,t)
-        return len(v)>1 and v.isalpha() and v not in ctx.params['maths']['function_names'] and len(geo.baseline_rows(t,ctx.params['geometry']['baseline_tolerance']))==1 and not operator_prefix(ctx,t)[0] and not math_evidence(ctx,t)
-    # Extend each cue across adjacent operand tokens until prose or sentence punctuation.
-    for i,flag in enumerate(evidence[:]):
-        if not flag:
-            continue
-        for direction in (-1,1):
-            j=i+direction
-            while 0<=j<len(tokens) and not boundary(tokens[j]) and plain(ctx,tokens[j]) not in (',',';',':','.'):
-                evidence[j]=True
-                j+=direction
-    out=[]; start=0
-    while start<len(tokens):
-        end=start+1
-        while end<len(tokens) and evidence[end]==evidence[start]:
-            end+=1
-        group=list_flat(tokens[start:end])
-        if evidence[start]:
-            b=geo.bounds(group); tol=geo.size(group)*ctx.params['geometry']['fraction_margin_em']
-            ids={g['id'] for g in group}
-            group+=[p for p in maths_rules(ctx) if geo.contains(b,p['bbox'],tol) or
-                    any('fraction' in q and p in q['path'] and all(g['id'] in ids for g in r)
-                        for _,r,_,_,q in atoms)]
-        out.append(scoped(ctx,group,mathml_expression if evidence[start] else text))
         start=end
     return out
 
@@ -2204,6 +2159,48 @@ def aligned(ctx,a,b):
     return any(abs(x-y)<=tol for x,y in zip(anchors(A),anchors(B))) or (da is not None and db is not None and abs(da-db)<=tol)
 
 
+def masked_table_grid(ctx,rows):
+    """V4 plus TeX image-mask rules: recover native closed table cells."""
+    if not rows:
+        return [],[],[]
+    scale=geo.size(rows[0]); first=geo.bounds(rows[0])
+    tol=ctx.params['table']['relative_alignment_tolerance']*scale
+    hint=next((b for b in layout_boxes(ctx,'table') if geo.contains(b,first,scale)),None)
+    if hint is None:
+        return [],[],[]
+    masks=[]; segments=[]; thickness=[]
+    for g in ctx.available('images'):
+        if not rule_candidate(g) or not geo.contains(hint,g['bbox'],scale):
+            continue
+        x,y,X,Y=g['bbox']
+        if min(X-x,Y-y)>ctx.params['table']['mask_rule_max_relative_thickness']*max(X-x,Y-y) or max(X-x,Y-y)<scale:
+            continue
+        masks.append(g); thickness.append(min(X-x,Y-y))
+        segments.append((0,(x+X)/2,y,Y) if X-x<Y-y else (1,(y+Y)/2,x,X))
+    cells=geo.ruled_cells(segments,max([tol,*thickness]))
+    if len(cells)<4 or any(geo.overlap(a,b,0)>0 and geo.overlap(a,b,1)>0
+                           for i,a in enumerate(cells) for b in cells[i+1:]):
+        return [],[],[]
+    grid=geo.bounds([dict(bbox=b) for b in cells])
+    band=[]
+    for r in rows:
+        if not all(box_contains_center(g,grid) for g in r):
+            break
+        band.append(r)
+    if len(band)<2:
+        return [],[],[]
+    assigned=[[] for b in cells]
+    for g in list_flat(band):
+        hits=[i for i,b in enumerate(cells) if box_contains_center(g,b)]
+        if len(hits)!=1:
+            return [],[],[]
+        assigned[hits[0]].append(g)
+    groups=defaultdict(builtins.list)
+    for b,gs in zip(cells,assigned):
+        groups[b[1]].append((gs,b))
+    return [sorted(v,key=lambda c:c[1][0]) for _,v in sorted(groups.items())],masks,band
+
+
 def table_rules(ctx,rows):
     """Return leading graphical grid evidence, preserving the source IDs."""
     first=geo.bounds(rows[0]); scale=geo.size(rows[0])
@@ -2302,7 +2299,9 @@ def table(ctx,rows=None,normal=None):
         rows=rows[len(title_rows):]
     if len(rows)<2:
         raise NoMatch()
-    plans,rules,band=table_rules(ctx,rows)
+    plans,rules,band=masked_table_grid(ctx,rows)
+    if not plans:
+        plans,rules,band=table_rules(ctx,rows)
     ruled=bool(plans)
     if not plans:
         if not band:
@@ -2499,8 +2498,32 @@ def table_note(ctx):
 
 
 # Figures: preserve source scene references rather than inventing new ink.
+def coalesce_contained_figures(children):
+    """Suppress nested figure crops, retaining every physical occurrence."""
+    figures=[f for f in children if f['type']=='figure']
+    removed=set()
+    def area(f):
+        x,y,X,Y=f['bbox']
+        return (X-x)*(Y-y)
+    def owned(n):
+        return n.get('objects',[])+list_flat([owned(c) for c in n['children']])
+    for outer in sorted(figures,key=area,reverse=True):
+        if id(outer) in removed:
+            continue
+        picture=outer['children'][0]
+        for inner in figures:
+            if inner is outer or id(inner) in removed or area(inner)>area(outer):
+                continue
+            if geo.contains(picture['bbox'],inner['bbox']):
+                picture.setdefault('objects',[]).extend(owned(inner))
+                removed.add(id(inner))
+    return [f for f in children if id(f) not in removed]
+
+
 def figure_proposals(ctx):
     """Join overlapping panels or panels sharing one external V4 caption."""
+    if hasattr(ctx,'_figure_proposals'):
+        return ctx._figure_proposals
     raw=layout_boxes(ctx,'image','chart')
     p=ctx.params['layout_detector']
     w,h=ctx.page['width'],ctx.page['height']
@@ -2526,7 +2549,38 @@ def figure_proposals(ctx):
         if area<p['figure_max_page_area'] and (anchor(b) is not None or area>=p['figure_min_page_area']) and not any(
                 coverage(b,t)>p['table_formula_veto_coverage'] for t in layout_boxes(ctx,'table')):
             out.append(b)
+    ctx._figure_proposals=out
     return out
+
+
+def separate_guided_figure(ctx,rows,visuals,graphics,margin):
+    """Disjoint side-by-side V4 panels must not become one native band."""
+    for b in sorted(visuals,key=lambda b:(b[1],b[0])):
+        if not any(geo.overlap(b,q,1)>0 and geo.gap(b,q,0)>0 for q in visuals if q is not b):
+            continue
+        if rows and b[1]>geo.bounds(rows[0])[3]+margin:
+            break
+        native=[g for g in graphics if visible_ink(g) and box_contains_center(g,b)]
+        if not native:
+            continue
+        glyphs=[g for r in rows for g in r if box_contains_center(g,b)]
+        # Caption is independently associated to this panel, never borrowed
+        # from a neighbouring figure at the same height.
+        caps=[c for c in layout_boxes(ctx,'figure_title') if 0<=c[1]-b[3]<=margin
+              and geo.overlap(b,c,0)>=.35*min(b[2]-b[0],c[2]-c[0])]
+        caption=None
+        left,_,right,_=display_bounds(ctx,[ctx.objects[k] for k in ctx.scope_order])
+        with ctx.scope(native+glyphs):
+            picture=image(ctx,left,right,b)
+        if caps:
+            cap=min(caps,key=lambda c:c[1]-b[3])
+            selected=[[g for g in r if g['id'] not in ctx.consumed and box_contains_center(g,cap)] for r in rows]
+            selected=[r for r in selected if r]
+            if selected:
+                with ctx.scope(list_flat(selected)):
+                    caption=figure_caption(ctx,selected)
+        return node('figure',[picture,caption])
+    return None
 
 
 def figure(ctx,rows=None,normal=None):
@@ -2544,6 +2598,9 @@ def figure(ctx,rows=None,normal=None):
     # Accept only graphics within this column, not a page-wide background
     # or a table that V4 itself identifies. Native geometry remains fallback.
     visuals=figure_proposals(ctx)
+    separated=separate_guided_figure(ctx,rows,visuals,graphics,margin)
+    if separated is not None:
+        return separated
     detector=ctx.params['layout_detector']
     guided=None
     for b in sorted(visuals,key=lambda b:(b[1],b[0])):
@@ -2565,8 +2622,27 @@ def figure(ctx,rows=None,normal=None):
         raise NoMatch()
     if rows and seed['bbox'][1]>geo.bounds(rows[0])[3]+margin:
         raise NoMatch()
-    cap=next((i for i,r in enumerate(rows) if caption_start(ctx,r)
-              and geo.bounds(r)[1]>=seed['bbox'][1]),None)
+    guided_caption=None
+    # Caption text inside a detected enclosing physical graphic is an
+    # internal label, not the external caption of the complete figure.
+    entity_body=None
+    if guided is not None:
+        ids={g['id'] for g in graphics}
+        entities=[q['bbox'] for q in ctx.page.get('native_figure_entities',[])
+                  if ids.intersection(q['native_ids']) and coverage(guided,q['bbox'])>=.99]
+        if entities:
+            entity_body=max(entities,key=lambda b:(b[2]-b[0])*(b[3]-b[1]))
+        caption_body=entity_body or guided
+        caps=[c for c in layout_boxes(ctx,'figure_title')
+              if -detector['caption_above_tolerance']*ctx.page['height']<=c[1]-caption_body[3]<=detector['caption_max_gap']*ctx.page['height']
+              and geo.overlap(c,caption_body,0)>=detector['caption_horizontal_overlap']*min(c[2]-c[0],caption_body[2]-caption_body[0])
+              and coverage(c,caption_body)<detector['caption_max_internal_overlap']]
+        if caps:
+            guided_caption=min(caps,key=lambda c:abs(c[1]-caption_body[3]))
+    cap=next((i for i,r in enumerate(rows) if (caption_start(ctx,r) or
+              guided_caption is not None and any(box_contains_center(g,guided_caption) for g in r))
+              and geo.bounds(r)[1]>=seed['bbox'][1]
+              and (entity_body is None or coverage(geo.bounds(r),entity_body)<.5)),None)
     if cap is not None:
         limit=geo.bounds(rows[cap])[1]
         candidates=[g for g in candidates if g['bbox'][3]<=limit]
@@ -2602,6 +2678,13 @@ def figure(ctx,rows=None,normal=None):
         group.extend(g for g in graphics if g['id'] not in ids and visible_ink(g)
                      and box_contains_center(g,guided) and g['bbox'][3]<=limit
                      and coverage(g['bbox'],guided)>=detector['native_graphic_coverage'])
+    # Physical extraction has already identified contained raster constituents.
+    # Consume all in-scope members of any such entity in the same figure.
+    ids={g['id'] for g in group}
+    for entity in ctx.page.get('native_figure_entities',[]):
+        if ids.intersection(entity['native_ids']):
+            group.extend(g for g in graphics if g['id'] in entity['native_ids'] and g['id'] not in ids)
+            ids.update(entity['native_ids'])
     b=geo.bounds(group)
     if rows and geo.bounds(rows[0])[3]<b[1] and geo.bounds(rows[0])[2]-geo.bounds(rows[0])[0]>b[2]-b[0]:
         raise NoMatch()
@@ -2614,8 +2697,11 @@ def figure(ctx,rows=None,normal=None):
            geo.gap(b,g['bbox'],1)<=margin and
            (geo.overlap(b,g['bbox'],1)>0 or geo.gap(b,g['bbox'],0)<=margin)]
     b=geo.bounds(group)
+    obstacles=layout_boxes(ctx,'text','paragraph_title','doc_title','header','footer','footnote','reference_content','table')
     label_glyphs=[g for r in (rows[:cap] if cap is not None else rows) for g in r
-                  if g['bbox'][3]<=limit and (geo.overlap(b,g['bbox'],1)>0 or
+                  if (guided is None or box_contains_center(g,guided) or
+                      not any(box_contains_center(g,o) for o in obstacles))
+                  and g['bbox'][3]<=limit and (geo.overlap(b,g['bbox'],1)>0 or
                      cap is not None and geo.gap(b,g['bbox'],1)<=margin)]
     # Extend complete, isolated external label runs using the same bounded
     # region proposal as graphics. Never expand through ordinary body text.
@@ -2684,6 +2770,14 @@ def figure(ctx,rows=None,normal=None):
     caption=None
     if cap is not None:
         caption_rows=rows[cap:]
+        if guided_caption is not None and any(box_contains_center(g,guided_caption) for g in caption_rows[0]):
+            selected=[[g for g in r if g['id'] not in ctx.consumed and box_contains_center(g,guided_caption)]
+                      for r in caption_rows]
+            selected=[r for r in selected if r]
+            if selected:
+                with ctx.scope(list_flat(selected)):
+                    caption=figure_caption(ctx,selected)
+                return node('figure',[picture,caption])
         # A subsequent large gap, subsequent caption or a differently
         # styled new paragraph can delimit the caption, never its length.
         end=1; first=caption_rows[0]
@@ -2781,7 +2875,7 @@ def item_rows(ctx,rows,normal,footnote=False):
     extent=[first]
     for i,(previous,r) in enumerate(zip(rows,rows[1:]),1):
         q=geo.bounds(r)
-        formula=bool(neural_math(ctx,r)) if 'layout_proposals' in ctx.page else any(math_evidence(ctx,t) for t in math_tokens(ctx,r))
+        formula=bool(neural_math(ctx,r))
         continuation=i+1<len(rows) and geo.bounds(rows[i+1])[0]>=b[0]+p['indent_em']*s and not marker_match(ctx,rows[i+1])
         if (footnote and marker_match(ctx,r,True)) or (not footnote and (
                 (row_baseline(r)-row_baseline(previous)>spacing*p['paragraph_spacing_ratio'] and not (formula and continuation)) or

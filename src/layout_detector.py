@@ -13,14 +13,15 @@ import tempfile
 ROOT = Path(__file__).resolve().parent.parent
 
 
-MODEL_FILES = ('inference.yml','inference.json','inference.pdiparams')
+from toolchain import V4_FILES
+MODEL_FILES = tuple(V4_FILES)
 
 
 def installation():
     python=ROOT / '.layout_venv/bin/python'
     legacy=ROOT / '.layout-venv/bin/python'
     if not python.is_file() and legacy.is_file():
-        python=legacy  # Do not move a virtual environment: scripts contain absolute paths.
+        python=legacy  # Do not move a virtual environment: use its interpreter directly.
     model=ROOT / '.models/V4'
     old_model=ROOT / 'models/V4'
     if not all((model/name).is_file() for name in MODEL_FILES) and all((old_model/name).is_file() for name in MODEL_FILES):
@@ -35,7 +36,7 @@ def detect(path, count):
         raise RuntimeError('PP-DocLayoutV4 is not installed; run ./setup-layout (see dex_manual.md)')
     with tempfile.TemporaryDirectory() as tmp:
         output = Path(tmp) / 'regions.json'
-        subprocess.run([str(python), __file__, str(path), str(model), str(output)], check=True,
+        subprocess.run([str(python), "-E", "-s", __file__, str(path), str(model), str(output)], check=True,
                        stdout=subprocess.DEVNULL)
         pages = json.loads(output.read_text())
     if len(pages) != count:

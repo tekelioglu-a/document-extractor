@@ -69,13 +69,15 @@ details{margin:10px 0}pre{white-space:pre-wrap;overflow-wrap:anywhere}#assignCha
 #ragTree .lineEditor{display:block;width:100%;box-sizing:border-box;min-height:5em;font:inherit;padding:6px;resize:vertical}
 #ragTree .lineGroup{box-shadow:inset 0 -1px #d5dce5}
 #lineMessage{margin:3px 0;overflow-wrap:anywhere}
-#ragTree .jsonActive{background:#e3effa}#ragTree pre{font:13px/1.45 monospace;margin:0}
-#docInfo{max-height:30vh;overflow:auto}#layoutMenu{margin-bottom:8px}#layoutOptions{right:0;left:auto!important}
+#ragTree .jsonActive{background:#e3effa}#ragTree pre{font:13px/1.45 Arial,Helvetica,sans-serif;margin:0}
+#docInfo,#evidence{font:13px/1.45 Arial,Helvetica,sans-serif}#docInfo{max-height:30vh;overflow:auto}#layoutMenu{margin-bottom:8px}#layoutOptions{right:0;left:auto!important}
 #paper{overflow:auto;background:#dce1e7;padding:12px;min-height:0}#paper svg{display:block;background:white;margin:auto;overflow:hidden}
 #pageIndex{position:absolute;top:100%;left:12px;right:12px;background:white;border:1px solid #a7b5c6;padding:8px;box-shadow:0 5px 18px #0002;max-height:150px;overflow:auto;display:grid;grid-template-columns:repeat(auto-fill,minmax(64px,1fr));gap:5px}
 #documentMode{gap:5px;padding:8px}#documentMode .panel{padding:8px}
 #documentMode .toolbar{margin:3px 0;gap:10px}
-.navline{flex-wrap:nowrap;white-space:nowrap;overflow-x:auto}#indexNotice{color:#704d00;background:#fff1ba;padding:4px 7px;border-radius:4px}
+.navline{flex-wrap:nowrap;white-space:nowrap;overflow-x:auto}header:has(#indexNotice:not([hidden])){background:#fff1ba}
+header:has(#indexNotice:not([hidden]))>:not(#indexNotice){display:none}
+#indexNotice{flex:1 0 100%;box-sizing:border-box;color:#704d00;text-align:center;font-size:20px;font-weight:bold;padding:10px 0}
 .toolbar-separator{width:3px;height:26px;background:#606060;margin:0 8px;flex-shrink:0}
 .navline a{color:#175eaa}.navline a[aria-disabled=true]{color:#737373;text-decoration:none;cursor:default}
 #docError:empty{display:none}#docError{margin:3px 0}#docPage{padding:3px}
@@ -97,11 +99,11 @@ details{margin:10px 0}pre{white-space:pre-wrap;overflow-wrap:anywhere}#assignCha
 </head>
 <body>
 <header><h1>DEX</h1><select id="docSelect" aria-label="Document"></select><nav class="toolbar"><button id="glyphModeButton" class="primary">Glyph Review</button><button id="documentModeButton">Document Review</button><label id="originalControl" hidden><input type="checkbox" id="originalOutlines">Original PDF</label>
-<span id="indexNotice" role="status" hidden>Please wait. Indexing the selected document…</span><button id="returnDocument" hidden>Return to document</button><div id="docControls" hidden>
+<button id="returnDocument" hidden>Return to document</button><div id="docControls" hidden>
 <div id="docNavigation"><div class="docGroup"><span class="toolbar-separator" aria-hidden="true"></span><div class="toolbar navline"><label>Pages: <select id="docPage"></select></label>
 <a href="#" id="docIndex">Page Index</a><a href="#" id="docPrev">Previous Page</a><a href="#" id="docNext">Next Page</a></div></div>
 <div class="docGroup"><span class="toolbar-separator" aria-hidden="true"></span><div class="toolbar navline"><span>Unresolved:</span><a href="#" id="glyphPrev">Previous Glyph</a><a href="#" id="glyphNext">Next Glyph</a><span id="glyphCount"></span></div></div></div>
-</div></nav><div id="pageIndex" hidden></div></header>
+</div></nav><div id="pageIndex" hidden></div><span id="indexNotice" role="status" hidden>Please wait. Indexing the selected document…</span></header>
 <main id="documentMode" hidden>
 <section class="panel">
 <p id="docStats" class="muted"></p>
@@ -120,13 +122,13 @@ details{margin:10px 0}pre{white-space:pre-wrap;overflow-wrap:anywhere}#assignCha
 <div class="toolbar">
 <input id="search" placeholder="Exact Unicode character" aria-label="Search">
 <select id="searchMode" aria-label="Search mode"><option value="exact">Exact character</option><option value="general">Name, font, ID, status</option></select>
-<span class="statusPicker"><select id="filter" aria-label="Filter status"><option value="">All glyphs</option><option>Unidentified</option><option value="From document">From Document</option><option value="From geometry">From Geometry</option><option>GLM-OCR</option><option value="Human verified">Manually Verified</option></select><button id="statusHelp" type="button" title="Explain glyph statuses" aria-label="Explain glyph statuses" aria-haspopup="dialog">?</button></span>
+<span class="statusPicker"><select id="filter" aria-label="Filter status"><option value="">All glyphs</option><option>Unidentified</option><option value="From document">From Document</option><option value="From geometry">From Geometry</option><option>Reference outline</option><option>Tesseract</option><option>GLM-OCR</option><option value="Human verified">Manually Verified</option></select><button id="statusHelp" type="button" title="Explain glyph statuses" aria-label="Explain glyph statuses" aria-haspopup="dialog">?</button></span>
 <dialog id="statusDialog" aria-labelledby="statusTitle"><h2 id="statusTitle">Glyph recognition statuses</h2><dl>
 <dt>All glyphs</dt><dd>All reviewable glyphs in the selected output, excluding identified whitespace.</dd>
 <dt>Unidentified</dt><dd>No Unicode identity has been assigned, or it was marked unknown.</dd>
 <dt>From Document</dt><dd>Initial Unicode identity supplied by the PDF; not necessarily independently verified.</dd>
 <dt>From Geometry</dt><dd>Identity inferred from physical geometry. Currently this identifies empty glyphs with positive advance as spaces, which are hidden in this catalogue.</dd>
-<dt>GLM-OCR</dt><dd>Identity obtained from the local GLM-OCR recogniser, without human approval.</dd>
+<dt>Reference outline</dt><dd>Exact, unambiguous reference font outline.</dd><dt>Tesseract</dt><dd>Ordinary text with agreeing contextual and isolated OCR evidence.</dd><dt>GLM-OCR</dt><dd>Identity obtained from the local GLM-OCR recogniser, without human approval.</dd>
 <dt>Manually Verified</dt><dd>Identity explicitly approved or corrected by the reviewer.</dd>
 </dl><form method="dialog"><button autofocus>Close</button></form></dialog>
 <button id="refresh">Refresh</button></div>
@@ -160,7 +162,7 @@ details{margin:10px 0}pre{white-space:pre-wrap;overflow-wrap:anywhere}#assignCha
 <label>Ligatures (semantic text)</label><div class="palette" id="ligatures"></div>
 <label>Latin letters and numbers</label><div class="palette" id="latin"></div>
 <details><summary>Document recognition evidence</summary><pre id="evidence"></pre></details>
-<details><summary>Reference matching diagnostics</summary><p>Reference matching is not implemented in this stage.</p></details>
+<details><summary>Reference matching diagnostics</summary><p>Exact, unambiguous vector outlines can be matched against the local reference dictionary. Bitmap or ambiguous outlines are not assigned by the dictionary.</p></details>
 <details><summary>GLM-OCR suggestions</summary><p>GLM-OCR can recognise unresolved glyphs during run; the recognition status is shown in the catalogue and evidence is available in Document recognition evidence.</p></details>
 <details><summary>Correction history</summary><div id="history"></div></details>
 </section>
@@ -195,7 +197,16 @@ function msg(id,value,error=false){$(id).textContent=value;$(id).classList.toggl
 const text=(tag,value,cls='')=>{const e=document.createElement(tag);e.textContent=value;e.className=cls;return e};
 const statusLabel=s=>({'From document':'From Document','From geometry':'From Geometry','Human verified':'Manually Verified'}[s]||s);
 const badge=r=>text('span',statusLabel(r.status),'badge '+(r.status==='Unidentified'?'unknown':r.status==='Human verified'?'human':''));
-const character=r=>r.char===null?'□':r.char===' '?'␣':r.char;
+// The dotted circle is a display aid only; never store it with a mark.
+const markOnly=s=>typeof s==='string'&&/^\p{M}+$/u.test(s);
+const rawChar=s=>s.startsWith('◌')&&markOnly(s.slice(1))?s.slice(1):s;
+const displayChar=s=>markOnly(s)?'◌'+s:s;
+const character=r=>r.char===null?'□':r.char===' '?'␣':displayChar(r.char);
+let paletteTarget=null;
+function formatCorrection(input){const value=rawChar(input.value);const shown=displayChar(value);
+ if(shown!==input.value){input.value=shown;input.setSelectionRange(shown.length,shown.length)}
+ return value;
+}
 const valid=s=>typeof s==='string'&&Array.from(s).length>0&&Array.from(s).length<=32&&!/[\p{Cc}\p{Cs}\p{Co}\p{Cn}\uFFFD]/u.test(s);
 const visible=()=>displayed.slice(page*size,(page+1)*size);
 const fresh=e=>byId.get(e.id)?.revision===e.revision;
@@ -209,7 +220,7 @@ function actions(){
  const stale=es.some(e=>!fresh(e))||ds.some(e=>!fresh(e));
  $('batchCount').textContent=es.length+' selected · '+ds.length+' unsaved';
  $('approveBatch').disabled=busy||!es.length||approvals.some(e=>!fresh(e)||('char'in e?!valid(e.char):byId.get(e.id)?.char==null));
- $('assignBatch').disabled=busy||!es.length||es.some(e=>!fresh(e))||cs.length>0||!valid($('assignChar').value);
+ $('assignBatch').disabled=busy||!es.length||es.some(e=>!fresh(e))||cs.length>0||!valid(rawChar($('assignChar').value));
  $('styleBatch').disabled=busy||!es.length||es.some(e=>!fresh(e))||cs.length>0||!Object.keys(style('batchBold','batchItalic')).length;
  $('changeSelected').disabled=busy||!cs.length||cs.some(e=>!good(e));
  $('saveDrafts').disabled=busy||!ds.length||ds.some(e=>!good(e));
@@ -238,8 +249,8 @@ async function paint(){
   cb.onclick=e=>e.stopPropagation();cb.onchange=()=>{if(cb.checked&&checked.size<limit)checked.set(r.id,entry(r));else{checked.delete(r.id);cb.checked=false}actions()};add(cb);
   const ink=text('div','','ink');add(ink);tr.ink=ink;
   add(text('span',character(r))).className='big';add(text('span',r.name)).className='unicode-name';
-  const input=document.createElement('input');input.className='inline-char';input.value=drafts.get(r.id)?.char||'';input.setAttribute('aria-label','New character for '+r.name);input.classList.toggle('pending',drafts.has(r.id));input.onclick=e=>e.stopPropagation();
-  input.oninput=()=>{if(input.value)drafts.set(r.id,{...entry(r),char:input.value});else drafts.delete(r.id);input.classList.toggle('pending',drafts.has(r.id));actions()};add(input);
+  const input=document.createElement('input');input.className='inline-char';input.value=displayChar(drafts.get(r.id)?.char||'');input.setAttribute('aria-label','New character for '+r.name);input.classList.toggle('pending',drafts.has(r.id));input.onclick=e=>e.stopPropagation();input.onfocus=()=>{paletteTarget=input;if(selected?.id!==r.id)choose(r.id)};
+  input.oninput=()=>{const value=formatCorrection(input);if(value)drafts.set(r.id,{...entry(r),char:value});else drafts.delete(r.id);input.classList.toggle('pending',drafts.has(r.id));actions()};add(input);
   add(badge(r));add(text('span',r.uses));
   add(text('span',[r.bold===null?'Bold ?':r.bold?'Bold':'Normal',r.italic===null?'Italic ?':r.italic?'Italic':'Upright'].join(', '),'details'));
   add(text('span',r.font,'details'));tr.onclick=()=>choose(r.id);$('rows').append(tr);
@@ -249,12 +260,12 @@ async function paint(){
  try{const p=await api('previews',{ids:rows.map(r=>r.id).join(',')});if(stamp!==paintId)return;for(const tr of $('rows').children)drawInk(tr.ink,p[tr.dataset.id])}
  catch(e){msg('batchMessage',e.message,true)}
 }
-function filter(reset=true){
+function filter(reset=true,target=null){
  const q=$('search').value,exact=$('searchMode').value==='exact',status=$('filter').value;
  displayed=all.filter(r=>(!status||r.status===status)&&(!q||(exact?r.char===q:[r.char,r.name,r.font,r.id,r.status,statusLabel(r.status)].join(' ').toLowerCase().includes(q.toLowerCase()))));
  displayed.sort((a,b)=>(sort==='uses'?b.uses-a.uses:String((sort==='status'?statusLabel(a.status):a[sort])??'\uffff').localeCompare(String((sort==='status'?statusLabel(b.status):b[sort])??'\uffff')))||a.id.localeCompare(b.id));
- page=reset?0:Math.min(page,Math.max(0,Math.ceil(displayed.length/size)-1));
- $('count').textContent=displayed.length+' of '+all.length+' unique glyphs · '+all.filter(r=>r.char===null).length+' unidentified';paint();
+ page=target?Math.max(0,Math.floor(displayed.findIndex(r=>r.id===target)/size)):reset?0:Math.min(page,Math.max(0,Math.ceil(displayed.length/size)-1));
+ $('count').textContent=displayed.length+' of '+all.length+' unique glyphs · '+all.filter(r=>r.char===null).length+' unidentified';return paint();
 }
 async function loadDocuments(){
  if($('docSelect').options.length)return;
@@ -292,7 +303,7 @@ async function refresh(){
  if(selected)await choose(selected.id,false);
 }
 function clearGlyphSelection(){
- ++detailId;++contextId;selected=null;$('empty').hidden=false;$('editpanel').hidden=true;
+ paletteTarget=null;++detailId;++contextId;selected=null;$('empty').hidden=false;$('editpanel').hidden=true;
 }
 async function choose(id,showContext=true,focus=null){
  const stamp=++detailId;if(showContext)++contextId;try{
@@ -372,7 +383,14 @@ function editOccurrence(g){
  returnState={doc:$('docSelect').value,page:documentData.page.number,view:viewNumber,glyph:g.id,
   left:p.scrollLeft,top:p.scrollTop,windowX:window.scrollX,windowY:window.scrollY};
  mode(true);const focus={doc:documentData.document_id||returnState.doc,source:documentData.source,page:returnState.page,occurrence:g.id};
- refresh().then(()=>{if($('docSelect').value===returnState?.doc)choose(id,true,focus)}).catch(e=>msg('batchMessage',e.message,true));
+ refresh().then(async()=>{
+  if($('docSelect').value!==returnState?.doc||!byId.has(id))return;
+  // A document click must reveal the row even if a previous filter
+  // excluded it or the glyph lies on a later catalogue page.
+  $('search').value='';$('filter').value='';
+  await filter(false,id);await choose(id,true,focus);
+  [...$('rows').children].find(tr=>tr.dataset.id===id)?.scrollIntoView({block:'center',inline:'nearest'});
+ }).catch(e=>msg('batchMessage',e.message,true));
  window.scrollTo(0,0);
 }
 function selectOccurrence(g,scroll=false){
@@ -842,7 +860,7 @@ async function save(entries=null,undo=null){
  }catch(e){msg('batchMessage',e.message,true)}finally{busy=false;$('docSelect').disabled=false;actions()}
 }
 $('approveBatch').onclick=()=>save([...checked.values()].map(e=>drafts.get(e.id)||{...e,approve:true}));
-$('assignBatch').onclick=()=>save([...checked.values()].map(e=>({...e,char:$('assignChar').value})));
+$('assignBatch').onclick=()=>save([...checked.values()].map(e=>({...e,char:rawChar($('assignChar').value)})));
 $('styleBatch').onclick=()=>save([...checked.values()].map(e=>({...e,...style('batchBold','batchItalic')})));
 $('changeSelected').onclick=()=>save([...checked.keys()].filter(k=>drafts.has(k)).map(k=>drafts.get(k)));
 $('saveDrafts').onclick=()=>save([...drafts.values()]);
@@ -859,14 +877,14 @@ $('statusDialog').onclick=e=>{
  const dialog=$('statusDialog'),r=dialog.getBoundingClientRect();
  if(e.target===dialog&&(e.clientX<r.left||e.clientX>r.right||e.clientY<r.top||e.clientY>r.bottom))dialog.close();
 };
-$('assignChar').oninput=actions;
+$('assignChar').onfocus=()=>paletteTarget=$('assignChar');$('assignChar').oninput=()=>{formatCorrection($('assignChar'));actions()};
 for(const id of ['batchBold','batchItalic'])$(id).onchange=actions;
 // Unicode palettes include complete symbols, individual combining marks and
 // semantic multi-character ligatures. Click to copy for catalogue editing.
 const palettes={
  greek:[...'αβγδεζηθικλμνξοπρςστυφχψωϑϕϵϱϖϰ'],
  upper:[...'ΑΒΓΔΕΖΗΘΙΚΛΜΝΞΟΠΡΣΤΥΦΧΨΩ'],
- math:[...'±∓×÷·⋅∗∘√∛∜∂∇∆∫∬∭∮∑∏∞≈≃≅≡≠≤≥≪≫≺≻⊕⊗⊙∝∈∉∋⊂⊃⊆⊇∪∩∅ℕℤℚℝℂℓℏ℘ℵ𝒜𝒞𝓡ℛ∥‖|/\\()[]{}⌈⌉⌊⌋⟨⟩←→↔↑↓↦….,:;!?•°%‰−+*='],
+ math:[...'±∓×÷·⋅∗∘√∛∜∂∇∆∫∬∭∮∑∏∞≈≃≅≡≠≤≥≪≫≺≻⊕⊗⊙∝∈∉∋⊂⊃⊆⊇∪∩∅ℕℤℚℝℂℓℏ℘ℵ𝒜𝒞𝓡ℛ∥‖|/\\()[]{}⌈⌉⌊⌋⟨⟩←→⊣↔↑↓↦….,:;!?•°%‰−+*='],
  logic:[...'∀∃∄¬∧∨⊻⊼⊽⇒⇐⇔→↔⊢⊣⊨⊭⊥⊤∴∵≡≢'],
  quotes:['"',"'",...'‘’‚‛“”„‟‹›«»′″‴⁗`´ʼʹʺ'],
  accents:[...'̸̷̶̧̨̣̲̀́̂̃̄̆̇̈̊̌̋̅⃗⃑'],
@@ -879,6 +897,10 @@ function paletteTooltip(value,names={}){
 }
 let clipboardTimer,clipboardRequest=0;
 async function copyPalette(value,button){
+ // Insert into the last active correction field, or selected glyph's
+ // draft field, and copy only the actual Unicode value to the clipboard.
+ const target=paletteTarget?.isConnected?paletteTarget:[...$('rows').children].find(tr=>tr.dataset.id===selected?.id)?.querySelector('input.inline-char');
+ if(target){target.value=displayChar(value);target.dispatchEvent(new Event('input',{bubbles:true}));}
  const request=++clipboardRequest,notice=$('clipboardNotice');
  clearTimeout(clipboardTimer);notice.hidden=true;
  let copied=false;
@@ -903,7 +925,7 @@ for(const [id,values] of Object.entries(palettes)){
   if(id==='components')$(id).append(container);
   for(const c of group){
    const b=text('button',id==='accents'?'◌'+c:c);b.title=paletteTooltip(c);
-   b.onclick=()=>copyPalette(c,b);container.append(b);paletteButtons.push([b,c]);
+   b.onpointerdown=e=>e.preventDefault();b.onclick=()=>copyPalette(c,b);container.append(b);paletteButtons.push([b,c]);
   }
  }
 }

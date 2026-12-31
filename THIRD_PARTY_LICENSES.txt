@@ -312,3 +312,30 @@ https://github.com/PaddlePaddle/Paddle/blob/develop/LICENSE
 No upstream model weights or software distributions are bundled. Installation
 fetches the named packages separately; their transitive licences remain
 applicable. Camelot and PDFFigures-derived notices above remain applicable.
+
+Additional separately installed recognition and setup tools
+==========================================================
+Tesseract OCR engine and tessdata language files: Apache-2.0.
+https://github.com/tesseract-ocr/tesseract/blob/main/LICENSE
+https://github.com/tesseract-ocr/tessdata/blob/main/LICENSE
+
+Ollama runtime: MIT.
+https://github.com/ollama/ollama/blob/main/LICENSE
+GLM-OCR upstream model: MIT; upstream full OCR pipeline additionally
+identifies PP-DocLayoutV3 as Apache-2.0. DEX calls the locally installed model
+through the Ollama API, not that full OCR pipeline.
+https://huggingface.co/zai-org/GLM-OCR
+
+Optional ccache: GPL-3.0-or-later; separate OS executable, not bundled.
+https://ccache.dev/license.html
+
+DEX invokes these separately installed tools or APIs; no OCR binaries,
+language data, GLM-OCR weights, font files or ccache source are shipped in
+this DEX source archive. Existing attribution for copied Camelot-derived
+and PDFFigures-inspired code remains in force.
+
+Existing PDF runtime dependency: PyMuPDF/MuPDF is offered under AGPLv3
+or a commercial licence; the source archive does not redistribute that
+library. Check the applicable licence before distributing or offering a
+networked application that uses it. See the upstream licensing information:
+https://pymupdf.io/licensing

@@ -132,17 +132,21 @@ is yet fully validated.
 
 ### 2.1 Preparation and configuration
 
-Activate the established Python environment and install the packages in
-`requirements.txt` if needed. Use the local Ollama service for optional
-GLM-OCR. The pinned requirements are not a minimal dependency specification.
+From the application directory (whatever its name), run:
 
 ```bash
-cd ~/airesearch/doc_extractor
-source .math_venv/bin/activate
-./setup-layout
 ./dex check-tools
-ollama pull glm-ocr
 ```
+
+No virtual environment activation is needed. On Ubuntu, the launcher uses
+system Python for dependency checks and the checkout's `.math_venv/bin/python`
+for all six other commands. Layout inference uses its own interpreter.
+The checkout can be renamed without reinstalling packages: DEX invokes Python
+and pip directly, not activation scripts or installed console scripts, whose
+absolute paths may become stale. Relative configuration paths remain relative
+to the checkout; absolute user data paths are not rewritten. Normal recognition
+uses the local Ollama service for fallback GLM-OCR; fast mode skips OCR.
+The pinned requirements are not a minimal dependency specification.
 
 The one-time `setup-layout` command creates a separate `.layout_venv`
 and installs the pinned PaddleOCR 3.8.0 and PaddlePaddle 3.3.1 packages with
@@ -152,8 +156,7 @@ Internet access and sufficient disk space (the benchmark environment occupied
 approximately 2.2 GiB before model weights). No model training is performed.
 Weights are stored in `.models/V4`. On rerun, checksum-verified files in
 the old `models/V4` directory are moved into the hidden directory without
-downloading them. An existing `.layout-venv` is reused in place rather than
-renamed (virtual environments can contain absolute paths). Packages already
+downloading them. An existing `.layout-venv` is reused via its interpreter. Packages already
 at the pinned versions need not be reinstalled. The detector can read an
 existing complete legacy model directory before migration. The default
 paths and the original maths environment begin with a dot so ordinary
@@ -176,6 +179,18 @@ Keep your installed dex.conf, with these three required keys:
 }
 ```
 
+The checker prints one table with five categories: required operating-system
+tools, optional OS tools (ccache only), .math_venv, .layout_venv and
+Ollama with its model ID. A star marks unavailable or incompatible rows.
+Each pinned V4 component is verified by SHA-256. If there are repairable
+missing items, one confirmation offers the required and optional repairs.
+On Ubuntu this uses apt for OS components, the relevant virtual environment
+for pip packages, the shared setup-layout specification for V4 and Ollama
+pull for glm-ocr. The old optional CuPy and pix2tex probes are reported as
+legacy; current DEX does not invoke or automatically install them. It does
+not install packages automatically on a negative answer or on a read-only
+inventory. A running Ollama service is required for a successful model pull.
+
 The former WSL key is obsolete and ignored for compatibility. The font
 importer detects native Linux, WSL (including WSL2) and native Windows.
 Configuration paths are relative to dex.conf;
@@ -189,7 +204,7 @@ are migrated automatically; retain your original configuration.
 
 | Command | Purpose |
 | --- | --- |
-| check-tools | Inspect the environment. |
+| check-tools | Inventory all supported toolchain environments, versions and model files; optionally repair missing dependencies after one confirmation. |
 | glyph-reference | Import reference fonts. |
 | run | Reuse or generate a manifest, extract physical data, recognise glyphs, parse documents. |
 | page-layout | Reparse existing physical JSON and apply saved corrections, without OCR. |
@@ -205,11 +220,14 @@ are migrated automatically; retain your original configuration.
 | -d DOCUMENT | Select exactly one document; review only. |
 | -s FONT_SOURCE | Reference-font source: linux, windows, all, or a directory. Default: detected OS. |
 | -j WORKERS | Positive worker count for run/glyph-reference, default available logical CPUs. |
-| -f, --fast | Run only: skip OCR and preserve all other processing. |
+| -f, --fast | Run only: equivalent to `-x to`. |
+| -x METHODS | Run only: disable dictionary (`d`), Tesseract (`t`), GLM-OCR (`o`), or any combination. |
+
+By default all three methods are enabled. Native PDF recognition and manual corrections remain enabled. `-x d` prevents persistent dictionary access and updates; excluded automatic labels are not reused. Options can be combined, e.g. `-x dto`, or repeated.
 
 The standalone manifest and unimplemented glyph-audit commands have been
 removed; internal manifest handling remains. The unused language option
-has been removed. Tesseract benchmarking is a separate task.
+has been removed. The optional dex.conf key `ocr_languages` selects Tesseract languages (default `eng`, for example `eng+tur`).
 
 ### 2.3 Typical operations
 
@@ -229,6 +247,10 @@ ambiguous selection is an error. Single or double shell quotes work for
 filenames containing spaces. With -d, only the selected document is indexed
 and available in both review modes. Without -d, all available document paths
 are listed without indexing; select a document to index it.
+
+To choose OCR languages, add `"ocr_languages": "eng+tur"` to dex.conf,
+preserving the existing fields and valid JSON commas. check-tools verifies
+the requested Tesseract trained data. The default is English.
 
 Run ./dex glyph-reference without -s to import installed Linux fonts on
 native Linux, Linux plus accessible Windows fonts under WSL, or Windows
@@ -387,7 +409,10 @@ rather than editing a different line. Raw JSON and exported RAG are available.
 | dex, dex.conf | CLI, version, configuration and preferences. |
 | grammar.md | Human documentation of hard-coded grammar. |
 | src/params.json | Central relative geometry, operator and bracket definitions. |
-| src/cli-check-tools.py | Environment checks. |
+| src/cli-check-tools.py | Categorised environment checks, one-confirmation repair. |
+| src/toolchain.py | Shared package/model versions, checksums and setup instructions. |
+| src/layout_entities.py | Pre-profile same-entity proposal reconciliation and native graphic membership. |
+| src/glyph_recognition.py | Indexed exact reference-outline and targeted Tesseract recognition. |
 | src/cli-manifest.py | Internal manifest reuse, validation and inventory. |
 | src/cli-glyph-reference.py | OS-aware reference-font inventory. |
 | setup-layout, src/layout_detector.py | Install pinned V4 and isolated layout inference; persist displayed-page boxes. |
@@ -780,7 +805,7 @@ Additional fields on native glyph trace records include:
 | `font_xref` | Unique font-resource ID, or null |
 | `unicode_candidate` | MuPDF's decoded candidate represented as a Unicode character, where valid |
 | `unicode` | Retained Unicode identity, or null when not established |
-| `unicode_source` | From document, From geometry, GLM-OCR, Unidentified or Human verified |
+| `unicode_source` | From document, From geometry, Reference outline, Tesseract, GLM-OCR, Unidentified or Human verified |
 | `unicode_evidence` | Explanation of the evidence or the remaining uncertainty |
 | `association` | matched, ambiguous or unmatched |
 | `visual_id` | ID of the matched graphical-use scene node, or null |
@@ -2052,3 +2077,84 @@ The reviewer displays raw JSON, physical properties and recognition
 evidence in Arial/Helvetica/sans-serif. During selected-document indexing,
 the full sticky toolbar becomes a yellow status bar with large bold text;
 the existing controls return when the indexing request completes.
+
+
+### 3.31 Entity reconciliation, reference OCR and toolchain inventory
+
+The new physical extraction sequence is native PDF extraction → V4 raw proposals
+→ same-entity reconciliation → line and paragraph profiling → catalogue and
+automatic glyph labelling → recursive grammatical parsing. The original
+scene, glyphs, graphics, IDs and raw detector rectangles are preserved.
+
+- `raw_layout_proposals` retains the original V4 outputs.
+- `layout_proposals` contains reconciled rectangles with
+  `source_proposal_indices`; formula and figure proposals also carry
+  `native_ids`. Containment and partial overlap supported by shared native
+  ink are used only within a compatible class. A table is not merged with a
+  figure merely because their rectangles intersect.
+- An uneven composite figure can have one short panel that ends too far
+  above the shared caption to pass the ordinary caption-gap test. Before
+  physical profiles are generated, a short unanchored image/chart panel
+  may inherit the caption of a close, vertically overlapping, native-ink
+  supported neighbour if the external caption spans both panels. Distinct
+  captions, ambiguity and intervening text or table evidence prevent joining.
+  The envelope includes supported native graphics missed by V4, including
+  an enclosed legend, edge strokes and nearby detected visual labels.
+  `panel_max_horizontal_gap` and `panel_caption_span` in `params.json`
+  control the maximum horizontal gap relative to page width and the minimum
+  fraction of the combined width spanned by the caption.
+- `native_figure_entities` records physical graphic constituents, including
+  contained rasters, a uniquely supported enclosing vector panel and the
+  reconciled composite figure. No overlapping physical objects are deleted.
+  Raw coordinates remain available for diagnosis. Both the single
+  reconciled figure proposal and its native membership are written into
+  physical.json before grammatical recognition. The parser's existing
+  containment safeguard is retained for legacy physical files.
+  To apply physical reconciliation to a previously extracted PDF, rerun
+  `dex run` (or `dex run -f` to skip OCR); `page-layout` alone reads the
+  old physical.json and does not rescan its geometry.
+- A single display-formula proposal can own disjoint numerator, denominator,
+  operator and script line bands. The associated native glyphs enter a common
+  row scope before paragraph assembly. Text outside the detected envelope
+  remains separate. Formula recognition is V4-guided, without the old
+  independent heuristic fallback. Existing recursive MathML structure
+  recognition is retained.
+- Caption-class V4 boxes can anchor a caption even if the font mapping
+  prevents the text prefix from being read. Caption ownership is confined to
+  its visual envelope and to the current sibling scope. Native figure
+  geometry and Camelot-derived table logic remain.
+
+The reference font inventory is augmented by two derived SQLite tables,
+`reference_outline_index` and `reference_outline_faces`. Only missing faces
+are indexed; original font and outline records remain intact. A matching
+digest is not sufficient: full canonical command streams must agree. When
+an embedded font program has the exact imported fingerprint, the native
+glyph ID and actual outline provide stronger evidence; a conflicting mapping
+is left unknown. Unhinted embedded TrueType/OpenType outlines are preferred
+over raster or renderer-rounded outlines. Unsupported or ambiguous artwork
+is not labelled by the dictionary. Explicit manual corrections take
+precedence, and the original physical Unicode candidate is retained.
+
+For unresolved visible glyphs in V4-supported ordinary text, Tesseract
+recognises the surrounding line and locates the character using aligned
+boxes. The isolated glyph result must agree and meet the configured
+confidence gate before DEX assigns the Tesseract status. Maths does not
+receive this prose treatment. Local GLM-OCR remains the targeted fallback;
+unresolved glyphs remain available for review. Fast mode skips Tesseract and
+GLM-OCR but allows exact reference matching. Run glyph-reference to populate
+the local dictionary before extraction.
+
+Clicking a reviewable glyph in Document Review selects the exact catalogue
+identity, resets a filter that would hide it, changes the catalogue page,
+and scrolls the selected row into view. Clicking a palette button copies
+the actual Unicode and can populate the focused correction field or
+selected glyph draft. A combining mark is displayed with a dotted circle
+in the correction field and current-character cell; only the mark is saved.
+The mathematical palette includes left tack (U+22A3). The reviewer still
+uses one correction journal and the existing batch and undo mechanisms.
+
+The release is a measured integration improvement, not proof of complete
+recognition. Use the separate six-paper benchmark evidence and test report
+for the actual results, reference-level misses, exercise limits and
+reproduction commands. The document-specific benchmark labels exist only
+in tests, never in production.

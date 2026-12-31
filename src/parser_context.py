@@ -54,6 +54,10 @@ class ParserContext:
             info['layout_proposals']=[dict(q,bbox=[max(left,b[0])-left,b[1],min(right,b[2])-left,b[3]])
                 for q in self.page['layout_proposals'] for b in [q['bbox']]
                 if left<=(b[0]+b[2])/2<right]
+        if 'native_figure_entities' in self.page:
+            ids={g['id'] for g in objects}
+            info['native_figure_entities']=[dict(q,bbox=[max(left,q['bbox'][0])-left,q['bbox'][1],min(right,q['bbox'][2])-left,q['bbox'][3]],native_ids=[k for k in q['native_ids'] if k in ids])
+                 for q in self.page['native_figure_entities'] if ids.intersection(q['native_ids'])]
         return ParserContext(info,self.params,objects)
 
     def available(self, kind=None):

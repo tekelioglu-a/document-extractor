@@ -1,4 +1,4 @@
-#!/usr/bin/env python3
+#!/usr/bin/python3 -I
 """Document extractor command-line interface."""
 
 import argparse
@@ -8,7 +8,7 @@ from importlib import import_module
 import os
 import sys
 
-VERSION = "0.3.0"
+VERSION = "0.3.2"
 COMMANDS = (
     "check-tools", "glyph-reference", "run",
     "review", "refresh", "page-layout", "rag",
@@ -26,6 +26,8 @@ def main():
     parser.add_argument("-s", metavar="FONT_SOURCE", help="glyph-reference source: linux, windows, all or font directory (default: detected OS)")
     parser.add_argument("-j", type=int, metavar="WORKERS", help="workers for run or glyph-reference (default: all logical CPUs)")
     parser.add_argument("-f", "--fast", action="store_true", help="skip OCR during run; preserve all other processing")
+    parser.add_argument("-x", metavar="METHODS", action="append", default=[],
+                        help="disable glyph recognition methods: d=dictionary, t=Tesseract, o=GLM-OCR (combine letters)")
     args = parser.parse_args()
     if args.d is not None and args.command != "review":
         parser.error("-d is only valid with review")
@@ -38,34 +40,54 @@ def main():
     if args.fast and args.command != "run":
         parser.error("-f/--fast is only valid with run")
 
+    if args.x and args.command != "run":
+        parser.error("-x is only valid with run")
+    if any(not methods or set(methods) - set("dto") for methods in args.x):
+        parser.error("-x accepts only d (dictionary), t (Tesseract) and o (GLM-OCR)")
+    disabled = set("".join(args.x))
+    if args.fast:
+        disabled.update("to")
+
+    # Select the checkout's own interpreter before importing application code.
+    root = Path(__file__).resolve().parent
+    sys.path.insert(0, str(root / "src"))
+    from toolchain import MATH_PYTHON, SYSTEM_PYTHON
+    python = SYSTEM_PYTHON if args.command == "check-tools" else MATH_PYTHON
+    if Path(sys.prefix).resolve() != python.parent.parent.resolve():
+        if not python.is_file() or Path(sys.executable).absolute() == python:
+            parser.error("Local Python environment missing or invalid; run ./dex check-tools")
+        os.execv(str(python), [str(python), "-E", "-s", str(root / "dex"), *sys.argv[1:]])
+
     # Print the version before dispatching any command.
     print("Document Extractor Version " + VERSION, flush=True)
-    if args.fast:
+    if {"t", "o"} <= disabled:
         print("DEX: Fast mode enabled. OCR will be skipped.", flush=True)
     # Resolve configuration once, relative to the configuration file itself.
-    root = Path(__file__).resolve().parent
     try:
         config = json.loads((root / "dex.conf").read_text(encoding="utf-8"))
         keys = {"glyph_directory", "default_input", "default_output"}
-        if not isinstance(config, dict) or not keys <= set(config) or set(config) - (keys | {"WSL", "reviewer"}):
+        if not isinstance(config, dict) or not keys <= set(config) or set(config) - (keys | {"WSL", "reviewer", "ocr_languages"}):
             raise ValueError("dex.conf must contain glyph_directory, default_input and default_output")
         for key in keys:
             if not isinstance(config[key], str) or not config[key].strip():
                 raise ValueError(f"dex.conf: {key} must be a nonempty path string")
             config[key] = str((root / Path(config[key]).expanduser()).resolve())
+        import re
+        languages=config.get("ocr_languages","eng")
+        if not isinstance(languages,str) or not re.fullmatch(r"[a-zA-Z0-9_]+(?:\+[a-zA-Z0-9_]+)*",languages):
+            raise ValueError("ocr_languages must be Tesseract language codes joined with +")
     except (OSError, ValueError, RuntimeError) as error:
         parser.error(str(error))
     # Explicit command-line paths retain their usual working-directory semantics.
     args.i = args.i if args.i is not None else config["default_input"]
     args.o = args.o if args.o is not None else config["default_output"]
     # Resolve imports and available workers once for every command.
-    sys.path.insert(0, str(root / "src"))
     available = len(os.sched_getaffinity(0)) if hasattr(os, "sched_getaffinity") else os.cpu_count() or 1
     workers = args.j or available
     directory = config["glyph_directory"]
     try:
         if args.command == "check-tools":
-            return import_module("cli-check-tools").check_tools(available)
+            return import_module("cli-check-tools").check_tools(available,languages)
         if args.command == "glyph-reference":
             return import_module("cli-glyph-reference").glyph_reference(directory, args.s or "all", workers)
         if args.command == "review":
@@ -79,7 +101,7 @@ def main():
         if args.command == "run":
             source = Path(args.i)
             tree = import_module("cli-manifest").manifest(source.parent if source.is_file() else source)
-            return import_module("pdf2json").extract(source, args.o, tree, directory, workers, fast=args.fast)
+            return import_module("pdf2json").extract(source, args.o, tree, directory, workers, languages=languages, disabled=disabled)
     except (OSError, ValueError, KeyError, TypeError) as error:
         parser.error(str(error))
     print(args.command.replace("-", "_"))

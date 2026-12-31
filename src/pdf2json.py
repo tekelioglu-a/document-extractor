@@ -287,7 +287,10 @@ def page_data(task):
         layout=import_module('parser')
         params=evidence[0] if evidence else layout.load_parameters()
         if evidence:
+            from layout_entities import consolidate
+            result['raw_layout_proposals']=evidence[1]
             result['layout_proposals']=evidence[1]
+            result['layout_proposals'],result['native_figure_entities']=consolidate(result,params)
         result['paragraph_profiles']=layout.physical_paragraph_profiles(result,params)
         return result
 
@@ -430,19 +433,36 @@ def read_page(document, offset):
     return page
 
 
-def extract(source, output, manifest, glyph_directory, workers, fast=False):
+def prepare_glyph_recognition(glyph_directory, disabled):
+    """Do not even open the persistent dictionary or initialise disabled OCR."""
+    database = None
+    if 'd' not in disabled:
+        database = catalogue.database_path(glyph_directory, create=True)
+        catalogue.prepare_reference(database)
+    ocr = catalogue.LocalOCR() if 'o' not in disabled else None
+    return database, ocr
+
+
+def recognise_glyphs(db, document, path, database, ocr, languages, disabled):
+    if database is not None:
+        from glyph_recognition import reference_recognition
+        reference_recognition(catalogue,db,document,database)
+    if 't' not in disabled or ocr is not None:
+        catalogue.recognise_document(db,document,path,ocr,languages,tesseract='t' not in disabled)
+
+
+def extract(source, output, manifest, glyph_directory, workers, fast=False, languages='eng', disabled=()):
     """Process manifest-owned PDFs, with page-level parallelism and direct output."""
     source, output = Path(source).resolve(), Path(output).resolve()
     root = source if source.is_dir() else source.parent
     if output == root or root in output.parents:
         raise ValueError('Output must be outside the source directory')
-    database = catalogue.database_path(glyph_directory, create=True)
-    catalogue.prepare_reference(database)
+    disabled = set(disabled) | (set('to') if fast else set())
+    database, ocr = prepare_glyph_recognition(glyph_directory, disabled)
     layout = import_module('parser')
     params = layout.load_parameters()
     params['_require_v4']=True
     failures = 0
-    ocr = None if fast else catalogue.LocalOCR()
     refresh = import_module('cli-refresh')
     with ProcessPoolExecutor(max_workers=workers) as pool:
         for record in manifest['documents']:
@@ -479,12 +499,11 @@ def extract(source, output, manifest, glyph_directory, workers, fast=False):
                         def pages():
                             yield from pool.map(page_data, ((str(path), i, params, boxes) for i,boxes in enumerate(proposals)))
                         offsets = write_document(target, data, pages(), encode)
-                        catalogue.catalogue_document(db, target.resolve(), offsets)
+                        catalogue.catalogue_document(db, target.resolve(), offsets, disabled=disabled)
                         document = db.execute('SELECT * FROM glyph_documents WHERE path=?',
                                             (str(target.resolve()),)).fetchone()
                         try:
-                            if ocr is not None:
-                                catalogue.recognise_document(db, document, path, ocr)
+                            recognise_glyphs(db,document,path,database,ocr,languages,disabled)
                         finally:
                             refresh.apply_document(db, document, params)
                         document = db.execute('SELECT * FROM glyph_documents WHERE id=?',

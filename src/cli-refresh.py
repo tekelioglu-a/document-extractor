@@ -37,7 +37,7 @@ def apply_document(db, document, params=None):
             FROM glyph_occurrences o
             JOIN document_glyphs g ON g.id = o.glyph
             JOIN glyph_document_labels l ON l.doc=o.doc AND l.glyph=o.glyph
-            WHERE o.doc = ? AND l.status IN ('GLM-OCR','From geometry')
+            WHERE o.doc = ? AND l.status IN ('GLM-OCR','From geometry','Reference outline','Tesseract')
         ''', (document['id'],))
         decisions = {(r['page'], r['occurrence']): r for r in rows}
         if not decisions:
