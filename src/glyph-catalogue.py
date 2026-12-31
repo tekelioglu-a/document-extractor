@@ -222,11 +222,12 @@ def catalogue_document(db, path, offsets=None):
                   (str(path), stat.st_size, stat.st_mtime_ns)).fetchone():
         return False
     reader = import_module('pdf2json')
-    data, offsets = reader.physical_header(path, offsets)
+    scene_hashes=[]
+    data, offsets = reader.physical_header(path, offsets, lambda p: scene_hashes.append(digest(p['scene'])))
     pages=lambda: (reader.read_page(dict(path=str(path),size=stat.st_size,stamp=stat.st_mtime_ns),o) for o in offsets)
     if data.get('format') != 'dex-physical':
         raise ValueError(f'{path}: run the glyph-association release of dex first')
-    content = digest([data['source'], [digest(p['scene']) for p in pages()]])
+    content = digest([data['source'], scene_hashes or [digest(p['scene']) for p in pages()]])
     # The content identity scopes opaque glyphs; a registration identifies a particular output.
     doc = digest([content, str(path)])
     fonts = data.get('fonts', {})
@@ -457,6 +458,8 @@ def occurrence_overrides(db,document,changes):
 
 
 def apply_overrides(page,changes):
+    if changes:
+        page['_profiles_invalid']=True
     for g in page['glyphs']:
         change=changes.get(g['id'])
         if not change:

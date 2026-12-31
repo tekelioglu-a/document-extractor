@@ -50,6 +50,10 @@ class ParserContext:
                 q['origin']=[q['origin'][0]-left,q['origin'][1]]
             objects.append(q)
         info=dict(number=number,width=right-left,height=self.page['height'])
+        if 'layout_proposals' in self.page:
+            info['layout_proposals']=[dict(q,bbox=[max(left,b[0])-left,b[1],min(right,b[2])-left,b[3]])
+                for q in self.page['layout_proposals'] for b in [q['bbox']]
+                if left<=(b[0]+b[2])/2<right]
         return ParserContext(info,self.params,objects)
 
     def available(self, kind=None):

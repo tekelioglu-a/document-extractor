@@ -1,10 +1,23 @@
 {
+    "layout_detector": {
+        "caption_min_page_width": 0.075,
+        "caption_max_internal_overlap": 0.45,
+        "caption_above_tolerance": 0.012,
+        "caption_max_gap": 0.105,
+        "panel_overlap": 0.30,
+        "caption_horizontal_overlap": 0.30,
+        "figure_min_page_area": 0.006,
+        "figure_max_page_area": 0.65,
+        "table_formula_veto_coverage": 0.65,
+        "native_graphic_coverage": 0.50
+    },
     "paragraph": {
         "minimum_relative_font_size_difference": 0.02,
         "heading_prominent_size_difference": 0.15
     },
     "scripts": {
-        "minimum_relative_baseline_displacement": 0.02
+        "minimum_relative_baseline_displacement": 0.02,
+        "maximum_relative_size_increase": 0.05
     },
     "table": {
         "relative_alignment_tolerance": 0.02
@@ -38,6 +51,7 @@
         "word_baseline_tolerance": 0.25,
         "script_join_horizontal_em": 1.2,
         "operator_limit_shift_em": 2.0,
+        "math_axis_offset_em": 0.25,
         "fraction_bar_height_em": 0.08,
         "fraction_min_width_em": 0.4,
         "fraction_margin_em": 0.2,

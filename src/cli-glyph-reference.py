@@ -13,6 +13,8 @@ Previously imported faces are skipped. The final report is read-only.
 from importlib import import_module
 import hashlib
 import logging
+import os
+import platform
 from concurrent.futures import ProcessPoolExecutor, wait, FIRST_COMPLETED
 import sqlite3
 import subprocess
@@ -24,21 +26,42 @@ from fontTools.pens.transformPen import TransformPen
 from fontTools.pens.svgPathPen import SVGPathPen
 
 
-def discover(source, wsl):
-    """Return unique (absolute path, face index) pairs for the selected source."""
+def font_sources():
+    """Detect native Linux, WSL (including WSL2) and native Windows."""
+    system = platform.system()
+    if system == 'Windows':
+        return False, Path(os.environ.get('WINDIR', r'C:\Windows')) / 'Fonts'
+    if system == 'Linux':
+        if 'microsoft' in platform.release().lower() or 'wsl' in platform.release().lower():
+            try:
+                root = subprocess.check_output(['wslpath', '-u', r'C:\Windows\Fonts'], text=True).strip()
+            except (OSError, subprocess.SubprocessError):
+                root = '/mnt/c/Windows/Fonts'
+            return True, Path(root)
+        return True, None
+    return False, None
+
+
+def discover(source):
+    """Return unique installed font faces, or faces in an explicit directory."""
+    linux, windows = font_sources()
     faces = set()
-    if source in ('linux', 'all'):
-        # Fontconfig supplies installed faces, including collection indices.
+    if source == 'linux' and not linux:
+        raise ValueError('Linux font source requires Linux or WSL')
+    if source == 'windows' and windows is None:
+        raise ValueError('Windows font source requires Windows or WSL; specify a font directory instead')
+    if linux and source in ('linux', 'all'):
         listing = subprocess.check_output(['fc-list', '-f', '%{file}\t%{index}\n'], text=True)
         for line in listing.splitlines():
             path, index = line.rsplit('\t', 1)
             faces.add((str(Path(path).resolve()), int(index)))
-    if source == 'windows' and not wsl:
-        raise ValueError('Windows font source requires WSL=Y')
-    if source not in ('linux', 'all') or (source == 'all' and wsl):
-        root = Path('/mnt/c/Windows/Fonts' if source in ('windows', 'all') else source).expanduser()
-        if not root.is_dir():
+    root = windows if source in ('all', 'windows') else None if source == 'linux' else Path(source).expanduser()
+    if root is not None and not root.is_dir():
+        if source != 'all':
             raise ValueError(f'Font directory does not exist: {root}')
+        print(f'WARNING: Windows font directory unavailable: {root}', file=sys.stderr)
+        root = None
+    if root is not None:
         # Enumerate all faces of collections, not just their first font.
         for path in sorted(root.rglob('*')):
             if not path.is_file() or path.suffix.lower() not in ('.ttf', '.otf', '.ttc', '.otc', '.pfb', '.pfa'):
@@ -142,10 +165,10 @@ def parallel_faces(tasks, workers):
                     pending.add(pool.submit(process_face, task))
 
 
-def glyph_reference(directory, source, wsl, workers):
+def glyph_reference(directory, source, workers):
     """Import selected faces into directory and print their inventory; return status."""
     try:
-        faces = discover(source, wsl)
+        faces = discover(source)
         catalogue = import_module('glyph-catalogue')
         database = catalogue.database_path(directory, create=True)
         catalogue.prepare_reference(database)

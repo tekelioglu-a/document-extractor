@@ -298,3 +298,17 @@ SOFTWARE.
 Academic reference: Anssi Nurminen, Algorithmic Extraction of Data in Tables
 in PDF Documents, Tampere University of Technology, April 2013, ch. 4.3-4.5.
 https://trepo.tuni.fi/bitstream/handle/123456789/21520/Nurminen.pdf?sequence=3
+
+
+PP-DocLayoutV4 integration
+=====================================
+PP-DocLayoutV4 model: Apache-2.0 as declared by its upstream repository.
+https://huggingface.co/PaddlePaddle/PP-DocLayoutV4
+Pinned model revision: d77d29861881a39d6ca2585a586c34d8e0caffb1
+PaddleOCR software: Apache-2.0.
+https://github.com/PaddlePaddle/PaddleOCR/blob/main/LICENSE
+PaddlePaddle software: Apache-2.0.
+https://github.com/PaddlePaddle/Paddle/blob/develop/LICENSE
+No upstream model weights or software distributions are bundled. Installation
+fetches the named packages separately; their transitive licences remain
+applicable. Camelot and PDFFigures-derived notices above remain applicable.

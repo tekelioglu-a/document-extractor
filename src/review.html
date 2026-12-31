@@ -5,7 +5,13 @@
 <title>DEX review</title>
 <style>
 :root{font:14px Arial,sans-serif;color:#162437;background:#f5f7fa}
-body{margin:0}header{position:sticky;top:0;z-index:20;display:flex;align-items:center;gap:12px;flex-wrap:wrap;padding:5px 12px;background:white;border-bottom:1px solid #cbd5e1}header .toolbar{margin:0}#docControls{display:flex;gap:8px;align-items:center;flex-wrap:wrap}#docSelect{max-width:26vw}#docZoom{width:100px;padding:0}
+body{margin:0}header{position:sticky;top:0;z-index:20;display:flex;align-items:center;gap:12px;flex-wrap:wrap;padding:5px 12px;background:white;border-bottom:1px solid #cbd5e1}header .toolbar{margin:0}header>nav{flex:1;min-width:0}#docControls{display:flex;flex:1 1 350px;min-width:0;gap:8px;align-items:center;flex-wrap:wrap}
+#docNavigation{display:flex;gap:8px;align-items:center;flex-wrap:wrap;min-width:0;max-width:100%}
+.docGroup{display:flex;gap:8px;align-items:center;min-width:0;max-width:100%;white-space:nowrap}
+#docSelect{max-width:26vw}
+#documentMode>section:first-child{height:calc(100dvh - var(--review-header-height,54px) - 16px);min-height:180px;box-sizing:border-box;display:flex;flex-direction:column}
+#paperView{display:grid;grid-template-columns:auto minmax(0,1fr);grid-template-rows:minmax(0,1fr);gap:6px;flex:1;min-height:0;align-items:stretch}
+#docZoom{writing-mode:vertical-lr;direction:rtl;width:20px;height:100%;min-height:0;box-sizing:border-box;padding:0;margin:0}
 h1{font-size:20px;margin:0}h2{font-size:18px;margin:12px 0}
 main{display:grid;grid-template-columns:minmax(0,1.18fr) minmax(0,1fr);gap:20px;padding:20px;align-items:start}
 .panel{background:white;border:1px solid #d5dce5;border-radius:8px;padding:16px;min-width:0}
@@ -20,16 +26,23 @@ tbody tr{cursor:pointer}tbody tr:hover,tbody tr.selected{background:#e3effa}
 td.big{font-size:20px}td.unicode-name{min-width:7em;font-size:12px;overflow-wrap:anywhere}
 .badge{font-size:12px;border-radius:4px;background:#e9edf3;padding:4px;display:inline-block}
 .unknown{background:#ffe7b9;color:#7b4910}.human{background:#d5f0df;color:#16562e}
-.glyphhead{display:flex;gap:15px;align-items:center}#mask{width:104px;height:104px;flex-shrink:0;border:1px solid #d8dfe8}
-#current{font-size:38px}#char{font-size:25px;width:90px;text-align:center}
+/* Keep the sample pane visible while either catalogue or palettes scroll.
+   The measured header height accommodates wrapped toolbar rows. */
+#glyphSide{position:sticky;top:calc(var(--review-header-height,54px) + 8px);height:calc(100dvh - var(--review-header-height,54px) - 16px);box-sizing:border-box;display:flex;flex-direction:column}
+#glyphSide:has(#editpanel[hidden]){height:auto}
+#editpanel{display:grid;grid-template-rows:minmax(0,2fr) minmax(0,1fr);min-height:0;flex:1}
+#glyphUsage{min-height:0;overflow:auto;border-bottom:1px solid #d5dce5;padding-bottom:8px}
+#glyphPalettes{min-height:0;overflow:auto;padding-top:10px}
+#glyphPalettes>label{color:#b00000;font-weight:bold}
 .palette{display:flex;flex-wrap:wrap;gap:4px;margin:6px 0 10px}.palette button{min-width:32px;padding:6px;font-size:19px}
+#components{gap:12px 16px}.componentGroup{display:flex;flex-wrap:wrap;gap:4px;max-width:100%}
 #clipboardNotice{position:fixed;z-index:30;pointer-events:none;background:#ffeb78;color:#352900;padding:3px 5px;border-radius:3px;font-size:12px;white-space:nowrap}
 .ink{width:36px;height:36px;display:flex;align-items:center;justify-content:center;color:#526176;background:white}
 .ink svg{display:block;width:100%;height:100%;overflow:hidden}
 .inline-char{width:4em;min-width:3em;padding:5px;font-size:17px}.pending{border:2px solid #175eaa;background:#eef6ff}
 .muted,small{color:#526176}.details{font-size:12px;color:#526176;overflow-wrap:anywhere}
-#message,#batchMessage{overflow-wrap:anywhere;color:#16562e;font-weight:bold}.error{color:#a32424!important}
-#glyphRefreshReminder,#batchRefreshReminder{color:#a32424;font-weight:bold}.context{border:1px solid #d5dce5;min-height:40px}
+#batchMessage{overflow-wrap:anywhere;color:#16562e;font-weight:bold}.error{color:#a32424!important}
+#batchRefreshReminder{color:#a32424;font-weight:bold}.context{border:1px solid #d5dce5;min-height:40px}
 .context svg{display:block;width:100%;max-height:720px}.occ{max-height:250px;overflow:auto}.occ button{margin:3px;font-size:13px}
 details{margin:10px 0}pre{white-space:pre-wrap;overflow-wrap:anywhere}#assignChar{width:6em;font-size:18px}
 #documentMode{--left:61%;grid-template-columns:minmax(0,var(--left)) 8px minmax(0,1fr)}
@@ -58,11 +71,12 @@ details{margin:10px 0}pre{white-space:pre-wrap;overflow-wrap:anywhere}#assignCha
 #lineMessage{margin:3px 0;overflow-wrap:anywhere}
 #ragTree .jsonActive{background:#e3effa}#ragTree pre{font:13px/1.45 monospace;margin:0}
 #docInfo{max-height:30vh;overflow:auto}#layoutMenu{margin-bottom:8px}#layoutOptions{right:0;left:auto!important}
-#paper{overflow:auto;background:#dce1e7;padding:12px;max-height:80vh}#paper svg{display:block;background:white;margin:auto;overflow:hidden}
-#pageIndex{max-height:150px;overflow:auto;display:grid;grid-template-columns:repeat(auto-fill,minmax(64px,1fr));gap:5px}
+#paper{overflow:auto;background:#dce1e7;padding:12px;min-height:0}#paper svg{display:block;background:white;margin:auto;overflow:hidden}
+#pageIndex{position:absolute;top:100%;left:12px;right:12px;background:white;border:1px solid #a7b5c6;padding:8px;box-shadow:0 5px 18px #0002;max-height:150px;overflow:auto;display:grid;grid-template-columns:repeat(auto-fill,minmax(64px,1fr));gap:5px}
 #documentMode{gap:5px;padding:8px}#documentMode .panel{padding:8px}
 #documentMode .toolbar{margin:3px 0;gap:10px}
-.navline{flex-wrap:nowrap;white-space:nowrap;overflow-x:auto}
+.navline{flex-wrap:nowrap;white-space:nowrap;overflow-x:auto}#indexNotice{color:#704d00;background:#fff1ba;padding:4px 7px;border-radius:4px}
+.toolbar-separator{width:3px;height:26px;background:#606060;margin:0 8px;flex-shrink:0}
 .navline a{color:#175eaa}.navline a[aria-disabled=true]{color:#737373;text-decoration:none;cursor:default}
 #docError:empty{display:none}#docError{margin:3px 0}#docPage{padding:3px}
 #docStats{margin:4px 0;font-size:12px}
@@ -82,17 +96,16 @@ details{margin:10px 0}pre{white-space:pre-wrap;overflow-wrap:anywhere}#assignCha
 </style>
 </head>
 <body>
-<header><h1>DEX</h1><nav class="toolbar"><button id="glyphModeButton" class="primary">Glyph Review</button><button id="documentModeButton">Document Review</button><select id="docSelect" aria-label="Document"></select><div id="docControls" hidden>
-<label>Zoom <input type="range" min="25" max="250" value="100" id="docZoom"></label>
-<label><input type="checkbox" id="docBoxes">Glyph boxes</label>
-<label><input type="checkbox" id="originalOutlines">Original PDF</label><label><input type="checkbox" id="docLinks">Hyperlinks</label></div><button id="returnDocument" hidden>Return to document</button></nav></header>
+<header><h1>DEX</h1><select id="docSelect" aria-label="Document"></select><nav class="toolbar"><button id="glyphModeButton" class="primary">Glyph Review</button><button id="documentModeButton">Document Review</button><label id="originalControl" hidden><input type="checkbox" id="originalOutlines">Original PDF</label>
+<span id="indexNotice" role="status" hidden>Please wait. Indexing the selected document…</span><button id="returnDocument" hidden>Return to document</button><div id="docControls" hidden>
+<div id="docNavigation"><div class="docGroup"><span class="toolbar-separator" aria-hidden="true"></span><div class="toolbar navline"><label>Pages: <select id="docPage"></select></label>
+<a href="#" id="docIndex">Page Index</a><a href="#" id="docPrev">Previous Page</a><a href="#" id="docNext">Next Page</a></div></div>
+<div class="docGroup"><span class="toolbar-separator" aria-hidden="true"></span><div class="toolbar navline"><span>Unresolved:</span><a href="#" id="glyphPrev">Previous Glyph</a><a href="#" id="glyphNext">Next Glyph</a><span id="glyphCount"></span></div></div></div>
+</div></nav><div id="pageIndex" hidden></div></header>
 <main id="documentMode" hidden>
 <section class="panel">
-<div class="toolbar navline"><label>Pages: <select id="docPage"></select></label>
-<a href="#" id="docIndex">Page Index</a><a href="#" id="docPrev">Previous Page</a><a href="#" id="docNext">Next Page</a></div>
-<div class="toolbar navline"><span>Unresolved Glyphs:</span><a href="#" id="glyphPrev">Previous Glyph</a><a href="#" id="glyphNext">Next Glyph</a><span id="glyphCount"></span></div>
 <p id="docStats" class="muted"></p>
-<div id="pageIndex" hidden></div><p id="docError" role="status"></p><div id="paper"></div>
+<p id="docError" role="status"></p><div id="paperView"><input type="range" min="25" max="250" value="100" id="docZoom" aria-label="Zoom" title="Zoom"><div id="paper"></div></div>
 </section><div id="paneSplitter" role="separator" aria-label="Resize document panes" aria-orientation="vertical" tabindex="0" aria-valuemin="25" aria-valuemax="75"></div><section class="panel"><div id="layoutMenu"><button type="button" id="layoutToggle" aria-expanded="false" aria-controls="layoutOptions">Document Structure ▾</button>
 <div id="layoutOptions" hidden><label><input type="checkbox" id="layoutAll">All</label><hr><div id="layoutClasses"></div></div></div>
 <span id="layoutStatus" class="details" role="status"></span>
@@ -121,19 +134,22 @@ details{margin:10px 0}pre{white-space:pre-wrap;overflow-wrap:anywhere}#assignCha
 <div class="toolbar"><button id="selectVisible">Select visible</button><button id="clearSelection">Clear selection</button><button class="primary" id="approveBatch">Approve selected</button><span id="batchCount"></span></div>
 <div class="toolbar"><label>Same Unicode text <input id="assignChar" autocomplete="off" placeholder="e.g. 1"></label><button class="primary" id="assignBatch">Assign and approve selected</button></div>
 <div class="toolbar"><label>Bold <select id="batchBold"><option value="">Preserve</option><option value="true">Yes</option><option value="false">No</option></select></label><label>Italic <select id="batchItalic"><option value="">Preserve</option><option value="true">Yes</option><option value="false">No</option></select></label><button class="primary" id="styleBatch">Change selected styles</button></div>
-<div class="toolbar"><button class="primary" id="changeSelected">Change Selected</button><button class="primary" id="saveDrafts">Save all corrections</button><button id="clearDrafts">Discard unsaved corrections</button><button id="undoBatch">Undo batch</button></div>
+<div class="toolbar"><button class="primary" id="changeSelected">Change Selected</button><button class="primary" id="saveDrafts">Save all corrections</button><button id="clearDrafts">Discard unsaved corrections</button><button id="markUnknown">Mark selected unknown</button><button id="undoBatch">Undo batch</button></div>
 <p class="muted" id="batchHint"></p><p id="batchMessage" role="status"></p><p id="batchRefreshReminder" hidden>Don't forget to run ./dex refresh after you have finished!</p>
 <div class="catalogue-table"><table>
 <thead><tr><th>Select</th><th>Original</th><th><button data-sort="char">Current ↑</button></th><th><button data-sort="name">Name ↑</button></th><th>New character</th><th><button data-sort="status">Status ↑</button></th><th><button data-sort="uses">Uses ↓</button></th><th>Stored style</th><th><button data-sort="font">Font ↑</button></th></tr></thead>
 <tbody id="rows"></tbody></table></div>
 <div class="toolbar"><button id="back">Previous</button><span id="pageinfo"></span><button id="forward">Next</button></div>
 </section>
-<section class="panel">
-<p id="empty">Choose any glyph in the catalogue to inspect or correct it.</p>
+<section class="panel" id="glyphSide">
+<p id="empty">Choose any glyph in the catalogue to inspect its usage.</p>
 <div id="editpanel" hidden>
-<div class="glyphhead"><div class="ink" id="mask" aria-label="Original glyph"></div><div><div id="current"></div><div id="name"></div><div id="state"></div><div class="details" id="identity"></div></div></div>
-<h2>Character correction</h2>
-<div class="toolbar"><label>Unicode text <input id="char" autocomplete="off"></label><label>Bold <select id="bold"><option value="">Preserve</option><option value="true">Yes</option><option value="false">No</option></select></label><label>Italic <select id="italic"><option value="">Preserve</option><option value="true">Yes</option><option value="false">No</option></select></label></div>
+<section id="glyphUsage" aria-label="Glyph usage examples">
+<h2>Source examples</h2><div class="toolbar" id="examples"></div>
+<details open><summary>All occurrences <span id="uses"></span></summary><div class="occ" id="occurrences"></div></details>
+<div class="toolbar"><button id="examplePrev">Previous examples</button><span id="contextInfo" class="details"></span><button id="exampleNext">Next examples</button></div><div id="context" class="context" hidden></div>
+</section>
+<section id="glyphPalettes" aria-label="Glyph palettes">
 <label>Greek lower case</label><div class="palette" id="greek"></div>
 <label>Greek upper case</label><div class="palette" id="upper"></div>
 <label>Maths and punctuation</label><div class="palette" id="math"></div>
@@ -143,21 +159,20 @@ details{margin:10px 0}pre{white-space:pre-wrap;overflow-wrap:anywhere}#assignCha
 <label>Delimiter components (assign the actual part, not the complete bracket)</label><div class="palette" id="components"></div>
 <label>Ligatures (semantic text)</label><div class="palette" id="ligatures"></div>
 <label>Latin letters and numbers</label><div class="palette" id="latin"></div>
-<div class="toolbar"><button class="primary" id="save">Save correction</button><button id="unknown">Mark unknown</button><button id="undo">Undo last change</button></div>
-<p id="message" role="status"></p><p id="glyphRefreshReminder" hidden>Don't forget to run ./dex refresh after you have finished!</p>
-<h2>Source examples</h2><div class="toolbar" id="examples"></div>
-<details open><summary>All occurrences <span id="uses"></span></summary><div class="occ" id="occurrences"></div></details>
-<div class="toolbar"><button id="examplePrev">Previous examples</button><span id="contextInfo" class="details"></span><button id="exampleNext">Next examples</button></div><div id="context" class="context" hidden></div>
 <details><summary>Document recognition evidence</summary><pre id="evidence"></pre></details>
 <details><summary>Reference matching diagnostics</summary><p>Reference matching is not implemented in this stage.</p></details>
-<details><summary>GLM-OCR suggestions</summary><p>GLM-OCR can recognise unresolved glyphs during run; the current recognition status and evidence are shown above.</p></details>
+<details><summary>GLM-OCR suggestions</summary><p>GLM-OCR can recognise unresolved glyphs during run; the recognition status is shown in the catalogue and evidence is available in Document recognition evidence.</p></details>
 <details><summary>Correction history</summary><div id="history"></div></details>
+</section>
 </div></section>
 </main>
 <div id="clipboardNotice" role="status" hidden>Copied</div>
 <script>
 "use strict";
 const ns='http://www.w3.org/2000/svg', $=id=>document.getElementById(id);
+// Keep the right pane below the sticky toolbar even when it wraps.
+const reviewHeader=document.querySelector('header');
+new ResizeObserver(()=>document.documentElement.style.setProperty('--review-header-height',reviewHeader.offsetHeight+'px')).observe(reviewHeader);
 __SCENE_JS__
 const token="__TOKEN__", size=50, limit=500;
 let exampleStart=0, exampleTotal=0;
@@ -199,7 +214,7 @@ function actions(){
  $('changeSelected').disabled=busy||!cs.length||cs.some(e=>!good(e));
  $('saveDrafts').disabled=busy||!ds.length||ds.some(e=>!good(e));
  $('clearSelection').disabled=busy||!es.length;$('clearDrafts').disabled=busy||!ds.length;$('undoBatch').disabled=busy||!lastBatch;
- $('selectVisible').disabled=busy;$('save').disabled=busy||!selected||!valid($('char').value);$('unknown').disabled=busy||!selected;$('undo').disabled=busy||!selected;
+ $('selectVisible').disabled=busy;$('markUnknown').disabled=busy||!es.length||es.some(e=>!fresh(e))||cs.length>0;
  $('batchHint').textContent=stale?'A glyph was changed elsewhere. Clear or re-enter stale selections and drafts.':
  'Select visible selects this page. Blank draft fields do not change a glyph. Unidentified glyphs can be assigned individually or in batches.';
 }
@@ -244,13 +259,30 @@ function filter(reset=true){
 async function loadDocuments(){
  if($('docSelect').options.length)return;
  const docs=await api('documents');
- if(!$('docSelect').options.length)for(const d of docs){const o=text('option',d.source);o.value=d.id;$('docSelect').append(o)}
+ if(!$('docSelect').options.length){
+  if(docs.length>1){const o=text('option','Select document…');o.value='';o.disabled=true;$('docSelect').append(o)}
+  for(const d of docs){const o=text('option',d.source);o.value=d.id;$('docSelect').append(o)}
+  if(docs.length>1)$('docSelect').value=''
+ }
+}
+const documentIndexes=new Map();
+async function ensureIndex(doc){
+ const notice=$('indexNotice');
+ if(!documentIndexes.has(doc)){
+  const request=api('select',{doc}).catch(e=>{documentIndexes.delete(doc);throw e});
+  documentIndexes.set(doc,request);
+ }
+ notice.hidden=false;
+ try{await documentIndexes.get(doc)}
+ finally{if(doc===$('docSelect').value)notice.hidden=true}
 }
 async function refresh(){
  await loadDocuments();
  const doc=$('docSelect').value,stamp=++listRequest;
- if(!doc)return;
+ if(!doc){filter();return}
  if(catalogueDoc!==doc){checked.clear();drafts.clear();clearGlyphSelection();all=[];byId.clear();lastBatch=null;filter();catalogueDoc=doc}
+ await ensureIndex(doc);
+ if(stamp!==listRequest||doc!==$('docSelect').value)return;
  const [rows,batch]=await Promise.all([api('list',{doc}),api('last-batch',{doc})]);
  if(stamp!==listRequest||doc!==$('docSelect').value)return;
  all=rows;byId=new Map(all.map(r=>[r.id,r]));lastBatch=batch.batch;
@@ -266,9 +298,6 @@ async function choose(id,showContext=true,focus=null){
  const stamp=++detailId;if(showContext)++contextId;try{
   const r=await api('glyph',{id});if(stamp!==detailId)return;if(!r.reviewable){clearGlyphSelection();actions();return}selected=r;
   $('empty').hidden=true;$('editpanel').hidden=false;
-  $('current').textContent=character(r);$('name').textContent=r.name;$('state').replaceChildren(badge(r));
-  $('identity').textContent=r.font+' · glyph '+r.gid+' · '+r.scope+' · ID '+r.id;
-  $('char').value=r.char??'';$('bold').value=$('italic').value='';drawInk($('mask'),r.preview);
   $('evidence').textContent=JSON.stringify(r.evidence,null,2);$('history').replaceChildren(...r.history.map(h=>text('p',new Date(h.at*1000).toLocaleString()+' — '+h.before+' → '+h.after+(h.undone?' (undone)':''),'details')));
   $('uses').textContent='('+r.pages.reduce((sum,p)=>sum+p.count,0)+')';$('examples').replaceChildren();$('occurrences').replaceChildren();
   r.pages.slice(0,3).forEach(p=>{const b=text('button',p.source+' · page '+p.page);b.onclick=()=>showOccurrence(r,p,p.example);$('examples').append(b)});
@@ -323,7 +352,8 @@ let documentData=null, documentRequest=0, navigation=null, viewNumber=1, focusGl
 const currentView=()=>navigation?.views[viewNumber-1];
 const ordinal=id=>Number(id.split('-g').pop());
 function mode(glyph){
- $('glyphMode').hidden=!glyph;$('documentMode').hidden=glyph;$('docControls').hidden=glyph;
+ $('glyphMode').hidden=!glyph;$('documentMode').hidden=glyph;$('docControls').hidden=glyph;$('originalControl').hidden=glyph;
+ $('pageIndex').hidden=true;
  $('glyphModeButton').classList.toggle('primary',glyph);$('documentModeButton').classList.toggle('primary',!glyph);
  $('returnDocument').hidden=!glyph||!returnState;
 }
@@ -341,8 +371,8 @@ function editOccurrence(g){
  const p=$('paper');
  returnState={doc:$('docSelect').value,page:documentData.page.number,view:viewNumber,glyph:g.id,
   left:p.scrollLeft,top:p.scrollTop,windowX:window.scrollX,windowY:window.scrollY};
- mode(true);const focus={doc:returnState.doc,source:documentData.source,page:returnState.page,occurrence:g.id};
- refresh().then(()=>{if($('docSelect').value===focus.doc)choose(id,true,focus)}).catch(e=>msg('batchMessage',e.message,true));
+ mode(true);const focus={doc:documentData.document_id||returnState.doc,source:documentData.source,page:returnState.page,occurrence:g.id};
+ refresh().then(()=>{if($('docSelect').value===returnState?.doc)choose(id,true,focus)}).catch(e=>msg('batchMessage',e.message,true));
  window.scrollTo(0,0);
 }
 function selectOccurrence(g,scroll=false){
@@ -437,6 +467,7 @@ function buildLayoutOptions(){
 }
 $('layoutToggle').onclick=()=>{const open=$('layoutOptions').hidden;$('layoutOptions').hidden=!open;$('layoutToggle').setAttribute('aria-expanded',String(open))};
 document.addEventListener('pointerdown',e=>{
+ if(!$('pageIndex').contains(e.target)&&!$('docIndex').contains(e.target))$('pageIndex').hidden=true;
  if(!$('layoutMenu').contains(e.target)){
   $('layoutOptions').hidden=true;
   $('layoutToggle').setAttribute('aria-expanded','false');
@@ -559,15 +590,6 @@ function expandBranch(element,open,build){
  element.open=open;
  if(open)element.ontoggle();
 }
-function figureTextGroup(children,sheet,logical){
- const element=text('details','','jsonNode'),summary=text('summary','');
- summary.append(text('span','Figure texts ('+children.length+')','jsonLabel'));
- element.append(summary);
- expandBranch(element,false,host=>{
-  for(const child of children)host.append(jsonBranch(child,sheet,false,logical));
- });
- return element;
-}
 function lineBranch(parent,line,i,sheet,logical){
  const element=document.createElement('details');element.className='jsonNode lineGroup';
  const summary=document.createElement('summary');element.append(summary);
@@ -609,17 +631,15 @@ function jsonBranch(value,sheet=null,open=false,logical=null){
  summary.append(text('span',name+(label!=null?' '+label:''),'jsonLabel'));
  element.append(summary);
  if(value.bbox&&sheet!==null)summary.append(locateButton(summary,value.bbox,sheet,logical));
- if(value.value!=null||['paragraph','heading','mathml_expression','image_marker','figure_text','author_name','institution','email'].includes(value.type)){
+ if(value.value!=null||['paragraph','heading','mathml_expression','author_name','institution','email'].includes(value.type)){
   const preview=text('span','','jsonPreview');previewContent(preview,value);summary.append(preview);
  }
  if(expandable)expandBranch(element,open||Boolean(openAfterEdit.size&&sourceIds(value).some(id=>openAfterEdit.has(id))),host=>{
   if(sheet!==null&&['paragraph','heading'].includes(value.type)){
    lineGroups(children).forEach((line,i)=>host.append(lineBranch(value,line,i,sheet,logical)));
   }else if(value.type==='figure'){
-   const texts=children.filter(c=>c.type==='figure_text');
    for(const c of children.filter(c=>c.type==='figure_caption'))host.append(jsonBranch(c,sheet,false,logical));
-   for(const c of children.filter(c=>!['figure_caption','figure_text'].includes(c.type)))host.append(jsonBranch(c,sheet,false,logical));
-   if(texts.length)host.append(figureTextGroup(texts,sheet,logical));
+   for(const c of children.filter(c=>c.type!=='figure_caption'))host.append(jsonBranch(c,sheet,false,logical));
   }else for(const c of children)host.append(jsonBranch(c,sheet,false,logical));
  });
  return element;
@@ -682,7 +702,7 @@ function linkAction(link){
  }
  return null;
 }
-function renderLinks(svg,page,box){
+function renderLinks(page,box){
  const host=$('documentLinks');host.replaceChildren();
  const links=(page.links||[]).filter(l=>Math.min(box[2],l.bbox[2])>Math.max(box[0],l.bbox[0])&&Math.min(box[3],l.bbox[3])>Math.max(box[1],l.bbox[1]));
  $('linkCount').textContent='('+links.length+')';
@@ -693,10 +713,6 @@ function renderLinks(svg,page,box){
   const open=linkAction(link);
   if(open)row.append(reviewButton('Open',open));
   host.append(row);
-  if($('docLinks').checked){
-   const [x,y,X,Y]=link.bbox,r=svgNode('rect',{x,y,width:X-x,height:Y-y,fill:'#00b8d4','fill-opacity':'.12',stroke:'#087c9c','stroke-width':'1','stroke-dasharray':'4 2'});
-   const title=svgNode('title');title.textContent=destination;r.append(title);svg.append(r);
-  }
  }
  if(!links.length)host.textContent=page.links?'No hyperlinks on this logical page.':'Hyperlinks not extracted; rerun dex run.';
 }
@@ -726,13 +742,7 @@ function renderDocument(){
  svg.setAttribute('viewBox',[x,y,X-x,Y-y].join(' '));
  svg.setAttribute('width',(X-x)*zoom);
  svg.setAttribute('height',(Y-y)*zoom);
- if($('docBoxes').checked){
-  const group=svgNode('g');
-  for(const g of p.glyphs){const b=glyphBounds(svg,p,g),r=svgNode('rect',{x:b[0],y:b[1],width:b[2]-b[0],height:b[3]-b[1],fill:'transparent',stroke:documentValue(g).char==null?'#c00000':'#1683d8','stroke-width':.3});
-   r.onclick=e=>{e.stopPropagation();editOccurrence(g)};group.append(r)}
-  svg.append(group);
- }
- renderLinks(svg,p,[x,y,X,Y]);
+ renderLinks(p,[x,y,X,Y]);
  const g=glyphById.get(focusGlyph);
  if(g)selectOccurrence(g);
  else inspectDocument({source:d.source,page:currentView().label,physical_page:p.number,rotation:p.rotation,glyphs:currentView().total,
@@ -767,6 +777,8 @@ async function navigateDocument(number,occurrence=null,refreshNav=false,keepJson
  $('docError').textContent='Loading page…';$('pageIndex').hidden=true;
  for(const id of ['docPrev','docNext','glyphPrev','glyphNext'])navLink(id,null);
  try{
+  await ensureIndex(doc);
+  if(stamp!==documentRequest||doc!==$('docSelect').value)return;
   const reload=refreshNav||navigation?.doc!==doc;if(reload){ragFullData=null;ragFullDoc=null}
   const nav=reload?await api('unresolved',{doc}):navigation;
   if(stamp!==documentRequest)return;
@@ -806,24 +818,28 @@ $('returnDocument').onclick=returnDocument;$('documentModeButton').onclick=retur
 $('docSelect').onchange=()=>{
  if(drafts.size&&!confirm('Discard unsaved glyph corrections in this document?')){$('docSelect').value=catalogueDoc;return}
  returnState=null;$('returnDocument').hidden=true;
+ ++documentRequest;++ragRequest;documentData=null;navigation=null;ragValue=null;ragSheet=null;ragFullData=null;ragFullDoc=null;
+ for(const id of ['paper','ragTree','docPage','docStats','glyphCount','pageIndex','documentLinks','linkCount','docInfo','docEdit'])$(id).replaceChildren();
+ $('pageIndex').hidden=true;$('ragSticky').hidden=true;$('docError').textContent='';$('indexNotice').hidden=true;
+ for(const id of ['docPrev','docNext','glyphPrev','glyphNext'])navLink(id,null);
  ++listRequest;++paintId;clearGlyphSelection();checked.clear();drafts.clear();all=[];byId.clear();lastBatch=null;catalogueDoc=null;filter();
  if($('glyphMode').hidden)navigateDocument(1);else refresh().catch(e=>msg('batchMessage',e.message,true));
 };
 $('docPage').onchange=()=>navigateDocument(Number($('docPage').value));
-$('docZoom').oninput=$('docBoxes').onchange=$('originalOutlines').onchange=$('docLinks').onchange=renderDocument;
+$('docZoom').oninput=$('originalOutlines').onchange=renderDocument;
 $('docIndex').onclick=e=>{
  e.preventDefault();if(!documentData)return;const host=$('pageIndex');host.hidden=!host.hidden;host.replaceChildren();
  if(!host.hidden)navigation.views.forEach((v,i)=>{const a=text('a','Page '+v.label);a.href='#';a.onclick=e=>{e.preventDefault();navigateDocument(i+1)};host.append(a)})
 };
 // Save only document-local overrides. Refresh updates dependent outputs.
-async function save(entries=null,undo=null,channel='batchMessage'){
+async function save(entries=null,undo=null){
  if(busy||catalogueDoc!==$('docSelect').value)return;busy=true;$('docSelect').disabled=true;actions();
  try{
   const doc=catalogueDoc,result=undo?await api('undo',{},{...undo,doc}):await api('save',{},{entries,doc});
   if(entries)for(const e of entries){checked.delete(e.id);drafts.delete(e.id)}
   else{checked.clear();drafts.clear()}
-  msg(channel,result.count+' glyph(s) '+(undo?'restored.':'saved.'));$(channel==='message'?'glyphRefreshReminder':'batchRefreshReminder').hidden=false;await refresh();
- }catch(e){msg(channel,e.message,true)}finally{busy=false;$('docSelect').disabled=false;actions()}
+  msg('batchMessage',result.count+' glyph(s) '+(undo?'restored.':'saved.'));$('batchRefreshReminder').hidden=false;await refresh();
+ }catch(e){msg('batchMessage',e.message,true)}finally{busy=false;$('docSelect').disabled=false;actions()}
 }
 $('approveBatch').onclick=()=>save([...checked.values()].map(e=>drafts.get(e.id)||{...e,approve:true}));
 $('assignBatch').onclick=()=>save([...checked.values()].map(e=>({...e,char:$('assignChar').value})));
@@ -831,9 +847,7 @@ $('styleBatch').onclick=()=>save([...checked.values()].map(e=>({...e,...style('b
 $('changeSelected').onclick=()=>save([...checked.keys()].filter(k=>drafts.has(k)).map(k=>drafts.get(k)));
 $('saveDrafts').onclick=()=>save([...drafts.values()]);
 $('undoBatch').onclick=()=>save(null,{batch:lastBatch});
-$('save').onclick=()=>save([{...entry(selected),char:$('char').value,...style('bold','italic')}],null,'message');
-$('unknown').onclick=()=>save([{...entry(selected),char:null}],null,'message');
-$('undo').onclick=()=>save(null,{glyph:selected.id},'message');
+$('markUnknown').onclick=()=>save([...checked.values()].map(e=>({...e,char:null})));
 $('selectVisible').onclick=()=>{for(const r of visible())if(checked.size<limit&&!checked.has(r.id))checked.set(r.id,entry(r));paint()};
 $('clearSelection').onclick=()=>{checked.clear();paint()};$('clearDrafts').onclick=()=>{drafts.clear();paint()};
 $('search').oninput=()=>filter();$('searchMode').onchange=$('filter').onchange=()=>filter();
@@ -845,10 +859,10 @@ $('statusDialog').onclick=e=>{
  const dialog=$('statusDialog'),r=dialog.getBoundingClientRect();
  if(e.target===dialog&&(e.clientX<r.left||e.clientX>r.right||e.clientY<r.top||e.clientY>r.bottom))dialog.close();
 };
-for(const id of ['char','assignChar'])$(id).oninput=actions;
+$('assignChar').oninput=actions;
 for(const id of ['batchBold','batchItalic'])$(id).onchange=actions;
 // Unicode palettes include complete symbols, individual combining marks and
-// semantic multi-character ligatures. Selecting a symbol replaces the field.
+// semantic multi-character ligatures. Click to copy for catalogue editing.
 const palettes={
  greek:[...'αβγδεζηθικλμνξοπρςστυφχψωϑϕϵϱϖϰ'],
  upper:[...'ΑΒΓΔΕΖΗΘΙΚΛΜΝΞΟΠΡΣΤΥΦΧΨΩ'],
@@ -856,7 +870,7 @@ const palettes={
  logic:[...'∀∃∄¬∧∨⊻⊼⊽⇒⇐⇔→↔⊢⊣⊨⊭⊥⊤∴∵≡≢'],
  quotes:['"',"'",...'‘’‚‛“”„‟‹›«»′″‴⁗`´ʼʹʺ'],
  accents:[...'̸̷̶̧̨̣̲̀́̂̃̄̆̇̈̊̌̋̅⃗⃑'],
- components:[...'⎛⎜⎝⎞⎟⎠⎡⎢⎣⎤⎥⎦⎧⎨⎩⎪⎫⎬⎭⎮⎯⎰⎱⎷⏐'],
+ components:['⎛⎜⎝','⎞⎟⎠','⎡⎢⎣','⎤⎥⎦','⎧⎨⎩','⎫⎬⎭','⎪⎰⎱','⎮','⎯⏐','⎷'],
  ligatures:['ff','fi','fl','ffi','ffl','ſt','st','æ','œ','ß'],
  latin:[...'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789']
 };
@@ -883,9 +897,15 @@ async function copyPalette(value,button){
  clipboardTimer=setTimeout(()=>notice.hidden=true,1000);
 }
 const paletteButtons=[];
-for(const [id,values] of Object.entries(palettes))for(const c of values){
- const b=text('button',id==='accents'?'◌'+c:c);b.title=paletteTooltip(c);
- b.onclick=()=>{$('char').value=c;actions();return copyPalette(c,b)};$(id).append(b);paletteButtons.push([b,c]);
+for(const [id,values] of Object.entries(palettes)){
+ for(const group of id==='components'?values:[values]){
+  const container=id==='components'?text('div','','componentGroup'):$(id);
+  if(id==='components')$(id).append(container);
+  for(const c of group){
+   const b=text('button',id==='accents'?'◌'+c:c);b.title=paletteTooltip(c);
+   b.onclick=()=>copyPalette(c,b);container.append(b);paletteButtons.push([b,c]);
+  }
+ }
 }
 api('unicode-names',{chars:[...new Set(paletteButtons.flatMap(([,c])=>[...c]))].join('')})
  .then(names=>{for(const [b,c] of paletteButtons)b.title=paletteTooltip(c,names)})

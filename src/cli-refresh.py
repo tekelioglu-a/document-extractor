@@ -18,7 +18,7 @@ catalogue = import_module('glyph-catalogue')
 from pdf2json import physical_header, read_page, check_document, write_document
 
 
-def apply_document(db, document):
+def apply_document(db, document, params=None):
     """Publish automatic recognition during physical extraction only.
 
     db is the existing SQLite connection, document a glyph_documents row.
@@ -51,7 +51,7 @@ def apply_document(db, document):
             raise ValueError(f'{path}: document does not match its catalogue')
         changed=changed_pages=0
         def pages():
-            nonlocal changed,changed_pages
+            nonlocal changed,changed_pages,params
             for offset in offsets:
                 page=read_page(document,offset)
                 previous=changed
@@ -71,6 +71,11 @@ def apply_document(db, document):
                         glyph.update(update)
                         changed+=1
                 changed_pages+=changed!=previous
+                if changed!=previous and 'paragraph_profiles' in page:
+                    import parser as layout
+                    if params is None:
+                        params=layout.load_parameters()
+                    page['paragraph_profiles']=layout.physical_paragraph_profiles(page,params)
                 yield page
         # Stage in the same directory; partial OCR output is never published.
         import tempfile
@@ -92,7 +97,7 @@ def apply_document(db, document):
         return changed, changed_pages
 
 
-def refresh(directory, output):
+def refresh(directory, output, require_v4=False):
     """Update only registered output documents; return nonzero on failures.
 
     directory points to the persistent glyph database and output identifies
@@ -104,6 +109,7 @@ def refresh(directory, output):
     from parser_context import NoMatch
     exporter=import_module('cli-rag')
     params=layout.load_parameters()
+    params['_require_v4']=require_v4
     failures=documents=0
     with closing(catalogue.memory_index(output)) as db:
         records=catalogue.catalogued_documents(db,output)

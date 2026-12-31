@@ -8,7 +8,7 @@ from importlib import import_module
 import os
 import sys
 
-VERSION = "0.2.4"
+VERSION = "0.3.0"
 COMMANDS = (
     "check-tools", "glyph-reference", "run",
     "review", "refresh", "page-layout", "rag",
@@ -23,7 +23,7 @@ def main():
     parser.add_argument("-i", metavar="SOURCE", help="Input file or directory")
     parser.add_argument("-o", metavar="OUTPUT", help="Output directory")
     parser.add_argument("-d", metavar="DOCUMENT", help="review only the selected document in the output directory")
-    parser.add_argument("-s", metavar="FONT_SOURCE", help="glyph-reference source: linux, windows, all or font directory")
+    parser.add_argument("-s", metavar="FONT_SOURCE", help="glyph-reference source: linux, windows, all or font directory (default: detected OS)")
     parser.add_argument("-j", type=int, metavar="WORKERS", help="workers for run or glyph-reference (default: all logical CPUs)")
     parser.add_argument("-f", "--fast", action="store_true", help="skip OCR during run; preserve all other processing")
     args = parser.parse_args()
@@ -47,10 +47,8 @@ def main():
     try:
         config = json.loads((root / "dex.conf").read_text(encoding="utf-8"))
         keys = {"glyph_directory", "default_input", "default_output"}
-        if not isinstance(config, dict) or not keys | {"WSL"} <= set(config) or set(config) - (keys | {"WSL", "reviewer"}):
-            raise ValueError("dex.conf must contain glyph_directory, default_input, default_output and WSL")
-        if config["WSL"] not in ("Y", "N"):
-            raise ValueError("dex.conf: WSL must be Y or N")
+        if not isinstance(config, dict) or not keys <= set(config) or set(config) - (keys | {"WSL", "reviewer"}):
+            raise ValueError("dex.conf must contain glyph_directory, default_input and default_output")
         for key in keys:
             if not isinstance(config[key], str) or not config[key].strip():
                 raise ValueError(f"dex.conf: {key} must be a nonempty path string")
@@ -69,15 +67,15 @@ def main():
         if args.command == "check-tools":
             return import_module("cli-check-tools").check_tools(available)
         if args.command == "glyph-reference":
-            return import_module("cli-glyph-reference").glyph_reference(directory, args.s or "all", config["WSL"] == "Y", workers)
+            return import_module("cli-glyph-reference").glyph_reference(directory, args.s or "all", workers)
         if args.command == "review":
             return import_module("cli-review").review(directory, args.o, root / "dex.conf", args.d)
         if args.command == "page-layout":
-            return import_module("parser").page_layout(layout_source, args.o, directory)
+            return import_module("parser").page_layout(layout_source, args.o, directory, require_v4=True)
         if args.command == "rag":
             return import_module("cli-rag").rag(layout_source, args.o, directory)
         if args.command == "refresh":
-            return import_module("cli-refresh").refresh(directory, args.o)
+            return import_module("cli-refresh").refresh(directory, args.o, require_v4=True)
         if args.command == "run":
             source = Path(args.i)
             tree = import_module("cli-manifest").manifest(source.parent if source.is_file() else source)

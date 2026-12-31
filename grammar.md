@@ -163,32 +163,15 @@ table_note
     ;
 ```
 
-## Figures and images
+## Figures
 
-An image requires actual owned graphical content, even with no marker.
-All associated figure text is owned directly by the figure. Its coordinates
-are relative to the upper-left corner of the complete figure.
-
+The terminal image owns all recognised graphical content and associated text,
+including panel markers. It is rendered as a single PNG from the original
+scene, excluding the optional caption. The caption remains machine-readable.
 
 ```antlr
 figure
-    : image+ figure_text* figure_caption?
-    ;
-
-image
-    : image_marker?
-    ;
-
-image_marker
-    : text
-    ;
-
-figure_text
-    : text coordinates
-    ;
-
-coordinates
-    : x y width height
+    : image figure_caption?
     ;
 
 figure_caption

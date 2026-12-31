@@ -20,6 +20,13 @@ def check_tools(available):
             print(f"{name}: {'required' if required else 'optional'} unavailable ({exc})")
             missing |= required
 
+    from layout_detector import installation
+    python, model = installation()
+    ready=python.is_file() and all((model/name).is_file() for name in
+          ('inference.yml','inference.json','inference.pdiparams'))
+    print('PP-DocLayoutV4:', 'installed (files present)' if ready else 'required; run ./setup-layout')
+    missing |= not ready
+
     # Check the external programs used for conversion and optional OCR.
     for name in ("pdftops", "tesseract", "ollama"):
         path = shutil.which(name)

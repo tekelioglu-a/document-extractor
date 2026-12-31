@@ -247,7 +247,7 @@ def page_links(page,glyphs,prefix):
 
 def page_data(task):
     """Open an independent PDF handle in a worker and extract one page."""
-    filename, index = task
+    filename, index, *evidence = task
     with pdf.open(filename) as doc:
         p = doc[index]
         prefix = f'p{index+1}-'
@@ -284,6 +284,11 @@ def page_data(task):
                     fonts=font_records)
         measure_glyphs(result)
         result['links']=page_links(p,glyphs,prefix)
+        layout=import_module('parser')
+        params=evidence[0] if evidence else layout.load_parameters()
+        if evidence:
+            result['layout_proposals']=evidence[1]
+        result['paragraph_profiles']=layout.physical_paragraph_profiles(result,params)
         return result
 
 
@@ -332,7 +337,7 @@ def write_document(path, header, pages, encoder=None):
     return offsets
 
 
-def physical_header(path, offsets=None):
+def physical_header(path, offsets=None, visit=None):
     """Read compact writer output page by page, with legacy JSON fallback."""
     with Path(path).open('rb') as stream:
         first=stream.readline()
@@ -350,8 +355,13 @@ def physical_header(path, offsets=None):
                         raise ValueError('Incomplete physical JSON')
                     page=json.loads(payload)
                     offsets.append((page['number'],start,len(payload)))
+                    if visit is not None:
+                        visit(page)
             return header,offsets
     data=read_document(path)
+    if visit is not None and offsets is None:
+        for page in data['pages']:
+            visit(page)
     data.pop('pages')
     return data,index_pages(path) if offsets is None else offsets
 
@@ -430,6 +440,7 @@ def extract(source, output, manifest, glyph_directory, workers, fast=False):
     catalogue.prepare_reference(database)
     layout = import_module('parser')
     params = layout.load_parameters()
+    params['_require_v4']=True
     failures = 0
     ocr = None if fast else catalogue.LocalOCR()
     refresh = import_module('cli-refresh')
@@ -456,6 +467,8 @@ def extract(source, output, manifest, glyph_directory, workers, fast=False):
                         data = dict(format='dex-physical', source=row['file'], metadata=doc.metadata,
                                     source_metadata=record['metadata'], fonts=fonts)
                         count = len(doc)
+                    from layout_detector import detect
+                    proposals = detect(path, count)
                     target = document_directory(output, row['file']) / 'physical.json'
                     target.parent.mkdir(parents=True, exist_ok=True)
                     # Stream one physical copy, then register its page byte ranges.
@@ -463,7 +476,9 @@ def extract(source, output, manifest, glyph_directory, workers, fast=False):
                     with closing(catalogue.memory_index()) as db:
                         if target.exists():
                             catalogue.catalogue_document(db,target.resolve())
-                        offsets = write_document(target, data, pool.map(page_data, ((str(path), i) for i in range(count))), encode)
+                        def pages():
+                            yield from pool.map(page_data, ((str(path), i, params, boxes) for i,boxes in enumerate(proposals)))
+                        offsets = write_document(target, data, pages(), encode)
                         catalogue.catalogue_document(db, target.resolve(), offsets)
                         document = db.execute('SELECT * FROM glyph_documents WHERE path=?',
                                             (str(target.resolve()),)).fetchone()
@@ -471,7 +486,7 @@ def extract(source, output, manifest, glyph_directory, workers, fast=False):
                             if ocr is not None:
                                 catalogue.recognise_document(db, document, path, ocr)
                         finally:
-                            refresh.apply_document(db, document)
+                            refresh.apply_document(db, document, params)
                         document = db.execute('SELECT * FROM glyph_documents WHERE id=?',
                                               (document['id'],)).fetchone()
                         layout.write_layout(document,params,db)

@@ -28,7 +28,7 @@ from pdf2json import read_page, check_document
 import line_review
 
 # All dictionary access uses the common catalogue.
-packed, catalogued_documents = catalogue.packed, catalogue.catalogued_documents
+packed = catalogue.packed
 
 
 def unicode_name(text):
@@ -59,7 +59,7 @@ def registered_page(db, document, number):
         label['reviewable']=reviewable(label['char'])
     data=layout_data(document)
     sheet=next((p for p in data.get('document',{}).get('children',[]) if p.get('type')=='physical_page' and p['number']==number),None)
-    return dict(source=document['source'], count=len(offsets),
+    return dict(source=document['source'], document_id=document['id'], count=len(offsets),
                 page=read_page(document, offsets[number-1]), identities=identities, labels=labels,
                 layout=sheet,line_review=line_review.status(db,document,data))
 
@@ -140,13 +140,13 @@ def layout_tree(grammar, classes):
 
 
 def review(directory, output, config_path=None, document=None):
-    """Serve the selected documents using one transient index."""
-    catalogue.prepare_reference(catalogue.database_path(directory,create=True))
-    db=catalogue.memory_index(output,document)
-    active_paths=[r['path'] for r in catalogued_documents(db,output)]
-    if not active_paths:
-        db.close()
+    """Discover paths at startup; index only requested documents in memory."""
+    root=Path(output).resolve()
+    paths={p.relative_to(root).as_posix():p for p in catalogue.physical_paths(root,document)}
+    if not paths:
         raise ValueError('No physical documents in this output; run dex run first')
+    catalogue.prepare_reference(catalogue.database_path(directory,create=True))
+    db=catalogue.memory_index()
     request_lock=Lock()
     token=secrets.token_urlsafe(24)
     config_path=Path(config_path or Path(__file__).resolve().parent.parent/'dex.conf')
@@ -163,10 +163,13 @@ def review(directory, output, config_path=None, document=None):
             classes=reviewer.get('document_structure',{})
             # Rename saved palette keys once; retain the user's colours,
             # patterns, opacity and enabled state, not a new default.
-            for old,new in (('layout_region','region'),('subfigure','image'),('subfigure_marker','image_marker'),
-                            ('figure_text_label','figure_text')):
+            for old,new in (('layout_region','region'),('subfigure','image')):
                 if old in classes:
                     classes.setdefault(new,classes.pop(old))
+                    renamed=True
+            for obsolete in ('subfigure_marker','image_marker','figure_text_label','figure_text','coordinates'):
+                if obsolete in classes:
+                    del classes[obsolete]
                     renamed=True
             for value in classes.values():
                 if isinstance(value,dict) and value.get('pattern')=='broken-pinstripe':
@@ -228,10 +231,25 @@ def review(directory, output, config_path=None, document=None):
                 q={k:v[0] for k,v in parse_qs(url.query).items()}
                 if not post and url.path=='/':
                     self.reply(html,kind='text/html; charset=utf-8');return
+                if not post and url.path=='/api/documents':
+                    self.reply([dict(id=key,source=(str(p.parent.relative_to(root)) if p.parent!=root else root.name)+'.pdf')
+                                for key,p in paths.items()]);return
+                if not post and url.path=='/api/unicode-names':
+                    chars=q.get('chars','')
+                    if len(chars)>1024:
+                        raise ValueError('Too many Unicode characters')
+                    self.reply({c:unicode_name(c) for c in chars});return
                 with request_lock, db:
                     def selected_document(doc):
-                        row=db.execute('SELECT * FROM glyph_documents WHERE id=?',(doc,)).fetchone()
-                        if not row or row['path'] not in active_paths:
+                        if doc in paths:
+                            path=paths[doc]
+                            row=db.execute('SELECT * FROM glyph_documents WHERE path=?',(str(path),)).fetchone()
+                            if row is None:
+                                catalogue.catalogue_document(db,path)
+                                row=db.execute('SELECT * FROM glyph_documents WHERE path=?',(str(path),)).fetchone()
+                        else:
+                            row=db.execute('SELECT * FROM glyph_documents WHERE id=?',(doc,)).fetchone()
+                        if row is None:
                             raise ValueError('Unknown document in this output')
                         check_document(row)
                         return row
@@ -247,11 +265,8 @@ def review(directory, output, config_path=None, document=None):
                         elif url.path=='/api/layout-preferences': result=preferences(body)
                         elif url.path=='/api/pane-width': result=pane_width(body)
                         elif url.path=='/api/line-review':
+                            row=selected_document(body['doc'])
                             db.execute('BEGIN IMMEDIATE')
-                            row=db.execute('SELECT * FROM glyph_documents WHERE id=?',(body['doc'],)).fetchone()
-                            if not row or row['path'] not in active_paths:
-                                raise ValueError('Unknown document in this output')
-                            check_document(row)
                             data=layout_data(row)
                             if not data:
                                 raise ValueError('No current page-layout.json; run dex page-layout')
@@ -261,18 +276,14 @@ def review(directory, output, config_path=None, document=None):
                         result=preferences()
                     elif url.path == '/api/pane-width':
                         result=pane_width()
-                    elif url.path == '/api/documents':
-                        result = [dict(id=r['id'], source=r['source'])
-                                  for r in catalogued_documents(db, output)]
+                    elif url.path == '/api/select':
+                        row=selected_document(q['doc'])
+                        result=dict(id=row['id'],source=row['source'])
                     elif url.path == '/api/page':
-                        row = db.execute('SELECT * FROM glyph_documents WHERE id=?', (q['doc'],)).fetchone()
-                        if not row or row['path'] not in active_paths:
-                            raise ValueError('Unknown document in this output')
+                        row=selected_document(q['doc'])
                         result = registered_page(db, row, int(q['page']))
                     elif url.path in ('/api/rag','/api/rag-export'):
-                        row=db.execute('SELECT * FROM glyph_documents WHERE id=?',(q['doc'],)).fetchone()
-                        if not row or row['path'] not in active_paths:
-                            raise ValueError('Unknown document in this output')
+                        row=selected_document(q['doc'])
                         result=layout_data(row)
                         if not result:
                             raise ValueError('No current page-layout.json; run dex page-layout')
@@ -289,18 +300,11 @@ def review(directory, output, config_path=None, document=None):
                     elif url.path == '/api/unresolved':
                         # Order occurrences by physical page and native trace
                         # ordinal, never by lexicographic occurrence ID.
-                        row = db.execute('SELECT * FROM glyph_documents WHERE id=?',(q['doc'],)).fetchone()
-                        if not row or row['path'] not in active_paths:
-                            raise ValueError('Unknown document in this output')
+                        row=selected_document(q['doc'])
                         result = review_navigation(db,row)
                     elif url.path=='/api/list':
                         rows=catalogue.effective_rows(db,selected_document(q['doc']))
                         result=[public(r) for r in rows.values() if reviewable(r['char'])]
-                    elif url.path=='/api/unicode-names':
-                        chars=q.get('chars','')
-                        if len(chars)>1024:
-                            raise ValueError('Too many Unicode characters')
-                        result={c:unicode_name(c) for c in chars}
                     elif url.path=='/api/previews':
                         ids=q.get('ids','').split(',')
                         if len(ids)>50: raise ValueError('At most 50 previews')
@@ -319,8 +323,8 @@ def review(directory, output, config_path=None, document=None):
                         result['pages']=[dict(x) for x in db.execute('SELECT o.doc,d.source,o.page,COUNT(*) AS count,MIN(o.occurrence) AS example FROM glyph_occurrences o JOIN glyph_documents d ON o.doc=d.id WHERE o.glyph=? AND o.doc=? GROUP BY o.doc,o.page ORDER BY d.source,o.page',(key,doc['id']))]
                         result['history']=[dict(at=x['at'],before=packed(x['before']),after=packed(x['after']),undone=x['undone']) for x in reversed(corrections['history']) if x['glyph']==key]
                     elif url.path=='/api/occurrences':
-                        selected_document(q['doc'])
-                        result=[dict(x) for x in db.execute('SELECT occurrence,visual FROM glyph_occurrences WHERE glyph=? AND doc=? AND page=? ORDER BY occurrence',(q['id'],q['doc'],int(q['page'])))]
+                        doc=selected_document(q['doc'])
+                        result=[dict(x) for x in db.execute('SELECT occurrence,visual FROM glyph_occurrences WHERE glyph=? AND doc=? AND page=? ORDER BY occurrence',(q['id'],doc['id'],int(q['page'])))]
                     elif url.path == '/api/examples':
                         # First occurrence of each document, then other pages, then
                         # remaining occurrences. Return at most three records.

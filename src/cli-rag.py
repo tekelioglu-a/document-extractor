@@ -22,9 +22,11 @@ def project_document(layout,pages,render=None):
         kind=n['type']
         result={k:n[k] for k in ('type','value','key','number','attributes','mathml',
                                   'row','column','rowspan','colspan','x','y','width','height') if k in n}
-        if kind=='figure' and any(c['type'] not in ('image','figure_text','figure_caption') for c in n['children']):
+        if kind=='figure' and [c['type'] for c in n['children']] not in (['image'],['image','figure_caption']):
             raise ValueError('Older figure grammar; run dex page-layout before RAG export')
-        if kind in ('figure','image') and render:
+        if kind=='image' and n['children']:
+            raise ValueError('Older figure grammar; run dex page-layout before RAG export')
+        if kind=='image' and render:
             result['image_reference']=render(n)
         if kind=='table_cell' and 'column' not in n and 'bbox' in n:
             # Older trees never emitted grid indices. Preserve their existing
@@ -51,8 +53,6 @@ def project_document(layout,pages,render=None):
                 anchors.setdefault(occurrence,[]).append(link['id'])
         exported=dict(type='physical_page',number=number,children=[])
         for page in sheet['children']:
-            if render:
-                render.origin=page['bbox'][:2]
             out=project(page,number,anchors)
             box=page['bbox']; middle=(sheet['bbox'][0]+sheet['bbox'][2])/2
             label=str(number)
@@ -85,7 +85,7 @@ class Images:
     def __init__(self,directory,stem):
         self.folder=directory/(stem+'.images')
         self.folder.mkdir()
-        self.figure=self.image=0
+        self.figure=0
         self.scene=None
         self.pdf=None
 
@@ -96,17 +96,9 @@ class Images:
         self.scene=physical['scene']
 
     def __call__(self,n):
-        if n['type']=='figure':
-            self.figure+=1
-            self.image=0
-            name=f'figure_{self.figure:03}'
-            x,y=self.origin
-            a,b,A,B=n['bbox']
-            crop=[a+x,b+y,A+x,B+y]
-        else:
-            self.image+=1
-            name=f'figure_{self.figure:03}_image_{self.image:03}'
-            crop=n['scene_crop']
+        self.figure+=1
+        name=f'figure_{self.figure:03}'
+        crop=n['scene_crop']
         if self.pdf is None:
             def xml(n):
                 e=ET.Element(n['tag'],n['attributes'])

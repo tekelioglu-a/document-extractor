@@ -3,3 +3,8 @@ __pycache__/
 *.pyc
 /tests/
 *.zip
+
+/.layout-venv/
+/models/
+/.layout_venv/
+/.models/

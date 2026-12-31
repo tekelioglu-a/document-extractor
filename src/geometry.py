@@ -44,14 +44,14 @@ def baseline(g):
     return g['origin'][1]
 
 
-def baseline_rows(glyphs, tolerance):
+def baseline_rows(glyphs, tolerance, reference=baseline):
     """Candidate baseline bands, not committed logical lines."""
     rows = []
     # Maintain running baseline means and sizes rather than recalculating a
     # median on every glyph in a long row.
     centers=[]
-    for g in sorted(glyphs, key=lambda g:(baseline(g),g['bbox'][0],g['id'])):
-        y=baseline(g); s=g.get('size',1)
+    for g in sorted(glyphs, key=lambda g:(reference(g),g['bbox'][0],g['id'])):
+        y=reference(g); s=g.get('size',1)
         if rows and abs(y-centers[-1][0]) <= tolerance*max(centers[-1][1],s):
             n=len(rows[-1])
             old,old_size=centers[-1]
@@ -85,13 +85,21 @@ def expand(seed, candidates, multiplier):
     """Grow in four directions, comparing each new positive gap with the last
     internal positive gap in that direction. Caller supplies sibling scope."""
     selected=[seed]
-    available=[i for i in candidates if i['id']!=seed['id']]
+    available={i['id']:i for i in candidates if i['id']!=seed['id']}
+    box=seed['bbox'][:]
     previous=[None]*4
     stopped=set()
     while available:
-        box=bounds(selected)
+        # Contained positive-area objects are zero-gap choices in direction
+        # four and never grow the envelope or change directional gap history.
+        # Absorb them as a batch; this is essential for dense vector charts.
+        enclosed=[i for i in available.values() if contains(box,i['bbox'])
+                  and all(overlap(box,i['bbox'],a)>0 for a in (0,1))]
+        for i in enclosed:
+            selected.append(i)
+            del available[i['id']]
         choices=[]
-        for i in available:
+        for i in available.values():
             b=i['bbox']
             for d,(axis,side) in enumerate(((0,-1),(0,1),(1,-1),(1,1))):
                 if d in stopped or not overlap(box,b,1-axis):
@@ -106,7 +114,8 @@ def expand(seed, candidates, multiplier):
         if d!=4 and gap_boundary(previous[d],distance,multiplier):
             stopped.add(d)
             continue
-        selected.append(i); available.remove(i)
+        selected.append(i); del available[i['id']]
+        box=bounds([{'bbox':box},i])
         if d!=4 and distance>0:
             previous[d]=distance
     return selected
@@ -123,47 +132,6 @@ def corridors(boxes, axis):
             out.append((end,a))
         end=max(end,b)
     return out
-
-
-def expand_rectangles(boxes, envelope):
-    """Partition an envelope at whitespace midpoints without cutting ink.
-
-    Prefer whole-band corridors, tiling regular and staggered panel grids.
-    In an inseparable arrangement constrain each pair on a separating axis;
-    pre-existing overlapping/outside seeds cannot safely be expanded.
-    """
-    if not boxes:
-        return []
-    if all(contains(envelope,b) for b in boxes):
-        if len(boxes)==1:
-            return [list(envelope)]
-        cuts=[((end-start)/(envelope[axis+2]-envelope[axis]),axis,(start+end)/2)
-              for axis in (0,1) if envelope[axis+2]>envelope[axis]
-              for start,end in corridors(boxes,axis)]
-        if cuts:
-            _,axis,mid=max(cuts)
-            left=[i for i,b in enumerate(boxes) if b[axis+2]<=mid]
-            right=[i for i,b in enumerate(boxes) if b[axis]>=mid]
-            result=[None]*len(boxes)
-            for indices,edge in ((left,axis+2),(right,axis)):
-                scope=list(envelope);scope[edge]=mid
-                for i,b in zip(indices,expand_rectangles([boxes[i] for i in indices],scope)):
-                    result[i]=b
-            return result
-    result=[list(envelope) if contains(envelope,b) else list(b) for b in boxes]
-    for i,a in enumerate(boxes):
-        for j in range(i+1,len(boxes)):
-            b=boxes[j]
-            axes=[k for k in (0,1) if a[k+2]<=b[k] or b[k+2]<=a[k]]
-            if not axes:
-                result[i]=list(a);result[j]=list(b)
-                continue
-            axis=max(axes,key=lambda k:(gap(a,b,k)/(max(a[k+2],b[k+2])-min(a[k],b[k]) or 1),k))
-            left,right=(i,j) if a[axis+2]<=b[axis] else (j,i)
-            mid=(boxes[left][axis+2]+boxes[right][axis])/2
-            result[left][axis+2]=min(result[left][axis+2],mid)
-            result[right][axis]=max(result[right][axis],mid)
-    return result
 
 
 def contains(outer, inner, tolerance=0):

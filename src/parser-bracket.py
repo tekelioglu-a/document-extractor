@@ -84,6 +84,13 @@ def extensible_delimiter(ctx):
     return emit_delimiter(ctx,assembled(ctx,gs,first))
 
 
+def fence_bounds(chain):
+    """Horizontal advances and the visible vertical span of a fence."""
+    b=bounds(chain)
+    ink=bounds([{'bbox':g.get('ink_bbox') or g['bbox']} for g in chain])
+    return [b[0],min(b[1],ink[1]),b[2],max(b[3],ink[3])]
+
+
 def paired(ctx,gs):
     """Recognise the first complete fence, with a stack for nested pairs."""
     pairs=ctx.params['maths']['delimiter_pairs']
@@ -92,7 +99,7 @@ def paired(ctx,gs):
     opening=delimiter(ctx,gs,gs[0])
     if opening[0] not in pairs:
         raise NoMatch()
-    lb=bounds(opening[1]); stack=[(opening[0],lb)]; used={g['id'] for g in opening[1]}
+    lb=fence_bounds(opening[1]); stack=[(opening[0],lb)]; used={g['id'] for g in opening[1]}
     for g in gs:
         if g['id'] in used or g['bbox'][0]<lb[2]:
             continue
@@ -100,7 +107,7 @@ def paired(ctx,gs):
             right=delimiter(ctx,gs,g)
         except NoMatch:
             continue
-        symbol,chain=right; rb=bounds(chain)
+        symbol,chain=right; rb=fence_bounds(chain)
         if not overlap(lb,rb,1):
             continue
         used.update(q['id'] for q in chain)

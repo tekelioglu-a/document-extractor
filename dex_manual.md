@@ -1,11 +1,11 @@
-# DEX — Document Extractor v0.2.4
+# DEX — Document Extractor
 
 **Purpose, operating manual and source-code reference**  
 Project: Local LLM — scientific document extraction  
 Repository: [tekelioglu-a/document-extractor](https://github.com/tekelioglu-a/document-extractor)  
-Date: 30 December 2026
+Date: 31 December 2026
 
-This manual describes v0.2.4. Sections 2 and 3.1–3.2 specify current operation.
+This manual describes DEX. Sections 2 and 3.1–3.2 specify current operation.
 Earlier milestone descriptions in Section 3 are historical.
 Review runs through one localhost server. Physical JSON remains authoritative;
 the new derived `page-layout.json` is not a replacement for it. No duplicate
@@ -139,22 +139,46 @@ GLM-OCR. The pinned requirements are not a minimal dependency specification.
 ```bash
 cd ~/airesearch/doc_extractor
 source .math_venv/bin/activate
+./setup-layout
 ./dex check-tools
 ollama pull glm-ocr
 ```
 
-Keep your installed dex.conf, with these four required keys:
+The one-time `setup-layout` command creates a separate `.layout_venv`
+and installs the pinned PaddleOCR 3.8.0 and PaddlePaddle 3.3.1 packages with
+`python -m pip install`. It downloads the published PP-DocLayoutV4 model
+at a pinned revision and verifies all three file SHA-256 digests. It needs
+Internet access and sufficient disk space (the benchmark environment occupied
+approximately 2.2 GiB before model weights). No model training is performed.
+Weights are stored in `.models/V4`. On rerun, checksum-verified files in
+the old `models/V4` directory are moved into the hidden directory without
+downloading them. An existing `.layout-venv` is reused in place rather than
+renamed (virtual environments can contain absolute paths). Packages already
+at the pinned versions need not be reinstalled. The detector can read an
+existing complete legacy model directory before migration. The default
+paths and the original maths environment begin with a dot so ordinary
+`rm -rf *` with default shell globbing leaves them intact; explicit deletion
+of hidden files or the parent directory still removes them.
+Do not copy upstream code or weights into DEX. Keep the existing environment
+for glyph extraction and optional OCR. CPU inference is the default.
+For an existing installation set `DEX_LAYOUT_PYTHON` to its Python
+executable and `DEX_LAYOUT_MODEL_DIR` to the model directory. GPU operation
+requires a compatible Paddle installation and an explicit
+`DEX_LAYOUT_DEVICE=gpu:0`; GPU execution is not validated in this release.
+
+Keep your installed dex.conf, with these three required keys:
 
 ```json
 {
-    "WSL": "Y",
     "glyph_directory": "../glyphs",
     "default_input": "/mnt/c/QtProjects/NSFTest/samples",
     "default_output": "/mnt/c/QtProjects/NSFTest/output"
 }
 ```
 
-Use WSL=N on native Linux. Configuration paths are relative to dex.conf;
+The former WSL key is obsolete and ignored for compatibility. The font
+importer detects native Linux, WSL (including WSL2) and native Windows.
+Configuration paths are relative to dex.conf;
 command-line paths are relative to the working directory. The optional
 reviewer object retains colours, patterns, opacity and enabled state in
 `document_structure`, and the left pane width in `document_pane_width`
@@ -175,11 +199,11 @@ are migrated automatically; retain your original configuration.
 
 | Option | Purpose |
 | --- | --- |
-| -h, -v | Help and version (0.2.4). |
+| -h, -v | Help and version. |
 | -i SOURCE | File or directory for run; optional source filter for page-layout/rag. |
 | -o OUTPUT | Override the configured output. |
 | -d DOCUMENT | Select exactly one document; review only. |
-| -s FONT_SOURCE | Reference-font source: linux, windows, all (default), or directory. |
+| -s FONT_SOURCE | Reference-font source: linux, windows, all, or a directory. Default: detected OS. |
 | -j WORKERS | Positive worker count for run/glyph-reference, default available logical CPUs. |
 | -f, --fast | Run only: skip OCR and preserve all other processing. |
 
@@ -203,7 +227,14 @@ has been removed. Tesseract benchmarking is a separate task.
 Use a relative source path to disambiguate duplicate names. A missing or
 ambiguous selection is an error. Single or double shell quotes work for
 filenames containing spaces. With -d, only the selected document is indexed
-and available in both review modes; without -d the output corpus is indexed.
+and available in both review modes. Without -d, all available document paths
+are listed without indexing; select a document to index it.
+
+Run ./dex glyph-reference without -s to import installed Linux fonts on
+native Linux, Linux plus accessible Windows fonts under WSL, or Windows
+fonts on native Windows. Use -s to override the source; all follows the
+same OS-aware rule. An unavailable Windows mount in automatic mode produces
+a warning rather than preventing Linux font import.
 
 The output directory must be outside the input directory. An existing
 manifest.json or manifest.jsonl is validated and reused, never overwritten.
@@ -221,11 +252,17 @@ uncertainty is retained. Fast mode prints “DEX: Fast mode enabled. OCR will
 be skipped.” and calls no OCR service. Completion times are rounded up and
 shown as minutes and seconds.
 
-To correct mathematical structure in already extracted documents after this
-upgrade, use `./dex page-layout -o /path/to/output` (or add an input filter).
-No OCR or new physical extraction is needed. Run `rag` to regenerate a
-previously exported RAG package from the updated layout. Existing glyph
-corrections are applied before parsing.
+For the transition from v0.3.2, re-run extraction with the original PDFs:
+`./dex run -f -j 2 -i /path/to/input -o /path/to/output`.
+The model runs in fast mode too; fast mode skips only optional glyph OCR.
+V4 proposals are stored in each physical page as `layout_proposals`, with
+label, confidence and displayed PDF-point bbox. Subsequent `page-layout`
+and `refresh` reuse those regions; neither invokes neural inference.
+Old physical files without these proposals must be re-extracted to obtain
+the new behaviour; page-layout or a refresh requiring reparse rejects them. A failed model
+installation or inference is a document error, not a silent downgrade.
+Run `rag` to regenerate a previously exported package. Corrections are
+applied before parsing as before.
 
 ### 2.4 Output and retention
 
@@ -239,7 +276,7 @@ output/
 │       ├── 6424.json
 │       └── 6424.images/
 │           ├── figure_001.png
-│           └── figure_001_image_001.png
+│           └── figure_002.png
 └── bullier04rivage/
     ├── physical.json
     ├── page-layout.json
@@ -255,10 +292,13 @@ physical.json: glyph and line changes, revision/undo history, and edited
 sheet bases are recorded there. Automatic recognition belongs to physical.json.
 Page-layout.json is derived. The RAG directory is independently portable;
 copy it with all its contents. Image references are relative to its JSON.
-Whole figures and constituent images are colour PNGs, rendered from the
-preserved physical SVG scene. Captions, labels and coordinates remain in
-the JSON; links are retained when present in physical data. Older physical
-JSON without hyperlinks must be re-extracted to recover them.
+Each figure has exactly one colour PNG rendered from the preserved physical
+SVG scene. All graphical components, panel markers, axes and associated text
+are included in that image; the caption remains separate, searchable text and
+MathML in JSON. The image node refers to figure_NNN.png. No separate panel
+PNGs are generated. Figure labels are no longer separately searchable in text
+RAG. Links are retained when present in physical data. Older physical JSON
+without hyperlinks must be re-extracted to recover them.
 
 RAG export is a separate command. It stages the package before replacing the
 old one, and removes legacy rag.json only after successful export. Refresh
@@ -267,22 +307,34 @@ retry failed dependent exports. It does not create packages that were never
 exported. Human edits and refresh do not alter physical data or the source
 PDF. Do not run multiple writers/reviewers concurrently on the same output.
 
-After upgrading to v0.2.1, use `./dex page-layout -i 6424.pdf` (and
+After upgrading to v0.3, use `./dex page-layout -i 6424.pdf` (and
 `-o OUTPUT` if required) to regenerate an existing document's structure.
 No PDF extraction or OCR is needed. Existing glyph corrections remain
 document-local and are applied before parsing. Regenerate an already
 exported RAG package with `./dex rag -i 6424.pdf` after reviewing the new
-structure. The RAG schema is unchanged (format version 0.2).
+structure. Previous multi-image figure layouts must be regenerated before
+RAG export. The RAG envelope remains format version 0.2; figure children
+now follow the simplified grammar.
 
 ### 2.5 Reviewer
 
 Open ./dex review and visit http://127.0.0.1:8765/. Stop with Ctrl+C.
-Both modes share the selected document. Glyph Review hides blanks,
+Both modes share the selected document. When several documents are available,
+select one from the drop-down. The server lists paths immediately and displays
+“Please wait. Indexing the selected document…” during the initial indexing.
+Completed indexes are reused in both modes for the duration of the session;
+unselected documents are not indexed. Glyph Review hides blanks,
 provides status filtering, representative ink and contextual samples.
 Uses sorts descending and other supported columns ascending, including
 Name and Font. The yellow question-mark help describes recognition status.
-Hover over palette symbols for Unicode name and code point; click to copy.
-The yellow clipboard confirmation reads Copied. Manually Verified is the
+The glyph correction tools are in the left catalogue, including Mark selected
+unknown and Undo batch. The right pane shows source usage examples above
+the Unicode palettes. It remains sticky below the header while the catalogue
+scrolls; examples occupy two-thirds of the available pane height and the
+palettes one-third, with independent scrolling. Palette headings are bold
+red and delimiter component groups are separated by extra space. Hover over palette
+symbols for Unicode name and code point; click to copy and paste into a
+catalogue field. The yellow clipboard confirmation reads Copied. Manually Verified is the
 display name for the existing stored Human verified status.
 
 Corrections and undo affect the selected document only even when another
@@ -290,8 +342,14 @@ document has the identical embedded font and glyph ID. Glyph changes are
 immediate in review; reclassification requires refresh or page-layout.
 
 Document Review displays one logical page at a time, numbering two-up
-sheets 1-a, 1-b, etc. Original PDF, glyph boxes, zoom and hyperlink overlays
-use preserved physical evidence. The orange dashed Locate rectangle shows
+sheets 1-a, 1-b, etc. Page Index, Previous/Next Page, Previous/Next Glyph
+and the unresolved glyph count remain in the sticky top toolbar (Document
+Review only). The DEX title precedes the document selector. Original PDF
+follows Document Review. Each of the two navigation groups retains its bold
+vertical separator when the toolbar wraps. The page-index list opens below
+the toolbar. Zoom runs vertically beside the full-height document viewport,
+from 25% to 250%; Glyph boxes and Hyperlinks overlay toggles are retired.
+The separate hyperlink list and Locate controls remain. The orange dashed Locate rectangle shows
 the selected object. Drag the pane divider horizontally (or use its left
 and right arrow keys); its width is saved on release.
 
@@ -312,7 +370,10 @@ uses only the new palette. No re-extraction, OCR or re-parsing is necessary
 for the reviewer-only changes.
 Only the page expands initially; collapsed parents reopen with collapsed
 children. Collapse all reduces clutter. Figure captions are displayed
-first and figure text is grouped for review only. Line Edit supports
+first, followed by a single locatable Image. Panel markers and labels remain
+visible in the original scene, not separate tree entries. Obsolete figure-text
+and image-marker preference keys are removed; other settings are retained.
+Line Edit supports
 prose and explicit Presentation MathML; Delete and Undo operate on exact
 physical source IDs. An incompatible anchor becomes a retained conflict
 rather than editing a different line. Raw JSON and exported RAG are available.
@@ -328,7 +389,8 @@ rather than editing a different line. Raw JSON and exported RAG are available.
 | src/params.json | Central relative geometry, operator and bracket definitions. |
 | src/cli-check-tools.py | Environment checks. |
 | src/cli-manifest.py | Internal manifest reuse, validation and inventory. |
-| src/cli-glyph-reference.py | Reference-font inventory. |
+| src/cli-glyph-reference.py | OS-aware reference-font inventory. |
+| setup-layout, src/layout_detector.py | Install pinned V4 and isolated layout inference; persist displayed-page boxes. |
 | src/pdf2json.py | Physical extraction, glyph association, page offsets and scene. |
 | src/glyph-catalogue.py | Reference schema, transient index, local OCR and corrections. |
 | src/parser_context.py | Scoped ownership and reversible transactions. |
@@ -339,8 +401,10 @@ rather than editing a different line. Raw JSON and exported RAG are available.
 | src/line_review.py | Line anchors, edit/delete, Undo and replay. |
 | src/cli-refresh.py | Publish automatic recognition during run; refresh semantic outputs. |
 | src/cli-rag.py | Semantic projection, portable PNG packages and links. |
-| src/cli-review.py, src/review.html, src/scene.js | Local reviewer and original scene renderer. |
+| src/cli-review.py, src/review.html, src/scene.js | Lazy document indexing, sticky reviewer navigation and original scene renderer. |
 | tests/test_page_layout.py | Nine general test groups and independent PDFs. |
+| tests/test_layout_detector.py | Seven deterministic detector-to-grammar and dense vector integration tests. |
+| tests/replay_layout.py, tests/score_layout.py | Reproduce integration regression and score emitted objects using the prior benchmark files. |
 | THIRD_PARTY_LICENSES.txt | Existing applicable licences. |
 
 Parser parameters are read once per command. The former layout_region
@@ -351,7 +415,16 @@ are reserved before entering the region scope. A region has columns,
 columns have blocks, and paragraph is the default textual block. Failed
 candidates must consume nothing; table cells and all other siblings have
 disjoint scopes. Figure/table proposals and captions continue to use
-relative geometry, font and gap evidence. A shared column structure may
+relative geometry, font and gap evidence. Figure recognition emits one terminal
+image owning the graphical band and associated glyphs inside its scope; a
+caption is recognised separately by the shared paragraph production. The
+graphical vertical band and caption boundary determine ownership; horizontal
+separation alone does not detach a label in that band. The image crop spans
+the immutable enclosing column (or narrower nested parent scope), not the
+remaining unconsumed objects or an adjoining column. There is
+no panel partitioning, image-marker, figure-text or coordinates production.
+RAG export renders the image crop, not the figure bounding box including its
+caption. A shared column structure may
 split into consecutive regions when a sustained change of font size
 coincides with whitespace in every column; short script bands do not
 count as body text in this test. List items use their body-region spacing,
@@ -379,8 +452,8 @@ Protected operator recognition is performed on baseline bands, not on a
 flattened x-sorted glyph stream. `operator_plans()` recognises the canonical
 base and reserves whole upper/lower or adjacent limit expressions.
 Candidates are compared with nearby ordinary baselines so that another
-line's scripts are not stolen. Reduced-size adjoining scripts remain in
-the limit's own recursive scope. `formula_atoms()` orders a protected
+line's scripts are not stolen. Adjoining scripts within the relative size
+allowance remain in the limit's own recursive scope. `formula_atoms()` orders a protected
 operator by its base and shares its proposal with row formation and
 mathematical dispatch; it also groups fractions by their bar. The
 decorated-expression productions recursively parse each complete operand
@@ -403,6 +476,32 @@ requires a relative vertical overlap of at least 75% of the larger delimiter
 span, controlled by delimiter_pair_min_vertical_overlap_ratio in params.json.
 No absolute distance threshold or document-specific rule is introduced.
 
+In v0.3.2, the single `block_rows()` proposal replaces the separate
+`anchor_rows()` grouping implementation. `formula_atoms()` considers complete
+fraction scopes before proposing protected sibling operators. Numerator and
+denominator are independently parsed by the existing recursive `mfrac()`
+and `maths_subtree()` productions. Nested fraction rules are considered in
+strictly smaller child scopes; cropped fragments of continuous prose are not
+accepted as fraction operands. A side-effect-free proposal does not consume
+any physical IDs. Actual consumption remains transactional.
+
+`maths_rules()` admits visible vector paths and one-pixel monochrome image
+masks, without changing their physical IDs or kinds. Local geometry determines
+their mathematical roles. Footnote selection retains confirmed internal
+mathematical rules, while the footnote separator remains a page-boundary
+clue. `maths_baseline()` uses the visible mathematical axis for a top-origin
+protected symbol or visibly extended bracket (relative fallback offset of one
+quarter of a nominal font size); the original glyph origin is unchanged.
+Measured bitmap-font layout geometry and ordinary textual operator prefixes
+are not re-anchored. Bracket pairing uses the visible vertical span.
+
+The script-size allowance in `params.json` is 5% above the parent's nominal
+size, with the existing minimum baseline displacement of 2% of that size.
+A lower baseline is a subscript candidate; an upper baseline is a
+superscript candidate. Relative horizontal proximity, competing sibling
+boundaries and recursive ownership still apply. No paper-specific values
+or absolute PDF-point tolerances are used.
+
 
 
 ### 3.2 Persistence and migration
@@ -411,7 +510,12 @@ The active glyphs.sqlite3 contains only reference_faces and
 reference_glyphs. No document-specific labels, OCR predictions, samples,
 occurrences, histories or page offsets remain in the active database.
 The index uses SQLite in memory, rebuilt from physical JSON for a command
-and released on exit. Contextual samples use the original physical scene.
+and released on exit. Review starts with an empty transient index and adds
+only documents selected in the browser. A path selector is resolved against
+the allowed output paths; the existing stable document and glyph identities
+remain unchanged. Contextual samples use the original physical scene.
+The existing physical-header scan now computes scene hashes alongside byte
+offsets, avoiding a redundant page-decoding pass during initial indexing.
 The writer's byte offsets allow individual-page reads during indexing and
 parser passes; automatic recognition is also published using page-sized
 data instead of an entire document in memory.
@@ -449,7 +553,54 @@ The current `physical.json` is a UTF-8 JSON object with these principal members:
 
 Each page records its number, width, height, rotation and rotation matrix,
 together with the ordered `scene` , `glyphs` , `glyph_uses` (new package),
-native paint operations, vector paths, images and font resources.
+native paint operations, vector paths, images and font resources. Each new
+page also includes `line_profiles` (provisional horizontal line candidates,
+with ordered native glyph IDs) and `paragraph_profiles` (provisional
+column descriptions containing column_bbox, glyph_count, other_ids,
+line_ids and paragraphs). A profile_signature binds the saved evidence
+to the measurement parameters. These measurements
+use the existing paragraph extent look-ahead without claiming occurrences.
+They are not grammatical paragraphs. Each paragraph record contains:
+
+- dominant_font_name (subset prefix removed), dominant_font_size (most frequent
+  size cluster, using the existing 2% tolerance), line_spacing (median
+  within-paragraph baseline distance), paragraph_spacing (median measured
+  nonnegative gap between adjacent candidates with similar font and size),
+  gap (signed bounding-box gap to the next candidate, null for the last),
+  first_line_indent (relative to median continuation start, negative for a
+  hanging indent), line_count, glyph_count, bbox, line_ids, bold_fraction,
+  italic_fraction, underline_fraction, uppercase_fraction, font_count and
+  drop_capital_id. The line IDs reference the page's line_profiles array.
+- Line records hold ID, ordered glyph IDs, bbox, baseline, direction,
+  gap, baseline_gap, dominant font and size, glyph/word/run counts and
+  bold/italic/underline/uppercase fractions. They also hold initial marker,
+  initial uppercase, final punctuation/hyphen and caption evidence;
+  mathematical symbol/operator counts and symbol fraction, displaced-script
+  and possible fraction-bar hints; zero-based indices into layout_proposals;
+  neighbouring rule/image IDs; underline path IDs; and optional drop capital
+  ID/span. Mathematical flags are evidence, not formula recognition.
+- Underlining is inferred from simple vector strokes below native text,
+  not from an assumed font flag. Graphic/table/formula proposals veto
+  the inference when they substantially cover the line. Text drawn without
+  identifiable stroke geometry may not be detected.
+- A candidate drop capital attaches to the first adjacent prose line only.
+  Its native glyph is not duplicated on other lines. The enlarged glyph
+  does not vote for the baseline/dominant font and size. Following lines
+  can return to the normal margin after the drop-cap span.
+- Measurements use displayed physical PDF points. Unknown/unmeasurable
+  properties are null. Whitespace and invisible glyphs do not vote for the
+  dominant typography. There is no redundant gap_before or gap_after.
+- The parser reads matching saved profiles; if a logical page or narrowed
+  column differs from saved geometry or exact glyph/other-object membership,
+  it measures the same evidence in the current scope. Manual glyph overrides
+  invalidate the page cache; an automatic recognition change rebuilds
+  physical profiles. Old physical files with V4 proposals can still be reparsed;
+  run dex run -f to persist the new physical profiles. Confirmed paragraph
+  nodes in page-layout.json carry source typography measurements. Exact saved
+  line IDs are attached when every grammatical line matches a physical line;
+  otherwise line_ids is null rather than referring to invented or mismatched
+  line IDs. They are
+  recognition evidence, not a replacement for glyph data or the grammar.
 
 The SVG is stored as a hierarchical tree of nodes with IDs, tag names,
 attributes, text and ordered children. Definitions, glyph outlines, placement
@@ -1643,3 +1794,261 @@ The existing palette uses 60-percent default colour opacity. Pattern ink is
 always fully opaque, independent of the colour slider. Saved explicit colour
 opacity values remain valid. The source archive retains tests for local use,
 while /tests/ is ignored by Git (previously tracked files must be untracked).
+
+
+### 3.23 v0.2.5 — single-image figures
+
+The figure production is now `image figure_caption?`, with image a terminal
+and figure_caption retaining `paragraph+`. This supersedes the historical
+panel-separation and image-expansion design in Sections 3.14–3.16. The
+existing relative geometric proposals still determine the whole figure and
+select external labels. If the boundary intersects a label, a connected
+text run is retained in full within the same column and caption band.
+The image consumes that complete owned group once,
+rather than distributing source IDs across marker and label nodes. The
+bounding rectangle of the selected objects is also the physical scene crop;
+the optional caption is not part of it. For landscape spreads the scene
+crop includes the logical viewport offset.
+
+The renderer writes one PNG per figure, using the image node as the sole
+reference. It rejects older figure grammar requiring a new page-layout pass.
+Physical extraction, maths, table recognition and the retained reviewer
+preferences are unchanged. The existing nine test groups now check complete
+image ownership, unlimited caption length, external labels, scaling, sibling
+scope, logical-spread crops and the single-image RAG projection. Obsolete
+panel partition tests have been removed.
+
+Validation for this release: all nine general test groups passed. Full
+parser checks covered 7 physical sheets of 6424, 36 of abdi.primer and
+32 of wallis96model; sampled checks covered six physical sheets each
+of IntroCyb and bullier04rivage (not full-document regression results).
+6424's saved 20 glyph corrections matched 43 occurrences, and its RAG
+package rendered exactly four PNGs, including the previously recognised
+PNAS banner. The banner remains an inherited figure-recognition issue;
+this release does not attempt to classify it differently.
+
+
+### 3.24 v0.3 — responsive reviewer and figure ownership
+
+The review server starts after enumerating physical-document paths, without
+decoding the corpus. Selection calls the same catalogue registration routine
+on demand; its in-memory index, verified against the physical revision, is
+shared by both modes. Existing corrections continue to use the unchanged
+content and glyph hashes. Only a document's first selection incurs indexing.
+The glyph dictionary remains a reference-font database only.
+
+The figure production retains its existing grammar and positive graphic
+proposal. The initial horizontal distance from the graphic is no longer a
+mandatory condition for glyphs in the recognised vertical band; this keeps
+isolated panel markers with the image. Caption recognition still delimits the
+band. The terminal image receives the horizontal bounds of its enclosing
+scope before entering the narrower image scope, and records those limits
+both in the logical bounding rectangle and in the original physical scene
+crop. The optional caption remains a separate paragraph sequence. Relative
+geometry parameters, source extraction and the grammar are unchanged.
+
+Font-reference discovery uses the runtime operating system and WSL kernel
+identification instead of a user-maintained WSL flag. WSL uses fontconfig
+and the accessible Windows fonts directory (resolved through wslpath where
+available). Native Windows uses WINDIR/Fonts. The explicit directory and
+source overrides still work.
+
+Validation: all nine general test groups pass, including lazy registration,
+repeated selection, document-local corrections, the wait-message lifecycle,
+sticky control placement, simulated Linux/WSL1/WSL2/Windows font discovery,
+and detached labels at three scales. All five supplied physical documents
+were reparsed and passed grammar and physical-ID ownership verification:
+6424 (7 sheets), abdi.primer (36), wallis96model (32), bullier04rivage (78)
+and IntroCyb (156 physical sheets, 297 logical pages). The 6424 page 4 marker
+p4-g4656 now belongs to the image; the separate paragraph disappears and
+caption ownership is unchanged. All 20 glyph corrections from the previous
+6424 attachment still match 43 occurrences after relocating the test fixture.
+The resulting corrected layout passes validation. Sample comparisons of
+the four other papers against v0.2.5 found one additional change: a small
+graphic in abdi.primer is now owned by its enclosing image.
+
+A local API benchmark listed all five documents in 0.022 seconds; the first
+6424 selection took 4.797 seconds and repeated selection 0.002 seconds.
+The v0.2.5 startup with just 6424 took 6.355 seconds; these are observations
+on the test environment, not guaranteed timings. Actual Windows/WSL fonts
+and live GLM-OCR were not available here. The reviewer HTTP and JavaScript
+tests passed; an interactive Chromium test could not launch because the
+browser executable was absent. The corpus checks used the supplied physical
+JSON, not fresh OCR or extraction.
+
+### 3.25 v0.3.2 — recursive mathematical scopes
+
+The source baseline is v0.3.1. Four expressions on the first page of
+6424.SI Text were checked against the original PDF and the corrected
+physical glyphs: the summation with nested indices, maximum with nested
+indices, the two fractions inside extended brackets, and the footnote
+fraction with independently scoped summations. All four bitmap fraction
+bars are owned once by mfrac; the fifth horizontal mask remains the
+footnote separator. The printed footnote's y= on the preceding physical
+line remains a separate maths expression. Cross-line equation continuation
+is not changed in this repair.
+
+All nine general test groups pass, with independent scaled tests for
+nested fractions, vector and image-mask rules, tall brackets, reversed
+occurrence order, equal-sized scripts, the 5% size allowance and 2%
+baseline displacement. The original five documents and the supplementary
+paper pass grammar and physical-ID ownership validation (313 physical
+sheets, 454 logical pages). The final axis guard was rechecked on the
+bitmap-font document and the supplementary and corrected 6424 inputs;
+an exhaustive anchor comparison found that it changes no glyph references
+in the other supplied physical archives. All 20 earlier 6424 corrections
+matched 43 occurrences; the page 4 figure label and page 7 equation 4
+regressions passed.
+
+Direct full-document comparisons with v0.3.1 preserve counts of physical
+and logical pages, regions, columns, headers, footers, figures, tables and
+footnotes for the five original documents (205 figures and 25 tables in
+both versions). The bitmap-font primer's 482 paragraphs are also preserved.
+Bullier's paragraphs change from 873 to 888; these boundaries have not all
+been manually reviewed. The number of recognised fractions in IntroCyb
+changes from nine to two; the old proposals included cropped prose and
+angle marks on either side of graphic rules. An ambiguous rule on physical
+sheet 86 remains a possible false fraction. These checks establish structural
+and targeted mathematical correctness, not semantic correctness of every
+formula. No new OCR, physical extraction, grammar, RAG schema, or reviewer
+preferences are required or changed.
+
+
+### 3.26 v0.4.0-rc1 — PP-DocLayoutV4 integration candidate
+
+Layout inference is delegated to the installed pretrained model once per
+physical page, loading the model once per document. The model is confined to
+an isolated subprocess and receives a 144-dpi displayed-page raster. Its
+returned rectangles are converted to displayed PDF points and persisted
+with the original physical page. The logical viewport translates boxes
+when a landscape sheet splits into two pages. Model output never invents a
+glyph, duplicates an occurrence or directly emits a grammar node.
+
+V4 inline and displayed formula proposals select native glyphs only inside
+the active grammar scope. Ordinary Roman-word false detections are guarded;
+the existing recursive maths productions reconstruct scripts, operators,
+fractions, brackets and arrays from the original glyph and rule geometry.
+Adjacent wholly enclosed display bands can be merged. The original
+standalone heuristic remains only for the original isolated unit fixtures;
+it is unavailable in the CLI's run/page-layout/refresh parsing path. It
+was removed in rc5 after migrating those fixtures to explicit detector proposals.
+
+Figure recognition accepts V4 image/chart boxes, joins overlapping or
+caption-linked panels and supplements these with DEX's native geometry.
+Table proposals can constrain and reinforce native cell recognition, and
+suppress overlapping image proposals. Existing Camelot-derived cell
+extraction and table alignment, original object ownership and native figure
+fallback stay in place. Dense vector region expansion batches contained zero-gap objects without
+changing the geometric envelope; native IDs avoid expensive dictionary comparisons.
+The PDFFigures-inspired obstacle-bounded region
+helper is still used by native fallback; its notice remains. No separate
+PDFFigures executable is used. Full retirement of that helper requires the
+integrated figure regression to pass, not merely the stand-alone detector
+benchmark. The integration is a scoped adaptation, not an exact replay of
+the stand-alone post-processing fusion algorithm.
+
+The model and PaddleOCR declare Apache-2.0; upstream weights are not
+redistributed. See THIRD_PARTY_LICENSES.txt.
+
+
+### 3.27 v0.4.0-rc2 — reviewer toolbar and glyph usage pane
+
+Reviewer-only changes on the v0.4.0-rc1 candidate. The document selector
+precedes the DEX title; Original PDF follows Document Review; the rightmost
+display controls are Zoom, Glyph boxes and Hyperlinks, separated from
+unresolved glyph navigation by a matching bold vertical bar. Original PDF
+is hidden during Glyph Review, as before.
+
+Glyph Review no longer has a duplicate right-hand correction editor.
+Source examples occupy the top of a sticky right pane, with independent
+scrolling for the examples and the palette area below. A ResizeObserver
+measures the wrapped sticky header so that the pane does not overlap it.
+Palettes retain their Unicode tooltips and clipboard copying. Existing
+catalogue editing and Undo batch are unchanged; Mark selected unknown
+preserves the removed editor's unknown action using the existing batch
+save and undo API. Recognition, extraction, grammar, model dependencies,
+physical JSON and correction schemas are unchanged. Existing extracted
+documents can be opened directly using ./dex review. The earlier
+recognition acceptance limitations remain; this is not a stable release.
+
+
+### 3.28 v0.4.0-rc3 — paragraph profiles and regional typography
+
+The shared paragraph extent and profile functions in parser.py measure
+provisional paragraphs without a second grammatical parser. Physical
+extraction records the profiles before grammatical recognition. Region
+recognition now tests the actual gap against the local normal line/paragraph
+spacing, then examines sustained predominant font size or name below it.
+A short differently styled acknowledgement above the new section does not
+veto a common boundary. Multiple columns must corroborate a shared gap;
+single-column regions need stronger separation, and no visible ink may
+cross the cut. V4 figure, caption, table and display-formula proposals veto
+a typography cut when either adjoining candidate substantially overlaps them. There is no bibliography-specific rule. The existing
+recursive-descent grammar and object ownership requirements remain intact.
+
+The supplied dex.conf is packaged unchanged. The previous reviewer changes
+are included, including the full-height vertical zoom slider, removal of
+the two overlay toggles, the 2:1 Glyph Review pane split and grouped palettes.
+The V4 runtime/model dependency is unchanged; no extra pip package is needed.
+
+
+### 3.29 v0.4.0-rc4 — line profiles, shared measurements and hidden installation
+
+The physical extraction worker generates provisional line and paragraph
+profiles in the existing horizontal column scope. Each line holds ordered
+glyph IDs. The parser uses exact matching saved columns and line evidence
+for geometry, marker/caption hints and run counts, and can still rebuild a
+narrowed or translated scope. The recursive-descent grammar, glyph ownership,
+V4 formula and figure hypotheses, and copied Camelot code are unchanged.
+Dominant typography and style fractions use shared measurement code.
+Short predominantly underlined candidate headings require additional local
+separation evidence. Drop capitals are assigned to the first adjacent prose
+line, not repeated in the vertically spanned rows. The new features are
+heuristic evidence, not guarantees of heading or mathematical recognition.
+A fresh physical extraction is required to persist line profiles in older
+documents; grammar-only reparsing remains compatible with prior V4-backed
+physical JSON. The supplied configuration and reviewer HTML are unchanged.
+No additional runtime packages beyond rc3 are required.
+
+
+### 3.30 v0.4.0-rc5 — scope-safe figure consolidation, V4-guided masks and detection cleanup
+
+The legacy formula-region heuristic and its token grouping are removed.
+V4 proposes formula occurrence boundaries; DEX still performs recursive
+MathML recognition, including scripts, protected operator operands, fractions,
+radicals, delimiters and arrays. A visual formula may include a native rule
+extending beyond its glyph rectangle if it remains inside the same proposal.
+The glyphs and rules remain owned by one grammatical expression. Synthetic
+maths integration fixtures explicitly identify their intended formula
+regions; isolated grammar tests still call mathematical productions directly.
+
+Figure candidates with distinct, horizontally separated V4 regions and a
+shared vertical band are recognised independently. Each guided image takes
+only native objects whose centres fall in its region, attaching its own
+compatible external caption when available. Native fallback survives.
+Within a column, a figure wholly enclosed by another figure's image is
+consolidated into the containing image; all inner physical IDs (including
+any inner caption) are retained as artwork, and the outer caption remains
+the figure caption. Merely overlapping or adjacent figures are not removed.
+The original native obstacle-bounded geometry procedure and attribution
+remain necessary; the full stand-alone hybrid is not equivalent to the
+integrated grammar.
+
+The existing Camelot-derived table-cell alignment and ruled-grid methods
+remain. V4 table proposals also allow thin one-pixel monochrome masks to
+supply native horizontal and vertical grid rules. Closed cells are required,
+with unique glyph-centre ownership and a bounded leading band. The model's
+table label alone is not sufficient (e.g. theorem boxes and maths arrays).
+See the measured table body reference and scoring script in tests.
+
+Optimisation caches font-name normalisation and page proposal lookups,
+reuses exact local line evidence during physical profile generation, and
+groups typical paragraph-gap computations by font and size. The schema
+and supplied dex.conf are preserved; existing physical profile signatures
+may be regenerated because params.json gained a table parameter. No new
+runtime dependencies or installation commands are required.
+
+The reviewer displays raw JSON, physical properties and recognition
+evidence in Arial/Helvetica/sans-serif. During selected-document indexing,
+the full sticky toolbar becomes a yellow status bar with large bold text;
+the existing controls return when the indexing request completes.
