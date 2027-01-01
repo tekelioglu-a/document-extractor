@@ -5,9 +5,7 @@ inside the current sibling scope. Candidate geometry is not a second parser.
 """
 import builtins
 from collections import Counter, defaultdict
-from functools import lru_cache
 import json
-import hashlib
 import re
 import unicodedata
 from pathlib import Path
@@ -18,6 +16,13 @@ import geometry as geo
 from parser_context import (ParserContext, NoMatch, attempt, alternative,
                             optional, one_or_more, terminal)
 from emitter import node, atomic_json, mathml, elapsed
+from physical_profiles import (
+    glyph_value, horizontal, list_flat, attach_drop_capitals,
+    row_baseline, normal_spacing, glyph_style, normal_font_name,
+    font_name, row_font, typography_profile, visible_profile_glyph,
+    underline_rules, line_underline, line_profile, paragraph_profile,
+    paragraph_gaps, profile_signature, saved_line_index, saved_column,
+    line_evidence, column_profiles, physical_paragraph_profiles)
 from xml.etree.ElementTree import tostring
 
 def load_parameters(path=Path(__file__).resolve().with_name('params.json')):
@@ -43,9 +48,6 @@ def load_parameters(path=Path(__file__).resolve().with_name('params.json')):
     p['_operator_index']={c:sorted(entries,key=lambda item:len(item[0]),reverse=True) for c,entries in index.items()}
     return p
 
-
-def glyph_value(g):
-    return g.get('unicode') or '�'
 
 
 def word_gap(ctx,a,b):
@@ -210,6 +212,12 @@ def logical_scopes(ctx,split,raster=None):
 
 def physical_page(ctx,split,number,raster=None,support=None):
     """PHYSICAL_PAGE: one logical page, or two portrait pages left-to-right."""
+    if 'table_profiles' in ctx.page and (ctx.page.get('_profiles_invalid') or
+            ctx.page.get('profile_signature')!=profile_signature(ctx.params)):
+        from table_profiles import table_profiles
+        outside=outside_items(ctx)
+        with ctx.scope([g for g in ctx.available() if g['id'] not in outside]):
+            ctx.page=dict(ctx.page,table_profiles=table_profiles(ctx))
     w,h=ctx.page['width'],ctx.page['height']
     physical_number=ctx.page['number']
     scopes,sheet_only=logical_scopes(ctx,split,raster)
@@ -333,9 +341,6 @@ def page(ctx):
                     number=ctx.page['number'],bbox=[0,0,ctx.page['width'],ctx.page['height']],
                     outside_layout=sorted(outside))
 
-
-def horizontal(g):
-    return abs(g.get('dir',[1,0])[0])>0.9
 
 
 def centre(g,axis):
@@ -465,8 +470,12 @@ def margin_observation(ctx,top):
 
 def margin_candidate(ctx,top):
     items,rules,strong,keys=margin_observation(ctx,top)
+    reserved={k for q in ctx.page.get('table_profiles',[]) if q['rows'] for k in q['glyph_ids']}
+    if any(g['id'] in reserved for g in items):
+        return [],[]
+    table_rules={k for q in ctx.page.get('table_profiles',[]) if q['rows'] for k in q['rule_ids']}
     if strong or any(getattr(ctx,'margin_support',{}).get(k,0)>=2 for k in keys):
-        return items,rules
+        return items,[g for g in rules if g['id'] not in table_rules]
     return [],[]
 
 
@@ -504,7 +513,8 @@ def footnote_candidate(ctx,body):
     # smaller text aligned with its start, within the same column. Infer the
     # right edge from nearby normal body runs, not the whole page.
     notes=[]; bars=[]
-    for bar in sorted((g for g in body if rule_like(ctx,g,s)),key=lambda g:g['bbox'][1]):
+    reserved={k for q in ctx.page.get('table_profiles',[]) if q['rows'] for k in q['glyph_ids']+q['rule_ids']}
+    for bar in sorted((g for g in body if g['id'] not in reserved and rule_like(ctx,g,s)),key=lambda g:g['bbox'][1]):
         x,y,X,Y=bar['bbox']
         if y<h*p['footnote_start_fraction'] or X-x<p['separator_min_width_em']*s or Y-y>p['separator_max_height_em']*s:
             continue
@@ -527,8 +537,8 @@ def footnote_candidate(ctx,body):
             continue
         selected=[g for g in body if g['kind']=='glyphs' and centre(g,1)>Y and
                   x-s<=centre(g,0)<=edge+s]
-        if selected:
-            internal=[g for g in body if g is not bar and rule_candidate(g)
+        if selected and not any(g['id'] in reserved for g in selected):
+            internal=[g for g in body if g is not bar and g['id'] not in reserved and rule_candidate(g)
                       and geo.contains(geo.bounds(selected),g['bbox'])
                       and mathematical_rule(ctx,g,selected,geo.size(selected))]
             with ctx.scope(selected+internal):
@@ -607,6 +617,16 @@ def region_columns(ctx,items,split_typography=True):
     """Column scopes of the first contiguous region of the remaining body."""
     s=geo.size([g for g in items if g['kind']=='glyphs'])
     bands=centre_gutters(ctx,items)
+    # A certified physical table is a spanning object for page gutter
+    # evidence, not a collection of independent document columns.
+    ids={g['id'] for g in items}
+    protected=[q['bbox'] for q in ctx.page.get('table_profiles',[]) if q['rows']
+               and set(q['glyph_ids'])<=ids]
+    for b in protected:
+        bands=[piece for y,Y,x,n in bands for piece in
+               ([(y,min(Y,b[1]),x,n),(max(y,b[3]),Y,x,n)] if b[0]<x<b[2] and y<b[3] and b[1]<Y else [(y,Y,x,n)])
+               if piece[0]<piece[1]]
+    bands.sort()
     # Group sustained gutter bands with common vertical extent; column count
     # can change after a full-width object. Evidence is local, not page-wide.
     grouped=[]
@@ -622,7 +642,7 @@ def region_columns(ctx,items,split_typography=True):
     # or graphical objects. Use whole physical run bounds to avoid splitting
     # a title, caption or a baseline band at a region boundary.
     runs=page_runs(ctx,items)
-    shapes=[geo.bounds(r) for r in runs]+[g['bbox'] for g in items if g['kind']!='glyphs']
+    shapes=[geo.bounds(r) for r in runs]+[g['bbox'] for g in items if g['kind']!='glyphs']+protected
     top,bottom=geo.bounds(items)[1::2]
     segments=[]; cursor=top
     for index,(y,Y,xs) in enumerate(grouped):
@@ -662,7 +682,7 @@ def region_columns(ctx,items,split_typography=True):
         selected=[g for g in items if y<=centre(g,1)<Y or j==len(segments)-1 and centre(g,1)==Y]
         if not selected:
             continue
-        if any(g['bbox'][0]<x<g['bbox'][2] for g in selected if g['kind']!='glyphs' for x in xs):
+        if any(g['bbox'][0]<x<g['bbox'][2] for g in selected if g['kind']!='glyphs' for x in xs) or any(b[0]<x<b[2] and y<b[3] and b[1]<Y for b in protected for x in xs):
             xs=[]
         cols=[[] for _ in range(len(xs)+1)]
         for g in selected:
@@ -686,7 +706,7 @@ def typography_region(ctx,cols):
     cfg=ctx.params['geometry']; tol=ctx.params['paragraph']['minimum_relative_font_size_difference']
     # Graphic labels and captions can have a large typography change without
     # being prose. Keep V4's figure/table/formula scope intact.
-    protected=layout_boxes(ctx,'image','chart','figure_title','table','table_title','display_formula')
+    protected=layout_boxes(ctx,'image','chart','figure_title','table','table_title','display_formula')+[q['bbox'] for q in ctx.page.get('table_profiles',[]) if q['rows']]
     protection=ctx.params['layout_detector']['native_graphic_coverage']
     windows=[]
     for col in cols:
@@ -819,301 +839,6 @@ def block_rows(ctx,glyphs):
     return attach_drop_capitals(ctx,rows)
 
 
-def attach_drop_capitals(ctx,rows):
-    if len(rows)<2:
-        return rows
-    size=geo.size(list_flat(rows))
-    candidates=[g for r in rows for g in r if len(glyph_value(g))==1 and glyph_value(g).isupper()
-                and g.get('size',0)>=2*size and horizontal(g)]
-    if not candidates:
-        return rows
-    protected=layout_boxes(ctx,'image','chart','table','inline_formula','display_formula')
-    for g in candidates:
-        b=g.get('ink_bbox') or g['bbox']
-        if any(coverage(b,q)>=.5 for q in protected):
-            continue
-        neighbours=[]
-        for i,r in enumerate(rows):
-            ordinary=[a for a in r if a['id']!=g['id'] and visible_profile_glyph(a)]
-            if len(ordinary)<4 or sum(glyph_value(a).isalpha() for a in ordinary)<.6*len(ordinary):
-                continue
-            box=geo.bounds(ordinary); local=geo.size(ordinary)
-            if g['size']<2*local or not (b[0]<box[0] and -local*.15<=box[0]-b[2]<=local*1.5):
-                continue
-            if geo.overlap(b,box,1)>=.5*(box[3]-box[1]):
-                neighbours.append((i,box,local))
-        if len(neighbours)<2:
-            continue
-        first,box,local=neighbours[0]
-        if abs(b[1]-box[1])>local or any(abs(q[1][0]-box[0])>.5*local for q in neighbours):
-            continue
-        if any(j-i!=1 and any(a['id']!=g['id'] for r in rows[i+1:j] for a in r)
-               for (i,_,_),(j,_,_) in zip(neighbours,neighbours[1:])):
-            continue
-        for r in rows:
-            r[:]=[a for a in r if a['id']!=g['id']]
-        rows[first].insert(0,dict(g,_drop_capital_span=len(neighbours)))
-    return [r for r in rows if r]
-
-
-
-def row_baseline(row):
-    return median(geo.baseline(g) for g in row if not g.get('_drop_capital_span')) if any(not g.get('_drop_capital_span') for g in row) else median(geo.baseline(g) for g in row)
-
-
-def normal_spacing(rows,s,p,extended=None):
-    gaps=[row_baseline(b)-row_baseline(a) for a,b in zip(rows,rows[1:])]
-    if extended:
-        wider=[d for d in gaps if p['normal_spacing_min_em']*s<=d<=extended*s]
-        if len(wider)>=3:
-            return median(wider)
-    return median([d for d in gaps if p['normal_spacing_min_em']*s<=d<=p['normal_spacing_max_em']*s] or [s])
-
-
-def glyph_style(g,key,flag):
-    value=(g.get('label') or {}).get(key)
-    return bool(g.get('flags',0)&flag) if value is None else bool(value)
-
-
-@lru_cache(maxsize=4096)
-def normal_font_name(name):
-    return re.sub(r'^[A-Z]{6}\+','',name)
-
-
-def font_name(g):
-    return normal_font_name(g.get('font') or '')
-
-
-def row_font(row):
-    # Keep the joint font/style mode used by existing recognition rules.
-    return Counter((font_name(g),glyph_style(g,'bold',16),glyph_style(g,'italic',2))
-                   for g in row).most_common(1)[0][0]
-
-
-def typography_profile(glyphs,params):
-    glyphs=[g for g in glyphs if visible_profile_glyph(g) and not g.get('_drop_capital_span')]
-    tol=params['paragraph']['minimum_relative_font_size_difference']
-    sizes=Counter(g['size'] for g in glyphs if g.get('size',0)>0)
-    groups=[]
-    for size,count in sorted(sizes.items()):
-        if groups and geo.relative_difference(size,groups[-1][0][0])<tol:
-            groups[-1].append((size,count))
-        else:
-            groups.append([(size,count)])
-    mode=max(groups,key=lambda g:sum(n for _,n in g),default=[])
-    fonts=Counter(font_name(g) for g in glyphs if font_name(g))
-    letters=[g for g in glyphs if glyph_value(g).isalpha()]
-    n=len(glyphs)
-    return dict(dominant_font_name=fonts.most_common(1)[0][0] if fonts else None,
-                dominant_font_size=max(mode,key=lambda p:p[1])[0] if mode else None,
-                bold_fraction=sum(glyph_style(g,'bold',16) for g in glyphs)/n if n else None,
-                italic_fraction=sum(glyph_style(g,'italic',2) for g in glyphs)/n if n else None,
-                uppercase_fraction=sum(glyph_value(g).isupper() for g in letters)/len(letters) if letters else None,
-                font_count=len(fonts))
-
-
-def visible_profile_glyph(g):
-    return g.get('type')!=3 and not g.get('empty_ink') and not (g.get('unicode') or '').isspace()
-
-
-def underline_rules(ctx):
-    # Only simple thin vector strokes/filled strips, not chart outlines.
-    if not hasattr(ctx,'_underline_rules'):
-        ctx._underline_rules=[g for g in ctx.objects.values() if g['kind']=='paths' and g.get('type') in ('s','f','fs')
-                              and len(g.get('items',[]))==1 and g['items'][0][0] in ('l','re')
-                              and g['bbox'][2]-g['bbox'][0]>max(1,4*(g['bbox'][3]-g['bbox'][1]))]
-    return [g for g in ctx._underline_rules if g['id'] in ctx.scope_ids and g['id'] not in ctx.consumed]
-
-
-def line_underline(ctx,row,rules=None):
-    glyphs=[g for g in row if visible_profile_glyph(g) and not g.get('_drop_capital_span')]
-    if not glyphs:
-        return None,[]
-    b=geo.bounds(glyphs); base=row_baseline(row); size=geo.size(glyphs)
-    # Fraction bars and table grid lines are not underlining evidence.
-    if any(coverage(b,box)>=ctx.params['layout_detector']['native_graphic_coverage']
-           for box in layout_boxes(ctx,'table','image','chart','display_formula','inline_formula')):
-        return None,[]
-    candidates=[g for g in (underline_rules(ctx) if rules is None else rules)
-                if base<=g['bbox'][1]<=g['bbox'][3]<=base+.35*size
-                and geo.overlap(b,g['bbox'],0) and g['bbox'][2]-g['bbox'][0]<=b[2]-b[0]+size]
-    covered=sum(any(geo.overlap(g['bbox'],r['bbox'],0)>=.5*(g['bbox'][2]-g['bbox'][0])
-                    for r in candidates) for g in glyphs)
-    return covered/len(glyphs),[g['id'] for g in candidates]
-
-
-def line_profile(ctx,row,rules=None):
-    glyphs=[g for g in row if visible_profile_glyph(g)]
-    value=plain(ctx,row); b=geo.bounds(row)
-    q=typography_profile(glyphs,ctx.params)
-    math_count=sum(any(unicodedata.category(c)=='Sm' or c in ctx.params['_delimiter_extenders']
-                       for c in glyph_value(g)) for g in glyphs)
-    ops=sum(bool(operator_prefix(ctx,row[i:])[0]) for i,g in enumerate(row)
-            if glyph_value(g)[0] in ctx.params['_operator_index'])
-    proposal_ids=[i for i,p in enumerate(ctx.page.get('layout_proposals',[]))
-                  if geo.overlap(b,p['bbox'],0) and geo.overlap(b,p['bbox'],1)]
-    base=row_baseline(row); size=q['dominant_font_size'] or geo.size(row)
-    displaced=[g for g in glyphs if not g.get('_drop_capital_span') and g.get('size',0)<.9*size
-               and abs(geo.baseline(g)-base)>.15*size]
-    cap=next((g for g in row if g.get('_drop_capital_span')),None)
-    under,under_ids=line_underline(ctx,row,rules)
-    near_rules=[r for r in rules or [] if geo.overlap(b,r['bbox'],0) and geo.gap(b,r['bbox'],1)<=size]
-    if not hasattr(ctx,'_profile_images'):
-        ctx._profile_images=[g for g in ctx.objects.values() if g['kind']=='images']
-    image_ids=[g['id'] for g in ctx._profile_images if g['id'] in ctx.scope_ids and geo.overlap(b,g['bbox'],0) and geo.gap(b,g['bbox'],1)<=size]
-    return dict(q,id='line:'+row[0]['id'],glyph_ids=[g['id'] for g in row],bbox=b,baseline=base,
-                baseline_gap=None,gap=None,direction=row[0].get('dir',[1,0]),glyph_count=len(glyphs),
-                word_count=len(value.split()),starts_with_marker=bool(marker_match(ctx,row)),
-                starts_with_uppercase=bool(value and value[0].isupper()),
-                ends_with_punctuation=value[-1] if value and unicodedata.category(value[-1]).startswith('P') else None,
-                ends_with_hyphen=value.endswith(('-', '‐','‑')),caption_marker=bool(caption_start(ctx,row)),
-                run_count=len(row_runs(ctx,row)),maths_symbol_count=math_count,maths_operator_count=ops,
-                maths_symbol_fraction=math_count/len(glyphs) if glyphs else None,
-                has_subscripts=any(geo.baseline(g)>base for g in displaced),
-                has_superscripts=any(geo.baseline(g)<base for g in displaced),
-                has_fraction_bars=any(r['bbox'][1]<base and b[1]<r['bbox'][1]<b[3] for r in near_rules
-                                      if any(ctx.page['layout_proposals'][i]['label'] in ('inline_formula','display_formula')
-                                             for i in proposal_ids)),
-                layout_proposal_ids=proposal_ids,nearby_rule_ids=[r['id'] for r in near_rules],nearby_image_ids=image_ids,
-                underline_fraction=under,underline_path_ids=under_ids,
-                drop_capital_id=cap['id'] if cap else None,drop_capital_span=cap['_drop_capital_span'] if cap else None)
-
-
-def paragraph_profile(rows,params,lines=None):
-    """Measure a paragraph's physical evidence, without committing ownership."""
-    glyphs=[g for r in rows for g in r if visible_profile_glyph(g)]
-    baselines=[row_baseline(r) for r in rows]
-    pitches=[b-a for a,b in zip(baselines,baselines[1:]) if b>a]
-    starts=[geo.bounds(r)[0] for r in rows]
-    cap=next((g for g in rows[0] if g.get('_drop_capital_span')),None)
-    comparisons=starts[cap['_drop_capital_span']:] if cap else starts[1:]
-    under=[(q['underline_fraction'],q['glyph_count']) for q in lines or [] if q['underline_fraction'] is not None]
-    denom=sum(n for _,n in under)
-    return dict(typography_profile(glyphs,params),
-                line_spacing=median(pitches) if pitches else None,paragraph_spacing=None,gap=None,
-                first_line_indent=starts[0]-median(comparisons) if comparisons else None,
-                line_count=len(rows),glyph_count=len(glyphs),bbox=geo.bounds(list_flat(rows)),
-                line_ids=[q['id'] for q in lines] if lines is not None else None,
-                underline_fraction=sum(v*n for v,n in under)/denom if denom else None,
-                drop_capital_id=cap['id'] if cap else None)
-
-
-def paragraph_gaps(profiles,params):
-    """Store one gap per boundary and a robust typical gap for similar prose."""
-    tol=params['paragraph']['minimum_relative_font_size_difference']
-    def similar(a,b):
-        s,t=a['dominant_font_size'],b['dominant_font_size']
-        return bool(s and t and a['dominant_font_name']==b['dominant_font_name'] and geo.relative_difference(s,t)<tol)
-    for a,b in zip(profiles,profiles[1:]):
-        a['gap']=b['bbox'][1]-a['bbox'][3]
-    peers=defaultdict(builtins.list)
-    for p,q in zip(profiles,profiles[1:]):
-        if p['gap']>=0 and similar(p,q):
-            peers[p['dominant_font_name']].append(p)
-    values={}
-    for a in profiles:
-        key=a['dominant_font_name'],a['dominant_font_size']
-        if key not in values:
-            gaps=[p['gap'] for p in peers[key[0]] if similar(a,p)]
-            values[key]=median(gaps) if gaps else None
-        a['paragraph_spacing']=values[key]
-
-
-def profile_signature(params):
-    return hashlib.sha256(json.dumps({k:v for k,v in params.items() if not k.startswith('_')},
-                                    sort_keys=True).encode()).hexdigest()
-
-
-def saved_line_index(ctx):
-    if not hasattr(ctx,'_saved_lines'):
-        valid=not ctx.page.get('_profiles_invalid') and ctx.page.get('profile_signature')==profile_signature(ctx.params)
-        ctx._saved_lines={q['id']:q for q in ctx.page.get('line_profiles',[]) if valid}
-        ctx._saved_rows={tuple(q['glyph_ids']):q for q in ctx._saved_lines.values()}
-    return ctx._saved_lines
-
-
-def saved_column(ctx,col,glyphs):
-    index=saved_line_index(ctx)
-    if not index:
-        return None,None
-    for saved in ctx.page.get('paragraph_profiles',[]):
-        if saved['column_bbox']!=geo.bounds(col) or saved['glyph_count']!=len(glyphs):
-            continue
-        if saved.get('other_ids')!=sorted(g['id'] for g in col if g['kind']!='glyphs' or not horizontal(g)):
-            continue
-        lines=[index.get(k) for k in saved.get('line_ids',[])]
-        if not lines or any(q is None for q in lines):
-            continue
-        ids=[k for q in lines for k in q['glyph_ids']]
-        if len(ids)==len(glyphs) and set(ids)=={g['id'] for g in glyphs}:
-            return saved,lines
-    return None,None
-
-
-def line_evidence(ctx,row):
-    saved_line_index(ctx)
-    return ctx._saved_rows.get(tuple(g['id'] for g in row))
-
-
-def column_profiles(ctx,col,use_saved=True,store_lines=None):
-    """Reuse exact physical evidence; otherwise measure the current column."""
-    glyphs=[g for g in col if g['kind']=='glyphs' and horizontal(g)]
-    if not glyphs:
-        return []
-    if use_saved:
-        saved,_=saved_column(ctx,col,glyphs)
-        if saved is not None:
-            return saved['paragraphs']
-    with ctx.scope(col):
-        rows=block_rows(ctx,glyphs)
-        normal=normal_spacing(rows,geo.size(glyphs),ctx.params['geometry'],ctx.params['grouping']['gap_multiplier'])
-        rules=underline_rules(ctx) if store_lines is not None else None
-        lines=[line_profile(ctx,r,rules) for r in rows] if store_lines is not None else None
-        if lines is not None:
-            for a,b in zip(lines,lines[1:]):
-                a['gap']=b['bbox'][1]-a['bbox'][3]
-                a['baseline_gap']=b['baseline']-a['baseline']
-            store_lines.extend(lines)
-            ctx._saved_rows.update((tuple(q['glyph_ids']),q) for q in lines)
-        profiles=[]; pos=0
-        while rows:
-            selected=paragraph_extent(ctx,rows,normal)
-            profiles.append(paragraph_profile(selected,ctx.params,lines[pos:pos+len(selected)] if lines is not None else None))
-            pos+=len(selected)
-            rows=rows[len(selected):]
-    paragraph_gaps(profiles,ctx.params)
-    return profiles
-
-
-def physical_paragraph_profiles(page,params):
-    """Persist non-owning, provisional line and paragraph evidence."""
-    ctx=ParserContext(page,params)
-    # OCR can change Unicode/style while keeping identical occurrence IDs.
-    # A regeneration must never consult the former page's line evidence.
-    ctx._saved_lines={}; ctx._saved_rows={}
-    outside=outside_items(ctx)
-    remaining=[g for g in ctx.available() if g['id'] not in outside]
-    all_lines=[]; result=[]
-    while remaining:
-        cols=region_columns(ctx,remaining,split_typography=False)
-        if not cols:
-            break
-        for col in cols:
-            lines=[]; profiles=column_profiles(ctx,col,use_saved=False,store_lines=lines)
-            if profiles:
-                all_lines.extend(lines)
-                result.append(dict(column_bbox=geo.bounds(col),glyph_count=sum(g['kind']=='glyphs' and horizontal(g) for g in col),
-                                   other_ids=sorted(g['id'] for g in col if g['kind']!='glyphs' or not horizontal(g)),
-                                   line_ids=[q['id'] for q in lines],paragraphs=profiles))
-        assigned={g['id'] for col in cols for g in col}
-        if not assigned:
-            break
-        remaining=[g for g in remaining if g['id'] not in assigned]
-    page['line_profiles']=all_lines
-    page['profile_signature']=profile_signature(params)
-    return result
-
-
 def recognised_paragraph_profile(ctx,rows):
     lines=[line_evidence(ctx,r) for r in rows]
     if all(q is not None for q in lines):
@@ -1233,7 +958,11 @@ def paragraph_extent(ctx,rows=None,normal=None):
     continuation_x=None
     indent=p['indent_em']*s
     graphics=ctx.available('images')+ctx.available('paths')
+    table_ids=[set(q['glyph_ids']) for q in ctx.page.get('table_profiles',[]) if q['rows']]
+    first_ids={g['id'] for g in first}
     for index,(previous,r) in enumerate(zip(rows,rows[1:]),1):
+        if any(not first_ids&ids and {g['id'] for g in r}<=ids for ids in table_ids):
+            break
         a,b=geo.bounds(previous),geo.bounds(r)
         current,prior=line_evidence(ctx,r),line_evidence(ctx,previous)
         d=(current['baseline'] if current else row_baseline(r))-(prior['baseline'] if prior else row_baseline(previous))
@@ -2279,12 +2008,70 @@ def table_rules(ctx,rows):
     return [],[frame] if frame else [],band
 
 
+def profiled_table(ctx,rows):
+    """Validate a physical plan in the leading grammar scope, then own it."""
+    first={g['id'] for g in rows[0]}
+    for q in ctx.page.get('table_profiles',[]):
+        if not q['rows']:
+            continue
+        glyphs=set(q['glyph_ids']); rules=set(q['rule_ids']); ids=glyphs|rules
+        if not first<=glyphs or not ids<=ctx.scope_ids-ctx.consumed:
+            continue
+        # Scope is complete, disjoint, and at the leading edge; no physical
+        # object may be reused by a sibling cell or by the figure production.
+        actual=[k for r in q['rows'] for c in r for k in c['glyph_ids']]
+        if len(actual)!=len(glyphs) or set(actual)!=glyphs or glyphs&rules:
+            continue
+        with ctx.scope([ctx.objects[k] for k in q['glyph_ids']]):
+            if matrix_parts(ctx) is not None:
+                continue
+        with ctx.production(),ctx.scope([ctx.objects[k] for k in q['glyph_ids']+q['rule_ids']]):
+            ctx.consume([ctx.objects[k] for k in q['rule_ids']])
+            out=[]
+            for r in q['rows']:
+                cells=[([ctx.objects[k] for k in c['glyph_ids']],c['bbox']) for c in r]
+                positions=[{k:c[k] for k in ('row','column','rowspan','colspan')} for c in r]
+                with ctx.scope(list_flat([gs for gs,_ in cells])):
+                    out.append(table_row(ctx,cells,positions))
+            if ctx.available():
+                raise NoMatch()
+        # Captions below confirmed tables are associated only with adjacent
+        # remaining text. A V4 figure_title is evidence, not ownership.
+        caption=None
+        following=[r for r in rows if all(g['id'] not in ctx.consumed for g in r)]
+        if following:
+            for candidate in q.get('caption_candidates',[]):
+                b=candidate['bbox']
+                if b[1]<q['bbox'][3] or not all(box_contains_center(g,b) for g in following[0]):
+                    continue
+                cap=[]
+                for r in following:
+                    if not all(box_contains_center(g,b) for g in r):
+                        break
+                    cap.append(r)
+                if cap and (candidate['label']=='table_title' or re.match(r'^Table\s+\w',plain(ctx,cap[0]),re.I)
+                            or q['method']=='mask_comparison' and candidate['label']=='figure_title'):
+                    caption=scoped(ctx,list_flat(cap),table_title)
+                    break
+        note=None
+        following=[r for r in rows if all(g['id'] not in ctx.consumed for g in r)]
+        if following and re.match(r'^Notes?\s*:\s*\S',plain(ctx,following[0]),re.I) and geo.gap(q['bbox'],geo.bounds(following[0]),1)<=ctx.params['grouping']['gap_multiplier']*geo.size(following[0]):
+            note=scoped(ctx,list_flat(paragraph_extent(ctx,following)),table_note)
+        return node('table',[caption,*out,note],items=[ctx.objects[k] for k in q['rule_ids']],
+                    bbox=q['bbox'],table_profile_id=q['id'])
+    return None
+
+
 def table(ctx,rows=None,normal=None):
     """TABLE proposes a leading region; cells are disjoint before parsing.
     Text alignment network inspired by Camelot and logical rows by Nurminen.
     """
     rows=block_rows(ctx,ctx.available('glyphs')) if rows is None else rows
-    if len(rows)<2 or ctx.page.get('raster_bbox'):
+    if not rows or ctx.page.get('raster_bbox'):
+        raise NoMatch()
+    if recognised:=optional(ctx,lambda c:profiled_table(c,rows)):
+        return recognised
+    if len(rows)<2:
         raise NoMatch()
     title_rows=[]
     if re.match(r'^Table\s+\w',plain(ctx,rows[0]),re.I):
@@ -2591,7 +2378,12 @@ def figure(ctx,rows=None,normal=None):
     gs=list_flat(rows); s=geo.size(gs); p=ctx.params['geometry']
     factor=ctx.params['grouping']['gap_multiplier']
     margin=factor*max(s,normal or s)
-    graphics=ctx.available('images')+ctx.available('paths')
+    first={g['id'] for g in rows[0]} if rows else set()
+    reserved={k for q in ctx.page.get('table_profiles',[]) if q['rows']
+              and not first.intersection(q['glyph_ids'])
+              and set(q['glyph_ids']+q['rule_ids'])<=ctx.scope_ids-ctx.consumed
+              for k in q['rule_ids']}
+    graphics=[g for g in ctx.available('images')+ctx.available('paths') if g['id'] not in reserved]
     candidates=[g for g in graphics if g['bbox'][2]-g['bbox'][0]>p['figure_min_width_em']*s
                     and g['bbox'][3]-g['bbox'][1]>p['figure_min_height_em']*s]
     # V4 may recognise a chart composed entirely of small vector strokes.
@@ -2862,9 +2654,6 @@ def item_marker(ctx,footnote=False):
     ctx.consume(gs)
     return node('footnote_marker' if footnote else 'item_marker',items=gs,value=plain(ctx,gs))
 
-
-def list_flat(rows):
-    return [g for r in rows for g in r]
 
 
 def item_rows(ctx,rows,normal,footnote=False):

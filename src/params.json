@@ -23,7 +23,18 @@
     },
     "table": {
         "relative_alignment_tolerance": 0.02,
-        "mask_rule_max_relative_thickness": 0.10
+        "mask_rule_max_relative_thickness": 0.10,
+        "baseline_cluster_em": 0.45,
+        "stroke_width_em": 0.20,
+        "stroke_join_factor": 1.5,
+        "minimum_cell_em": 0.35,
+        "logical_track_fraction": 0.20,
+        "anchor_jitter_em": 0.18,
+        "key_definition_ratio": 0.5,
+        "minimum_anchor_rows": 3,
+        "candidate_gap_em": 3.8,
+        "minimum_glyphs": 12,
+        "minimum_anchor_hint_score": 0.70
     },
     "grouping": {
         "gap_multiplier": 3.0

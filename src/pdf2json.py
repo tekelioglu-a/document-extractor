@@ -34,7 +34,8 @@ from time import monotonic
 from xml.etree import ElementTree as ET
 from fontTools import agl
 from geometry import measure_glyphs
-from emitter import elapsed
+from physical_profiles import physical_paragraph_profiles
+from emitter import elapsed, atomic_json
 import pymupdf as pdf
 
 
@@ -291,7 +292,7 @@ def page_data(task):
             result['raw_layout_proposals']=evidence[1]
             result['layout_proposals']=evidence[1]
             result['layout_proposals'],result['native_figure_entities']=consolidate(result,params)
-        result['paragraph_profiles']=layout.physical_paragraph_profiles(result,params)
+        result['paragraph_profiles']=physical_paragraph_profiles(result,params)
         return result
 
 
@@ -443,12 +444,43 @@ def prepare_glyph_recognition(glyph_directory, disabled):
     return database, ocr
 
 
+def recognition_counts(rows):
+    """Each identity and all its occurrences belong to exactly one bucket."""
+    groups={}
+    for row in rows.values():
+        status=row['status'] if row['char'] is not None else 'Unidentified'
+        status={'Reference outline':'Dictionary','From geometry':'Geometric whitespace'}.get(status,status)
+        group=groups.setdefault(status,dict(identities=0,occurrences=0))
+        group['identities']+=1
+        group['occurrences']+=row['uses']
+    return dict(identities=len(rows),occurrences=sum(r['uses'] for r in rows.values()),by_source=groups)
+
+
 def recognise_glyphs(db, document, path, database, ocr, languages, disabled):
+    methods={name:dict(enabled=letter not in disabled,attempted_identities=0,seconds=0)
+             for letter,name in zip('dto',('dictionary','tesseract','glm_ocr'))}
+    for name in ('tesseract','glm_ocr'):
+        methods[name].update(calls=0,available=None)
+    initial=recognition_counts(catalogue.base_rows(db,document))
+    dictionary=methods['dictionary']
+    dictionary.update(eligible_identities=0,accepted_identities=0)
     if database is not None:
         from glyph_recognition import reference_recognition
-        reference_recognition(catalogue,db,document,database)
+        start=monotonic()
+        dictionary['accepted_identities']=reference_recognition(catalogue,db,document,database,dictionary)
+        dictionary['seconds']=monotonic()-start
     if 't' not in disabled or ocr is not None:
-        catalogue.recognise_document(db,document,path,ocr,languages,tesseract='t' not in disabled)
+        result=catalogue.recognise_document(db,document,path,ocr,languages,tesseract='t' not in disabled)
+        for prefix,name in (('tesseract','tesseract'),('glm','glm_ocr')):
+            methods[name].update({key[len(prefix)+1:]:value for key,value in result.items() if key.startswith(prefix+'_')})
+    automatic=recognition_counts(catalogue.base_rows(db,document))
+    for name,label in (('tesseract','Tesseract'),('glm_ocr','GLM-OCR')):
+        methods[name]['accepted_identities']=(automatic['by_source'].get(label,{}).get('identities',0)
+                                             -initial['by_source'].get(label,{}).get('identities',0))
+    return dict(initial=initial,automatic=automatic,
+                effective=recognition_counts(catalogue.effective_rows(db,document)),
+                methods=methods,manual_unknown_identities=sum(
+                    'char' in r and r['char'] is None for r in catalogue.read_corrections(document)['glyphs'].values()))
 
 
 def extract(source, output, manifest, glyph_directory, workers, fast=False, languages='eng', disabled=()):
@@ -502,13 +534,21 @@ def extract(source, output, manifest, glyph_directory, workers, fast=False, lang
                         catalogue.catalogue_document(db, target.resolve(), offsets, disabled=disabled)
                         document = db.execute('SELECT * FROM glyph_documents WHERE path=?',
                                             (str(target.resolve()),)).fetchone()
+                        extracted=monotonic()
                         try:
-                            recognise_glyphs(db,document,path,database,ocr,languages,disabled)
+                            stats=recognise_glyphs(db,document,path,database,ocr,languages,disabled)
                         finally:
                             refresh.apply_document(db, document, params)
                         document = db.execute('SELECT * FROM glyph_documents WHERE id=?',
                                               (document['id'],)).fetchone()
+                        recognised=monotonic()
                         layout.write_layout(document,params,db)
+                        stats.update(source=row['file'],format='dex-recognition-stats',
+                                     physical_stamp=target.stat().st_mtime_ns,
+                                     disabled=''.join(sorted(disabled)),
+                                     seconds=dict(extraction=extracted-start,recognition=recognised-extracted,
+                                                  parsing=monotonic()-recognised,total=monotonic()-start))
+                        atomic_json(target.with_name('recognition_stats.json'),stats)
                     print(f'{row["file"]}: {elapsed(monotonic()-start)}',flush=True)
                 except Exception as exc:
                     failures += 1

@@ -33,7 +33,7 @@ def installation():
 def detect(path, count):
     python, model = installation()
     if not python.is_file() or not all((model/name).is_file() for name in MODEL_FILES):
-        raise RuntimeError('PP-DocLayoutV4 is not installed; run ./setup-layout (see dex_manual.md)')
+        raise RuntimeError('PP-DocLayoutV4 is not installed; run ./dex check-tools (see dex_manual.md)')
     with tempfile.TemporaryDirectory() as tmp:
         output = Path(tmp) / 'regions.json'
         subprocess.run([str(python), "-E", "-s", __file__, str(path), str(model), str(output)], check=True,

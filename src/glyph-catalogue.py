@@ -363,7 +363,8 @@ class LocalOCR:
             self.available=False
             print(f'WARNING: local GLM-OCR unavailable: {error}; unresolved glyphs retained',file=sys.stderr)
             return None
-        self.seconds+=time.monotonic()-start
+        finally:
+            self.seconds+=time.monotonic()-start
         # A single glyph is being recognised, not a line or a formula.
         return value if len(value)==1 and valid_text(value) and not value.isspace() else None
 
@@ -384,8 +385,13 @@ def recognise_document(db, document, source, ocr, languages='eng', tesseract=Tru
         JOIN glyph_document_labels g ON g.doc=o.doc AND g.glyph=o.glyph
         WHERE o.doc=? AND g.char IS NULL AND o.visual IS NOT NULL
         """,(document['id'],)) if 'char' not in corrected.get(r['glyph'],{})}
+    result=dict(tesseract_available=bool(tess and tess.available),
+                glm_available=bool(ocr and ocr.available),
+                tesseract_attempted_identities=0, glm_attempted_identities=0,
+                tesseract_calls=0,tesseract_seconds=0,glm_calls=0,glm_seconds=0)
+    glm_start=(ocr.calls,ocr.seconds) if ocr else (0,0)
     if not pending:
-        return
+        return result
     attempted=set()
     reader=import_module('pdf2json')
     with pdf.open(source) as original:
@@ -430,22 +436,26 @@ def recognise_document(db, document, source, ocr, languages='eng', tesseract=Tru
                             context_cache[key]=None
                     context=context_cache[key]
                     if context:
+                        result["tesseract_attempted_identities"]+=1
                         z,x,y,chars=context
                         target=[box.x0*z-x,box.y0*z-y,box.x1*z-x,box.y1*z-y]
                         expected=contextual_character(target,chars)
                         if expected and tess.single(png.getvalue())==expected:
                             value,status=expected,'Tesseract'
                 if value is None and ocr is not None and ocr.available:
+                    result["glm_attempted_identities"]+=1
                     value=ocr.recognise(png.getvalue())
                 if value is not None:
                     with db:
                         db.execute("""UPDATE glyph_document_labels SET char=?,status=?
                                       WHERE doc=? AND glyph=? AND char IS NULL""",(value,status,document['id'],identity))
 
-    return dict(tesseract_calls=tess.calls if tess is not None else 0,
-                tesseract_seconds=tess.seconds if tess is not None else 0,
-                glm_calls=ocr.calls if ocr is not None else 0,
-                glm_seconds=ocr.seconds if ocr is not None else 0)
+    result.update(tesseract_calls=tess.calls if tess is not None else 0,
+                  tesseract_seconds=tess.seconds if tess is not None else 0,
+                  glm_calls=ocr.calls-glm_start[0] if ocr is not None else 0,
+                  glm_seconds=ocr.seconds-glm_start[1] if ocr is not None else 0,
+                  glm_available_at_end=bool(ocr and ocr.available))
+    return result
 
 
 # One document-local owner for edits, revisions and undo.

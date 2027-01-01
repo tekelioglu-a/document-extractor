@@ -21,7 +21,7 @@ def project_document(layout,pages,render=None):
     def project(n,sheet=None,anchors=None):
         kind=n['type']
         result={k:n[k] for k in ('type','value','key','number','attributes','mathml',
-                                  'row','column','rowspan','colspan','x','y','width','height') if k in n}
+                                  'row','column','rowspan','colspan','x','y','width','height','table_profile_id') if k in n}
         if kind=='figure' and [c['type'] for c in n['children']] not in (['image'],['image','figure_caption']):
             raise ValueError('Older figure grammar; run dex page-layout before RAG export')
         if kind=='image' and n['children']:
@@ -52,6 +52,20 @@ def project_document(layout,pages,render=None):
             for occurrence in link.get('anchor_objects',[]):
                 anchors.setdefault(occurrence,[]).append(link['id'])
         exported=dict(type='physical_page',number=number,children=[])
+        # Preserve uncertain geometry as metadata only. Never promote a
+        # rejected detector proposal to a semantic table or invent cells.
+        tables=[n for n in catalogue.walk(sheet) if n['type']=='table']
+        accepted={n.get('table_profile_id') for n in tables}
+        from geometry import overlap
+        unresolved=[]
+        for q in physical.get('table_profiles',[]):
+            b=q['bbox']
+            if q['id'] in accepted or any(overlap(b,t['bbox'],0)*overlap(b,t['bbox'],1)>=.5*(b[2]-b[0])*(b[3]-b[1]) for t in tables):
+                continue
+            unresolved.append(dict(bbox=b,method=q['method'],evidence=q['evidence'],
+                                   status='unverified',diagnostics=q['diagnostics'] or ['Physical cell plan not accepted by parser']))
+        if unresolved:
+            exported['unverified_table_candidates']=unresolved
         for page in sheet['children']:
             out=project(page,number,anchors)
             box=page['bbox']; middle=(sheet['bbox'][0]+sheet['bbox'][2])/2

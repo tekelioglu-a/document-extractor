@@ -58,6 +58,15 @@ class ParserContext:
             ids={g['id'] for g in objects}
             info['native_figure_entities']=[dict(q,bbox=[max(left,q['bbox'][0])-left,q['bbox'][1],min(right,q['bbox'][2])-left,q['bbox'][3]],native_ids=[k for k in q['native_ids'] if k in ids])
                  for q in self.page['native_figure_entities'] if ids.intersection(q['native_ids'])]
+        if 'table_profiles' in self.page:
+            ids={g['id'] for g in objects}
+            def local(b):
+                return [b[0]-left,b[1],b[2]-left,b[3]]
+            info['table_profiles']=[dict(q,bbox=local(q['bbox']),
+                 rows=[[dict(c,bbox=local(c['bbox'])) for c in r] for r in q['rows']],
+                 column_anchors=[dict(a,x=a['x']-left) for a in q.get('column_anchors',[])],
+                 caption_candidates=[dict(c,bbox=local(c['bbox'])) for c in q['caption_candidates']])
+                 for q in self.page['table_profiles'] if q['rows'] and set(q['glyph_ids']+q['rule_ids'])<=ids]
         return ParserContext(info,self.params,objects)
 
     def available(self, kind=None):

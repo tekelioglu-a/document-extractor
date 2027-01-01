@@ -129,7 +129,7 @@ class ReferenceMatcher:
         return None
 
 
-def reference_recognition(catalogue,db,document,database):
+def reference_recognition(catalogue,db,document,database,stats=None):
     """Exact vector matching; embedded font outlines avoid renderer hinting."""
     from importlib import import_module
     from fontTools.ttLib import TTFont
@@ -140,6 +140,8 @@ def reference_recognition(catalogue,db,document,database):
              FROM document_glyphs g JOIN glyph_document_labels l ON l.glyph=g.id
              WHERE l.doc=? AND l.char IS NULL AND g.preview IS NOT NULL""",(document['id'],))
                  if 'char' not in corrections.get(r[0],{})}
+        if stats is not None:
+            stats["eligible_identities"]=len(pending)
         if not pending:
             return 0
         matcher=ReferenceMatcher(reference)
@@ -164,7 +166,7 @@ def reference_recognition(catalogue,db,document,database):
                 # Unsupported Type 1/CFF/bitmap resource: use only exact SVG
                 # evidence, or leave unresolved, never infer a mapping.
                 continue
-        values={}
+        values={}; attempted=set()
         try:
             for offset in offsets:
                 page=reader.read_page(document,offset)
@@ -175,6 +177,7 @@ def reference_recognition(catalogue,db,document,database):
                     key=identities.get(g['id'])
                     if key not in pending or key in values or g.get('association')!='matched':
                         continue
+                    attempted.add(key)
                     xref=g.get('font_xref')
                     if xref is None and len(names.get(g.get('font'),[]))==1:
                         xref=names[g['font']][0]
@@ -199,6 +202,8 @@ def reference_recognition(catalogue,db,document,database):
         with db:
             db.executemany("UPDATE glyph_document_labels SET char=?,status='Reference outline' WHERE doc=? AND glyph=? AND char IS NULL",
                            ((value,document['id'],key) for key,value in values.items()))
+        if stats is not None:
+            stats["attempted_identities"]=len(attempted)
         return len(values)
 
 

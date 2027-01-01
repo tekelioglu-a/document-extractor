@@ -1,4 +1,4 @@
-"""Single dependency specification shared by check-tools and setup-layout."""
+"""Single dependency specification for check-tools and layout installation."""
 from pathlib import Path
 import hashlib
 import json

@@ -148,7 +148,7 @@ to the checkout; absolute user data paths are not rewritten. Normal recognition
 uses the local Ollama service for fallback GLM-OCR; fast mode skips OCR.
 The pinned requirements are not a minimal dependency specification.
 
-The one-time `setup-layout` command creates a separate `.layout_venv`
+The `./dex check-tools` installer creates a separate `.layout_venv`
 and installs the pinned PaddleOCR 3.8.0 and PaddlePaddle 3.3.1 packages with
 `python -m pip install`. It downloads the published PP-DocLayoutV4 model
 at a pinned revision and verifies all three file SHA-256 digests. It needs
@@ -185,7 +185,7 @@ Ollama with its model ID. A star marks unavailable or incompatible rows.
 Each pinned V4 component is verified by SHA-256. If there are repairable
 missing items, one confirmation offers the required and optional repairs.
 On Ubuntu this uses apt for OS components, the relevant virtual environment
-for pip packages, the shared setup-layout specification for V4 and Ollama
+for pip packages, the shared toolchain specification for V4 and Ollama
 pull for glm-ocr. The old optional CuPy and pix2tex probes are reported as
 legacy; current DEX does not invoke or automatically install them. It does
 not install packages automatically on a negative answer or on a read-only
@@ -224,6 +224,21 @@ are migrated automatically; retain your original configuration.
 | -x METHODS | Run only: disable dictionary (`d`), Tesseract (`t`), GLM-OCR (`o`), or any combination. |
 
 By default all three methods are enabled. Native PDF recognition and manual corrections remain enabled. `-x d` prevents persistent dictionary access and updates; excluded automatic labels are not reused. Options can be combined, e.g. `-x dto`, or repeated.
+
+Each successful `run` writes `recognition_stats.json` beside `physical.json`.
+It records distinct document-local glyph identities and glyph occurrences
+before recognition, after automatic recognition, and with saved corrections
+applied. The initial counts include reusable automatic labels from previous
+runs; the difference from the automatic counts measures newly assigned
+labels. Per-method enabled status, attempted identities, newly accepted
+identities and elapsed seconds are recorded. OCR call counts distinguish
+Tesseract's contextual and isolated calls from GLM-OCR requests. Dictionary
+attempts count distinct glyph identities actually examined. The timings
+separate physical extraction, recognition/publication, and parsing. These
+counts describe assignments, not independently verified accuracy. The file is
+a snapshot of the last successful run; later manual corrections or refresh
+do not update it. Geometric whitespace remains internal bookkeeping rather
+than an available reviewer filter.
 
 The standalone manifest and unimplemented glyph-audit commands have been
 removed; internal manifest handling remains. The unused language option
@@ -415,9 +430,11 @@ rather than editing a different line. Raw JSON and exported RAG are available.
 | src/glyph_recognition.py | Indexed exact reference-outline and targeted Tesseract recognition. |
 | src/cli-manifest.py | Internal manifest reuse, validation and inventory. |
 | src/cli-glyph-reference.py | OS-aware reference-font inventory. |
-| setup-layout, src/layout_detector.py | Install pinned V4 and isolated layout inference; persist displayed-page boxes. |
+| src/layout_detector.py | Install pinned V4 and isolated layout inference; persist displayed-page boxes. |
 | src/pdf2json.py | Physical extraction, glyph association, page offsets and scene. |
 | src/glyph-catalogue.py | Reference schema, transient index, local OCR and corrections. |
+| src/physical_profiles.py | Non-owning line and provisional paragraph measurements; validates saved evidence before reuse. |
+| src/table_profiles.py | Non-owning table geometry, rule centrelines, aligned column networks, cell plans and unresolved detector hints. |
 | src/parser_context.py | Scoped ownership and reversible transactions. |
 | src/parser.py | Recursive descent, page/region/column and semantic grammar. |
 | src/parser-bracket.py | Extensible bracket assembly and paired delimiter recognition within maths scope. |
@@ -429,8 +446,28 @@ rather than editing a different line. Raw JSON and exported RAG are available.
 | src/cli-review.py, src/review.html, src/scene.js | Lazy document indexing, sticky reviewer navigation and original scene renderer. |
 | tests/test_page_layout.py | Nine general test groups and independent PDFs. |
 | tests/test_layout_detector.py | Seven deterministic detector-to-grammar and dense vector integration tests. |
-| tests/replay_layout.py, tests/score_layout.py | Reproduce integration regression and score emitted objects using the prior benchmark files. |
+| tests/replay_layout.py, tests/score_layout.py, tests/score_tables.py | Reproduce integration regression and score emitted objects using the prior benchmark files. |
+| tests/test_table_profiles.py | Physical cell plans, geometry stability, ownership and unverified RAG evidence. |
 | THIRD_PARTY_LICENSES.txt | Existing applicable licences. |
+
+Line and provisional paragraph profiling now has its own module,
+`src/physical_profiles.py`, invoked by extraction and automatic-recognition
+publication. It records the same evidence in physical.json. The parser reads
+that evidence where the profile signature and glyph membership agree; when
+they do not, it recomputes the necessary local measurements. The profile
+module still calls shared grammar-aware candidate/row helpers in parser.py;
+this is a first separation of physical measurement, not a new grammar or
+a fully independent paragraph segmentation engine. Final ownership and
+paragraph classification remain with the parser.
+
+Table profiling now precedes line and paragraph profiling. It reconciles
+V4 table proposals with native rules and text alignment, preserves the
+Camelot-derived geometry fallback, and searches for independent native
+notation/definition alignment. Thin filled rules contribute their centreline,
+not both rectangle edges. Candidate rows and columns are measured before
+grammar; the parser still decides whether the entire candidate can be owned.
+A candidate may lose to the grammar and then remains a diagnostic, not a
+semantic table. No new third-party package is required.
 
 Parser parameters are read once per command. The former layout_region
 production is region, with identical meaning and parent relationships.
@@ -585,7 +622,28 @@ column descriptions containing column_bbox, glyph_count, other_ids,
 line_ids and paragraphs). A profile_signature binds the saved evidence
 to the measurement parameters. These measurements
 use the existing paragraph extent look-ahead without claiming occurrences.
-They are not grammatical paragraphs. Each paragraph record contains:
+They are not grammatical paragraphs. Each page also records
+`table_profiles`, a list of provisional table candidates:
+
+- `id`, `bbox`, `method`, `evidence` and `diagnostics`: stable occurrence
+  reference, physical body bounds, recognition mechanism, detector evidence
+  and any unresolved condition.
+- `glyph_ids`, `rule_ids`, `horizontal_rule_ids`, `vertical_rule_ids` and
+  `column_anchors`: proposed native membership and measured geometry.
+- `rows`: candidate cell bounds, native glyph IDs and one-based row/column
+  positions with rowspan and colspan. Empty cells are explicit. Cells must
+  form disjoint logical positions and must not reuse native glyphs.
+- `caption_candidates`: adjacent detector proposals. A caption is not part
+  of the physical table body; the parser may recognise an associated
+  table_title or table_note separately.
+- Unresolved V4 table proposals contain no certified cell grid. The parser
+  may still recognise these through its existing grammar. In RAG, rejected
+  proposals appear only as `unverified_table_candidates` metadata on the
+  physical page, never as fabricated semantic cells. Accepted tables carry
+  `table_profile_id` for traceability. Old physical files can still be
+  parsed; run `dex run -f` to persist new table evidence.
+
+Each paragraph record contains:
 
 - dominant_font_name (subset prefix removed), dominant_font_size (most frequent
   size cluster, using the existing 2% tolerance), line_spacing (median

@@ -12,6 +12,7 @@ from contextlib import closing
 from pathlib import Path
 from time import monotonic
 from emitter import elapsed, read_layout, layout_digest
+from physical_profiles import physical_paragraph_profiles
 
 from importlib import import_module
 catalogue = import_module('glyph-catalogue')
@@ -75,7 +76,7 @@ def apply_document(db, document, params=None):
                     import parser as layout
                     if params is None:
                         params=layout.load_parameters()
-                    page['paragraph_profiles']=layout.physical_paragraph_profiles(page,params)
+                    page['paragraph_profiles']=physical_paragraph_profiles(page,params)
                 yield page
         # Stage in the same directory; partial OCR output is never published.
         import tempfile
