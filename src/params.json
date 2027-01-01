@@ -86,7 +86,7 @@
     },
     "maths": {
         "function_names": ["exp", "log", "ln", "sin", "cos", "tan", "sinh", "cosh", "tanh"],
-        "delimiter_pairs": {"(": ")", "[": "]", "{": "}", "|": "|", "‖": "‖"},
+        "delimiter_pairs": {"(": ")", "[": "]", "{": "}", "|": "|", "‖": "‖", "∥": "∥"},
         "accent_symbols": "¯ˆ˜˙¨⃗",
         "delimiter_components": {
             "(": ["⎛", "⎝"],

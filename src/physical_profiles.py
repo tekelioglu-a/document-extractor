@@ -12,7 +12,7 @@ import re
 import unicodedata
 from statistics import median
 import geometry as geo
-from parser_context import ParserContext, NoMatch
+from physical_context import PhysicalContext
 from geometry import maths_baseline, script_baseline
 from table_profiles import table_text_plan
 
@@ -235,7 +235,7 @@ def paragraph_gaps(profiles,params):
 
 
 def profile_signature(params):
-    return hashlib.sha256(json.dumps({k:v for k,v in params.items() if not k.startswith('_')},
+    return hashlib.sha256(json.dumps(dict(profile_revision=5,parameters={k:v for k,v in params.items() if not k.startswith('_')}),
                                     sort_keys=True).encode()).hexdigest()
 
 
@@ -313,7 +313,7 @@ def physical_paragraph_profiles(page,params):
     # Never consult provisional region/figure evidence from an earlier pass.
     for key in ('physical_regions','outside_ids','figure_candidates'):
         page.pop(key,None)
-    ctx=ParserContext(page,params)
+    ctx=PhysicalContext(page,params)
     # OCR can change Unicode/style while keeping identical occurrence IDs.
     # A regeneration must never consult the former page's line evidence.
     ctx._saved_lines={}; ctx._saved_rows={}
@@ -369,29 +369,55 @@ def physical_paragraph_profiles(page,params):
     # V4 formula rectangles can localise a grid which would otherwise be
     # obscured by unrelated neighbouring prose. Store only physical IDs and
     # evidence, leaving syntax and object ownership to the maths parser.
-    from table_profiles import mathematical_array_grid
+    from table_profiles import array_candidates,truth_table_evidence
     candidates=page['recognition_candidates']['mathematical_array']=[]
-    for box in layout_boxes(ctx,'display_formula','inline_formula'):
-        glyphs=[g for g in ctx.available('glyphs') if geo.contains(box,g['bbox'],geo.size([g])*.2)]
-        if not glyphs:
+    glyphs=ctx.available('glyphs')
+    scopes=[([g for g in glyphs if box_contains_center(g,box)],True,False)
+            for box in layout_boxes(ctx,'display_formula','inline_formula')]
+    scopes.extend(([g for g in glyphs if box_contains_center(g,box)],True,True) for box in layout_boxes(ctx,'table'))
+    # Also allow native fenced arrays without V4. Use local fence windows,
+    # not the entire physical sheet or across an unrelated column.
+    from physical_brackets import is_delimiter,delimiter,fence_bounds
+    typical=geo.size(glyphs)
+    for g in glyphs:
+        if not is_delimiter(ctx,g) or (geo.size([g])<1.6*typical and g.get('unicode') not in ctx.params['_delimiter_extenders'] and not any(g.get('unicode') in parts for parts in ctx.params['maths']['delimiter_components'].values())):
             continue
-        with ctx.scope(glyphs):
-            found=mathematical_array_grid(ctx,glyphs)
-        if found:
-            left,right,cells=found
-            refs=[g['id'] for g in left[1]+(right[1] if right else [])]
-            rows=[[[g['id'] for g in cell] for cell in row] for row in cells]
-            if not any(q['delimiter_ids']==refs for q in candidates):
-                candidates.append(dict(delimiter_ids=refs,left_ids=[g['id'] for g in left[1]],
-                                       right_ids=[g['id'] for g in right[1]] if right else [],
-                                       left_symbol=left[0],
-                                       right_symbol=right[0] if right else None,
-                                       cells=rows,source='formula_proposal',bbox=box))
+        token=delimiter(ctx,glyphs,g)
+        if not token or token[1][0] is not g:
+            continue
+        b=fence_bounds(token[1]); z=typical
+        if b[3]-b[1]<1.65*z:
+            continue
+        xlim=page['width']/2 if page['width']>page['height'] and b[0]<page['width']/2 else page['width']
+        xmin=page['width']/2 if page['width']>page['height'] and b[0]>=page['width']/2 else 0
+        local=[q for q in glyphs if xmin<=centre(q,0)<=xlim and b[1]-.3*z<=centre(q,1)<=b[3]+.3*z]
+        scopes.append((local,False,False))
+    rules=maths_rules(ctx) if scopes else []
+    for members,unfenced,truth_only in scopes:
+        if not members:
+            continue
+        box=geo.bounds(members); margin=geo.size(members)*.3
+        local_rules=[r for r in rules if geo.contains(box,r['bbox'],margin)]
+        with ctx.scope(members+local_rules):
+            for left,right,cells in array_candidates(ctx,members,unfenced):
+                if truth_only and not truth_table_evidence(cells):
+                    continue
+                left_ids=[g['id'] for g in left[1]] if left else []
+                right_ids=[g['id'] for g in right[1]] if right else []
+                rows=[[[g['id'] for g in cell] for cell in row] for row in cells]
+                refs=left_ids+right_ids
+                ids=refs+[k for row in rows for cell in row for k in cell]
+                if set(ids) not in [set(q['glyph_ids']) for q in candidates]:
+                    candidates.append(dict(delimiter_ids=refs,left_ids=left_ids,right_ids=right_ids,
+                                           left_symbol=left[0] if left else None,right_symbol=right[0] if right else None,
+                                           cells=rows,glyph_ids=ids,source='physical_grid',bbox=geo.bounds([ctx.objects[k] for k in ids])))
     # Other candidate kinds can be prepared incrementally without making
     # their absence a negative grammatical decision.
     page['recognition_candidates'].setdefault('heading',[])
     page['recognition_candidates'].setdefault('header',[])
     page['recognition_candidates'].setdefault('footer',[])
+    from physical_urls import recognise
+    page['recognition_candidates']['url']=recognise(ctx,result,all_lines,word_gap,glyph_value)
     page['profile_signature']=profile_signature(params)
     page['geometry_profile']=1
     page.pop('_profiles_invalid',None)
@@ -454,7 +480,7 @@ def spread_document(sources,params):
             continue
         if w/2>=h:
             return False,{}
-        items=[g for g in ParserContext(source,params).objects.values() if visible_ink(g)]
+        items=[g for g in PhysicalContext(source,params).objects.values() if visible_ink(g)]
         minimum=max(minimum,params['geometry']['column_gutter_em']*
                     geo.size([g for g in items if g['kind']=='glyphs'])/w)
         for g in items:
@@ -846,6 +872,19 @@ def block_rows(ctx,glyphs):
         rows[anchor]=sorted([g for g in rows[anchor] if g['id'] not in chosen]+
                             list_flat([gs for _,gs in members]),key=lambda g:(g['bbox'][0],geo.baseline(g)))
         rows=[r for r in rows if r]
+    for candidate in ctx.page.get('recognition_candidates',{}).get('mathematical_array',[]):
+        ids=set(candidate.get('glyph_ids',[]))
+        if not ids or not ids<={g['id'] for r in rows for g in r}:
+            continue
+        members=[(i,[g for g in r if g['id'] in ids]) for i,r in enumerate(rows)]
+        members=[(i,g) for i,g in members if g]
+        if len(members)>1:
+            anchor=max(members,key=lambda q:len(q[1]))[0]
+            for i,gs in members:
+                if i!=anchor:
+                    rows[i]=[g for g in rows[i] if g['id'] not in ids]
+            rows[anchor]=sorted([g for g in rows[anchor] if g['id'] not in ids]+list_flat([g for _,g in members]),key=lambda g:(g['bbox'][0],geo.baseline(g)))
+            rows=[r for r in rows if r]
     return attach_drop_capitals(ctx,rows)
 
 
@@ -916,7 +955,7 @@ def heading_rows(ctx,rows,normal,body,width):
 def paragraph_extent(ctx,rows=None,normal=None):
     rows=block_rows(ctx,ctx.available('glyphs')) if rows is None else rows
     if not rows:
-        raise NoMatch()
+        return []
     first=rows[0]; selected=[first]
     s=geo.size(first); p=ctx.params['geometry']
     if normal is None:
@@ -1023,6 +1062,10 @@ def operator_plans(ctx,gs):
     if not bases:
         return []
     reserved={g['id'] for _,base in bases for g in base}
+    prose_ids={g['id'] for band in bands
+               if sum(glyph_value(g).isalpha() for g in band)>=5
+               and geo.bounds(band)[2]-geo.bounds(band)[0]>p['script_band_width_em']*geo.size(band)
+               for g in band}
     runs=[r for band in bands for r in geo.split_runs([g for g in band if g['id'] not in reserved],p['run_gap_em'])]
     plans=[]
     for op,base in bases:
@@ -1042,7 +1085,7 @@ def operator_plans(ctx,gs):
         for key,sign in (('below',1),('above',-1)):
             candidates=[]
             for run in runs:
-                r=[g for g in run if local(g)]
+                r=[g for g in run if g['id'] not in prose_ids and local(g)]
                 if not r:
                     continue
                 a=geo.bounds(r); z=geo.size(r); dy=sign*(median(script_baseline(ctx,g) for g in r)-y)
@@ -1064,7 +1107,7 @@ def operator_plans(ctx,gs):
             _,_,_,slot,chosen=min(candidates,key=lambda v:v[:3]); chosen=chosen[:]
             # A limit is an expression, including its own recursively nested scripts.
             while True:
-                extra=[g for r in runs for g in r if g not in chosen and g['id'] not in reserved and local(g)
+                extra=[g for r in runs for g in r if g not in chosen and g['id'] not in reserved and g['id'] not in prose_ids and local(g)
                        and sign*(script_baseline(ctx,g)-y)>=ctx.params['scripts']['minimum_relative_baseline_displacement']*geo.size([g])
                        and any(script_size(ctx,g,q) and
                                geo.gap(g['bbox'],q['bbox'],0)<=p['script_gap_em']*geo.size([q]) and

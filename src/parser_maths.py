@@ -1,6 +1,6 @@
 """Mathematical recognition evidence and non-production utilities."""
 import unicodedata
-from importlib import import_module
+
 import geometry as geo
 from parser_context import NoMatch
 from emitter import node, mathml
@@ -9,11 +9,7 @@ from xml.etree.ElementTree import tostring
 from geometry import script_baseline
 from physical_profiles import plain, maths_rules, script_size, centre, layout_boxes, box_contains_center, operator_prefix, formula_atoms
 
-brackets=import_module('parser-bracket')
-
-
-
-
+import physical_brackets as brackets
 def math_evidence(ctx,token):
     value=plain(ctx,token)
     if not value:
@@ -29,11 +25,18 @@ def math_evidence(ctx,token):
 def neural_math(ctx,gs):
     """Map visual formula proposals to whole native glyphs in this scope."""
     groups=[]
+    available={g['id'] for g in gs}
+    for q in ctx.page.get('recognition_candidates',{}).get('mathematical_array',[]):
+        ids=set(q.get('glyph_ids',[]))
+        if ids and ids<=available:
+            groups.append(ids)
     for b in layout_boxes(ctx,'inline_formula','display_formula'):
         group=[g for g in gs if box_contains_center(g,b)]
         if not group:
             continue
         value=plain(ctx,group).strip()
+        if not value:
+            continue
         # A plain uninterrupted Roman word is not mathematical evidence.
         # Keep Greek, operators, stylised variables and displaced scripts.
         if len(value)>1 and value.isascii() and value.isalpha() and not any(
@@ -228,17 +231,20 @@ def radical_parts(ctx):
 
 
 def matrix_parts(ctx):
-    """Reuse physical table/array candidates; derive scoped evidence if absent."""
+    """Use complete scoped physical array candidates; no cross-sibling ownership."""
     from table_profiles import mathematical_array_grid
-    from physical_profiles import profiles_current
-    if profiles_current(ctx):
-        available={g['id']:g for g in ctx.available('glyphs')}
-        for candidate in ctx.page.get('recognition_candidates',{}).get('mathematical_array',[]):
-            ids=candidate['delimiter_ids']
-            cells=candidate['cells']
-            if not set(ids+[k for row in cells for cell in row for k in cell])<=available.keys():
-                continue
-            left=(candidate['left_symbol'],[available[k] for k in candidate['left_ids']])
-            right=(candidate['right_symbol'],[available[k] for k in candidate['right_ids']]) if candidate['right_symbol'] else None
-            return left,right,[[[available[k] for k in cell] for cell in row] for row in cells]
-    return mathematical_array_grid(ctx,ctx.available('glyphs'))
+    available={g['id']:g for g in ctx.available('glyphs')}
+    for candidate in ctx.page.get('recognition_candidates',{}).get('mathematical_array',[]):
+        ids=candidate.get('glyph_ids',[])
+        if not ids or not set(ids)<=available.keys():
+            continue
+        box=geo.bounds([available[k] for k in ids])
+        if any(g['bbox'][2]<box[0]-.1*geo.size([g]) and not glyph_value(g).isspace() for g in available.values() if g['id'] not in ids):
+            continue
+        left=(candidate['left_symbol'],[available[k] for k in candidate['left_ids']]) if candidate['left_symbol'] else None
+        right=(candidate['right_symbol'],[available[k] for k in candidate['right_ids']]) if candidate['right_symbol'] else None
+        return left,right,[[[available[k] for k in cell] for cell in row] for row in candidate['cells']]
+    # Limited native fallback for synthetic or older physical scopes.
+    if len(available)>250:
+        return None
+    return mathematical_array_grid(ctx,list(available.values()))

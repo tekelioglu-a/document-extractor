@@ -3,7 +3,7 @@ import re
 import geometry as geo
 from parser_context import NoMatch
 from emitter import node
-from physical_profiles import horizontal, list_flat, row_baseline, normal_spacing
+from physical_profiles import glyph_value,horizontal, list_flat, row_baseline, normal_spacing
 from physical_profiles import plain, rule_candidate, visible_ink, centre, page_runs, rule_like, block_rows, paragraph_extent, layout_boxes, box_contains_center, marker_match
 from table_profiles import table_rules
 
@@ -105,7 +105,7 @@ def claim_margin(ctx,name,items,parse_text):
                     ctx.consume(run)
                     children.append(node('page_number',items=run,value=value))
                 else:
-                    children.append(parse_text(ctx))
+                    children.extend(parse_text(ctx))
         return node(name,children,bbox=display_bounds(ctx,items))
 
 
@@ -301,22 +301,30 @@ def item_rows(ctx,rows,normal,footnote=False):
 
 
 
-def bracketed_truth_table(ctx,parse_row):
+def bracketed_truth_table(ctx,parse_row,first_row=None):
     """Own a physically fenced truth table as the document TABLE production."""
-    from table_profiles import mathematical_array_grid,truth_table_evidence
-    parts=mathematical_array_grid(ctx,ctx.available('glyphs'))
+    from table_profiles import truth_table_evidence,array_grid_rules
+    parts=matrix_parts(ctx)
     if parts is None:
         return None
     left,right,grid=parts
     if not truth_table_evidence(grid):
         return None
-    chains=left[1]+(right[1] if right else [])
+    chains=(left[1] if left else [])+(right[1] if right else [])
+    contents=chains+list_flat(list_flat(grid))
+    ids={g['id'] for g in contents}
+    if first_row and any(g['id'] not in ids and not glyph_value(g).isspace() for g in first_row):
+        return None
+    rule_plans=array_grid_rules(ctx,grid)
+    rules=list({g['id']:g for g,_ in rule_plans}.values())
     with ctx.production():
-        ctx.consume(chains)
+        ctx.consume(chains+rules)
         rows=[]
         for i,row in enumerate(grid):
             cells=[(cell,geo.bounds(cell)) for cell in row]
-            position=[dict(row=i,column=j,rowspan=1,colspan=1) for j in range(len(row))]
+            position=[dict(row=i+1,column=j+1,rowspan=1,colspan=1) for j in range(len(row))]
             with ctx.scope(list_flat([c for c,_ in cells])):
                 rows.append(parse_row(ctx,cells,position))
-        return node('table',rows,items=chains,bbox=geo.bounds(chains+list_flat(list_flat(grid))))
+        return node('table',rows,items=chains+rules,bbox=geo.bounds(contents+rules),
+                    table_kind='truth_table',delimiters=[left[0] if left else None,right[0] if right else None],
+                    grid_rules=[r for _,r in rule_plans])

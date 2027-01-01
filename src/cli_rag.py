@@ -1,6 +1,6 @@
 """Export reviewed semantic content; no physical or grammatical recognition."""
 from contextlib import closing
-from importlib import import_module
+
 from pathlib import Path
 from time import monotonic
 import tempfile
@@ -10,9 +10,7 @@ import pymupdf as pdf
 from emitter import atomic_json, elapsed, read_layout, layout_digest
 from pdf2json import check_document, read_page
 
-catalogue=import_module('glyph-catalogue')
-
-
+import glyph_catalogue as catalogue
 def project_document(layout,pages,render=None):
     """Project the existing tree, using physical pages only for link annotations."""
     source=layout['source']
@@ -21,7 +19,7 @@ def project_document(layout,pages,render=None):
     def project(n,sheet=None,anchors=None):
         kind=n['type']
         result={k:n[k] for k in ('type','value','key','number','attributes','mathml',
-                                  'style_runs','row','column','rowspan','colspan','x','y','width','height','table_profile_id') if k in n}
+                                  'href','link_ids','join_previous','style_runs','row','column','rowspan','colspan','x','y','width','height','table_profile_id','table_kind','delimiters','grid_rules') if k in n}
         if kind=='figure' and [c['type'] for c in n['children']] not in (['image'],['image','caption']):
             raise ValueError('Older figure grammar; run dex page-layout before RAG export')
         if kind in ('figure_caption','table_note'):

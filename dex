@@ -4,11 +4,11 @@
 import argparse
 import json
 from pathlib import Path
-from importlib import import_module
+
 import os
 import sys
 
-VERSION = "0.3.9"
+VERSION = "0.3.10"
 COMMANDS = (
     "check-tools", "glyph-reference", "run",
     "review", "refresh", "page-layout", "rag",
@@ -90,22 +90,29 @@ def main():
     directory = config["glyph_directory"]
     try:
         if args.command == "check-tools":
-            return import_module("cli-check-tools").check_tools(available,languages,root / "dex.conf")
+            import cli_check_tools
+            return cli_check_tools.check_tools(available,languages,root / "dex.conf")
         if args.command == "glyph-reference":
-            module = import_module("cli-glyph-reference")
+            import cli_glyph_reference as module
             return module.list_fonts(directory) if args.list else module.glyph_reference(directory, args.s or "all", workers)
         if args.command == "review":
-            return import_module("cli-review").review(directory, args.o, root / "dex.conf", args.d)
+            import cli_review
+            return cli_review.review(directory, args.o, root / "dex.conf", args.d)
         if args.command == "page-layout":
-            return import_module("parser").page_layout(layout_source, args.o, directory, require_v4=True)
+            import parser as document_parser
+            return document_parser.page_layout(layout_source, args.o, directory, require_v4=True)
         if args.command == "rag":
-            return import_module("cli-rag").rag(layout_source, args.o, directory)
+            import cli_rag
+            return cli_rag.rag(layout_source, args.o, directory)
         if args.command == "refresh":
-            return import_module("cli-refresh").refresh(directory, args.o, require_v4=True)
+            import cli_refresh
+            return cli_refresh.refresh(directory, args.o, require_v4=True)
         if args.command == "run":
             source = Path(args.i)
-            tree = import_module("cli-manifest").manifest(source.parent if source.is_file() else source)
-            return import_module("pdf2json").extract(source, args.o, tree, directory, workers, languages=languages, disabled=disabled)
+            import cli_manifest
+            tree = cli_manifest.manifest(source.parent if source.is_file() else source)
+            import pdf2json
+            return pdf2json.extract(source, args.o, tree, directory, workers, languages=languages, disabled=disabled)
     except (OSError, ValueError, KeyError, TypeError) as error:
         parser.error(str(error))
     print(args.command.replace("-", "_"))

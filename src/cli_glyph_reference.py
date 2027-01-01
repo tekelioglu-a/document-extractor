@@ -10,7 +10,6 @@ Only the parent process writes the database, one transaction per face.
 Previously imported faces are skipped. The final report is read-only.
 """
 
-from importlib import import_module
 import hashlib
 import logging
 import os
@@ -191,7 +190,7 @@ def glyph_reference(directory, source, workers):
     """Import selected faces into directory and print their inventory; return status."""
     try:
         faces = discover(source)
-        catalogue = import_module('glyph-catalogue')
+        import glyph_catalogue as catalogue
         database = catalogue.database_path(directory, create=True)
         catalogue.prepare_reference(database)
         with catalogue.connect(database) as db:

@@ -1,5 +1,5 @@
 """Recursive Presentation MathML recognition using physical evidence."""
-from importlib import import_module
+
 import geometry as geo
 from parser_context import NoMatch, attempt, alternative, optional
 from emitter import node
@@ -7,11 +7,7 @@ from physical_profiles import glyph_value, row_baseline
 from geometry import maths_baseline
 from physical_profiles import word_gap, rule_candidate, maths_rules, formula_atoms, fraction_operands
 
-brackets=import_module('parser-bracket')
-
-
-
-
+import parser_bracket as brackets
 from parser_helpers import scoped, optional_probe
 extensible_delimiter=brackets.extensible_delimiter
 from parser_maths import math_evidence, maths_order, accent_symbol, script_candidates, decoration, math_leaf, radical_parts, matrix_parts, ElementMath
@@ -313,7 +309,7 @@ def mathematical_array(ctx):
     if parts is None:
         raise NoMatch()
     left,right,cells=parts
-    opening=brackets.emit_delimiter(ctx,left)
+    opening=brackets.emit_delimiter(ctx,left) if left else None
     grid=mtable(ctx,cells)
     closing=brackets.emit_delimiter(ctx,right) if right else None
     return node('mrow',[opening,grid,closing])
@@ -321,15 +317,26 @@ def mathematical_array(ctx):
 
 
 def mtable(ctx,rows):
-    return node('mtable',[mtr(ctx,r) for r in rows])
+    from table_profiles import array_grid_rules
+    plans=array_grid_rules(ctx,rows)
+    rules=list({g['id']:g for g,_ in plans}.values())
+    ctx.consume(rules)
+    attrs={}
+    for orientation,n in [('row',len(rows)),('column',len(rows[0]))]:
+        after={r['after'] for _,r in plans if r['orientation']==orientation}
+        if after:
+            attrs[orientation+'lines']=' '.join('solid' if i in after else 'none' for i in range(1,n))
+    return node('mtable',[mtr(ctx,r) for r in rows],items=rules,**({'attributes':attrs} if attrs else {}))
 
 
 
 def mtr(ctx,cells):
-    return node('mtr',[scoped(ctx,cell,mtd) for cell in cells])
+    return node('mtr',[mtd(ctx,cell) for cell in cells])
 
 
 
-def mtd(ctx):
-    return node('mtd',[mrow(ctx)])
+def mtd(ctx,cell=None):
+    if cell is None:
+        cell=ctx.available('glyphs')
+    return node('mtd',[maths_subtree(ctx,cell)] if cell else [])
 

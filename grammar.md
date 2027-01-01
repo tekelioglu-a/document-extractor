@@ -116,8 +116,13 @@ text
     ;
 
 text_element
-    : glyph
+    : url
+    | glyph
     | decorated_expression
+    ;
+
+url
+    : url_candidate
     ;
 
 decorated_expression
@@ -131,7 +136,9 @@ decorated_expression
     ;
 ```
 
-`mathml_element` is an external nonterminal: its syntax and child cardinalities follow W3C Presentation MathML (https://www.w3.org/TR/MathML3/chapter3.html), and are recognised in `src/parser_mathml.py`. This document does not duplicate the MathML standard. DEX-specific geometric evidence (fractions, radicals, fences, arrays and scripts) is supplied by physical preprocessing and contextual recognisers. Mathematical arrays use the physical table/cell alignment facilities; spanning or one-sided parentheses, square brackets and braces can enclose mathematical arrays. A truth table is treated as a table with logical content, not a separate syntactic production.
+`url_candidate` is a complete lexical candidate recognised in physical preprocessing under RFC 3986 (https://www.rfc-editor.org/rfc/rfc3986). It references original glyphs, with the destination supplied by printed text, DOI resolution or a PDF URI annotation. Its internal physical line breaks are not grammatical line breaks. The parser accepts it only as a whole within its inherited scope.
+
+`mathml_element` is an external nonterminal: its syntax and child cardinalities follow W3C Presentation MathML (https://www.w3.org/TR/MathML3/chapter3.html), and are recognised in `src/parser_mathml.py`. This document does not duplicate the MathML standard. DEX-specific geometric evidence (fractions, radicals, fences, arrays and scripts) is supplied by physical preprocessing and contextual recognisers. Mathematical arrays use the physical table/cell alignment facilities; paired round, square and curly brackets, single absolute-value bars and double norm bars can enclose mathematical arrays. One-sided curly braces group equations or piecewise rows; a vertical vector is a one-column array. Horizontal vectors remain ordinary mathematical expressions. Nested arrays and cell-local scripts, fractions and radicals use the same recursive MathML productions. A truth table is treated as a table with logical content, not a separate syntactic production. Physical candidate cell IDs are evidence, not semantic nodes; the enclosing production verifies scope and owns them transactionally. Explicit empty cells emit empty mtd elements, and separating rules may become rowlines or columnlines.
 
 MathML recognition is recursive within the current expression scope. A
 decorated expression may use another MathML expression as its base, including

@@ -22,8 +22,7 @@ from pathlib import Path
 from contextlib import closing
 from urllib.parse import parse_qs, urlsplit
 
-from importlib import import_module
-catalogue = import_module('glyph-catalogue')
+import glyph_catalogue as catalogue
 from pdf2json import read_page, check_document
 import line_review
 
@@ -106,7 +105,8 @@ def review_navigation(db, document):
     for v,rows in zip(views,unknown):
         v['unique_unknown']=len({r['glyph'] for r in rows})
     rows=[r for bucket in unknown for r in bucket]
-    return dict(views=views,occurrences=rows,distinct=len({r['glyph'] for r in rows}))
+    return dict(views=views,occurrences=rows,distinct=len({r['glyph'] for r in rows}),
+                layout_warning=None if sheets else 'Semantic layout missing or outdated. Run ./dex refresh to repair the layout before reviewing logical pages.')
 
 
 def grammar_productions(markdown):
@@ -291,7 +291,8 @@ def review(directory, output, config_path=None, document=None):
                             raise ValueError('No current page-layout.json; run dex page-layout')
                         if url.path=='/api/rag-export':
                             check_document(row)
-                            path=import_module('cli-rag').rag_path(row)
+                            from cli_rag import rag_path
+                            path=rag_path(row)
                             if not path.is_file():
                                 raise ValueError('No RAG export; run dex rag')
                             exported=json.loads(path.read_text(encoding='utf-8'))

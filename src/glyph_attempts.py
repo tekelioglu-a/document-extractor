@@ -2,7 +2,7 @@
 from collections import Counter,defaultdict
 from contextlib import ExitStack
 from io import BytesIO
-from importlib import import_module
+
 from math import isfinite,log
 from functools import lru_cache
 import time
@@ -214,7 +214,7 @@ def recognise(catalogue,db,document,source,ocr,languages,tesseract,diagnostics):
         if not ocr.available:
             reasons['glm_service_or_model_unavailable']+=len(unknown)
             result['glm_error']=ocr.last_error
-    reader=import_module('pdf2json')
+    import pdf2json as reader
     groups=rank_occurrences(catalogue,db,document,reader,pending)
     reasons['no_visual_association']+=len(unknown-set(pending.values()))
     reasons['no_eligible_ink']+=len(set(pending.values())-groups.keys())

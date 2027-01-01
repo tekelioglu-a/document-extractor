@@ -318,7 +318,7 @@ applied before parsing as before.
 
 ```text
 output/
-├── 6424/
+├── 6424_20270102_0015/
 │   ├── physical.json
 │   ├── page-layout.json
 │   ├── corrections.json
@@ -327,7 +327,7 @@ output/
 │       └── 6424.images/
 │           ├── figure_001.png
 │           └── figure_002.png
-└── bullier04rivage/
+└── bullier04rivage_20270102_0015/
     ├── physical.json
     ├── page-layout.json
     ├── corrections.json
@@ -437,29 +437,35 @@ rather than editing a different line. Raw JSON and exported RAG are available.
 | dex, dex.conf | CLI, version, configuration and preferences. |
 | grammar.md | Human documentation of hard-coded grammar. |
 | src/params.json | Central relative geometry, operator and bracket definitions. |
-| src/cli-check-tools.py | Categorised environment checks, one-confirmation repair. |
+| src/cli_check_tools.py | Categorised environment checks, one-confirmation repair. |
 | src/toolchain.py | Shared package/model versions, checksums and setup instructions. |
 | src/layout_entities.py | Pre-profile same-entity proposal reconciliation and native graphic membership. |
 | src/glyph_recognition.py | Indexed exact reference-outline and targeted Tesseract recognition. |
-| src/cli-manifest.py | Internal manifest reuse, validation and inventory. |
-| src/cli-glyph-reference.py | OS-aware reference-font inventory. |
+| src/cli_manifest.py | Internal manifest reuse, validation and inventory. |
+| src/cli_glyph_reference.py | OS-aware reference-font inventory. |
 | src/layout_detector.py | Install pinned V4 and isolated layout inference; persist displayed-page boxes. |
 | src/pdf2json.py | Physical extraction, glyph association, page offsets and scene. |
-| src/glyph-catalogue.py | Reference schema, transient index, local OCR and corrections. |
+| src/glyph_catalogue.py | Reference schema, transient index, local OCR and corrections. |
 | src/physical_profiles.py | Non-owning line and provisional paragraph measurements; validates saved evidence before reuse. |
+| src/physical_urls.py | Lexical URI recognition over physical lines and existing PDF link annotations. |
 | src/table_profiles.py | Non-owning table geometry, rule centrelines, aligned column networks, cell plans and unresolved detector hints. |
-| src/parser_context.py | Scoped ownership and reversible transactions. |
+| src/physical_context.py | Non-owning, scoped physical object lookup. |
+| src/physical_brackets.py | Physical delimiter assembly and paired-fence geometry; no grammar or MathML emission. |
+| src/parser_context.py | Scoped ownership and reversible transactions, extending the physical context. |
+| src/parser_helpers.py, src/parser_layout.py | Shared document recognition evidence and layout support. |
+| src/parser_maths.py, src/parser_mathml.py | Mathematical evidence and Presentation MathML productions respectively. |
+| src/page_layout.py | Layout validation and publication. |
 | src/parser.py | Recursive descent, page/region/column and semantic grammar. |
-| src/parser-bracket.py | Extensible bracket assembly and paired delimiter recognition within maths scope. |
+| src/parser_bracket.py | Grammar-side delimiter ownership, paired recognition and MathML emission. |
 | src/geometry.py | Shared relative geometry and measured visible glyph bounds. |
 | src/emitter.py | Nodes, MathML, atomic JSON, layout reader and digest. |
 | src/line_review.py | Line anchors, edit/delete, Undo and replay. |
-| src/cli-refresh.py | Publish automatic recognition during run; refresh semantic outputs. |
-| src/cli-rag.py | Semantic projection, portable PNG packages and links. |
-| src/cli-review.py, src/review.html, src/scene.js | Lazy document indexing, sticky reviewer navigation and original scene renderer. |
+| src/cli_refresh.py | Publish automatic recognition during run; refresh semantic outputs. |
+| src/cli_rag.py | Semantic projection, portable PNG packages and links. |
+| src/cli_review.py, src/review.html, src/scene.js | Lazy document indexing, sticky reviewer navigation and original scene renderer. |
 | tests/test_page_layout.py | Nine general test groups and independent PDFs. |
 | tests/test_layout_detector.py | Seven deterministic detector-to-grammar and dense vector integration tests. |
-| tests/replay_layout.py, tests/score_layout.py, tests/score_tables.py | Reproduce integration regression and score emitted objects using the prior benchmark files. |
+| tests/replay_corpus.py | Replay archived compact physical.json and validate semantic ownership without running OCR or the detector. |
 | tests/test_table_profiles.py | Physical cell plans, geometry stability, ownership and unverified RAG evidence. |
 | THIRD_PARTY_LICENSES.txt | Existing applicable licences. |
 
@@ -467,11 +473,10 @@ Line and provisional paragraph profiling now has its own module,
 `src/physical_profiles.py`, invoked by extraction and automatic-recognition
 publication. It records the same evidence in physical.json. The parser reads
 that evidence where the profile signature and glyph membership agree; when
-they do not, it recomputes the necessary local measurements. The profile
-module still calls shared grammar-aware candidate/row helpers in parser.py;
-this is a first separation of physical measurement, not a new grammar or
-a fully independent paragraph segmentation engine. Final ownership and
-paragraph classification remain with the parser.
+they do not, it recomputes the necessary local measurements. The profile modules use non-owning physical object scopes and shared recognition
+evidence helpers; they do not import the document grammar, transactional parser
+context or MathML emitter. Final ownership and paragraph classification remain
+with the parser.
 
 Table profiling now precedes line and paragraph profiling. It reconciles
 V4 table proposals with native rules and text alignment, preserves the
@@ -505,8 +510,9 @@ coincides with whitespace in every column; short script bands do not
 count as body text in this test. List items use their body-region spacing,
 hanging indentation and positive formula evidence to retain continuations.
 
-There is no new document grammar for brackets: parser-bracket.py is a
-mathematical recognition helper. The matching endpieces, a required
+There is no new document grammar for brackets: physical_brackets.py recognises
+physical delimiter assemblies and fence bounds; parser_bracket.py owns the
+grammatical trial and MathML emission. The matching endpieces, a required
 middle piece for curly brackets and any shared extenders use aligned
 vertical stems and relative gap/overlap tolerances. Broken or ambiguous
 assemblies do not consume anything. Brackets cannot cross mathematical
@@ -542,7 +548,7 @@ A centred limit cannot be vetoed by a horizontally disjoint ordinary
 glyph. Initial script-anchor selection, as well as recursive extension,
 stops at an intervening baseline sibling. Accent proposals use displayed
 ink geometry (not just the PDF nominal baseline); accents combine with the
-base before side scripts are emitted. `parser-bracket.py` shares the existing
+base before side scripts are emitted. `physical_brackets.py` shares the
 extensible delimiter proposal with balanced pair recognition. A complete
 fenced `mrow` is an eligible base of a decorated expression. Both sides'
 scripts are scoped outside the pair, its contents are parsed recursively,
@@ -955,7 +961,7 @@ The main program uses Python's standard `argparse` module. It prints the
 application version before dispatching each valid ordinary command. The `-v` and
 `-h` switches display the version and help respectively.
 
-The dependency checker was placed in its own file, `src/cli-check-tools.py` . It
+The dependency checker was placed in its own file, `src/cli_check_tools.py` . It
 checks the existing Python libraries, external tools, logical CPUs and the local
 Ollama model inventory without installing packages or launching an OCR model.
 
@@ -1553,7 +1559,7 @@ layout_page, and their obsolete parser import were removed.
 - parser.py: table_positions translates the already recognised cell
   boundaries into integer grid coordinates; recognition and ownership
   are unchanged. The exporter does not infer tables or maths again.
-- cli-rag.py: validates the registered physical revision and matching saved
+- cli_rag.py: validates the registered physical revision and matching saved
   tree, projects it recursively, reads indexed physical pages for annotations,
   and writes an atomic sidecar. Semantic values/attributes and MathML are
   copied, not reconstructed. layout_sha256 is a canonical digest of the
@@ -1561,7 +1567,7 @@ layout_page, and their obsolete parser import were removed.
 - emitter.py: shared elapsed-time formatting, matching-layout reader,
   canonical layout digest, existing atomic JSON writer.
 - glyph-catalogue.py: shared source selection for page-layout and rag.
-- cli-review.py and review.html: physical annotation view and safe explicit
+- cli_review.py and review.html: physical annotation view and safe explicit
   navigation, read-only export endpoint, and shared branch punctuation for
   both hierarchies. Line review and preference persistence are unchanged.
 
@@ -1629,7 +1635,7 @@ image_marker?. The old wrapper production is removed; each image retains
 mandatory owned graphical evidence. Figure text is a sibling of images, not
 assigned to the nearest image. The figure bounding box encloses its recognised
 text and caption; the actual graphical scene crops remain distinct. The
-new image coordinate fields are projected directly by cli-rag.py, with
+new image coordinate fields are projected directly by cli_rag.py, with
 figure-relative text coordinates and no ordinary bounding-box clutter.
 Old figure grammar is rejected at RAG export with a regeneration instruction.
 
@@ -1656,7 +1662,7 @@ JavaScript DOM and syntax checks passed. Live OCR was not rerun.
 ### 3.15 Document refresh and image envelope expansion
 
 The Stage D Figure Grammar source is the baseline. The public command
-and file are now refresh and cli-refresh.py; the old command is not an alias.
+and file are now refresh and cli_refresh.py; the old command is not an alias.
 apply_document() is still shared with extraction. refresh() queues dependent
 work when physical JSON is updated, re-reads the registered physical signature,
 replays existing line edits via write_layout() and invokes write_rag() only
@@ -1839,7 +1845,7 @@ the same painter for swatches and the document overlay. Full-strength
 colour and neutral white pattern samples remain clear at any opacity.
 The painter blends the chosen colour with white and uses the selected
 opacity for pattern ink, preserving the opaque hierarchy and multiply
-composition with the original PDF. cli-review.py migrates the removed
+composition with the original PDF. cli_review.py migrates the removed
 pattern to No pattern in existing preferences and rejects new uses of it.
 The bundled dex.conf maps class colours to the approved palette, retaining
 enabled states, pattern choices and 35-percent opacity.
@@ -2435,3 +2441,157 @@ The build introduces no new external runtime dependencies. Existing files
 must be regenerated with `./dex run` for persistent physical candidate
 annotations. Source extraction and review remain compatible with older
 physical files through on-demand profile preparation.
+
+
+### 3.36 v0.3.9 — Cumulative maintenance revision
+
+All eight previously hyphenated Python module filenames now use underscores:
+`cli_check_tools.py`, `cli_glyph_reference.py`, `cli_manifest.py`,
+`cli_rag.py`, `cli_refresh.py`, `cli_review.py`, `glyph_catalogue.py`,
+and `parser_bracket.py`. Public CLI commands retain their existing spellings,
+including `check-tools`, `glyph-reference` and `page-layout`. Ordinary
+Python imports replace dynamic application-module imports; imports remain
+local to functions or command branches where deferred loading is needed.
+The configurable third-party probes in toolchain.py still load dynamically
+by package name. No new package is required.
+
+`physical_context.py` supplies non-owning scoped geometry queries;
+`parser_context.py` extends this class with consumption and rollback.
+`physical_brackets.py` returns delimiter/fence proposals (or no match);
+`parser_bracket.py` handles grammar failures and MathML emission.
+Physical table and paragraph profiling no longer depend on the transactional
+parser infrastructure or emitter. Physical evidence remains advisory.
+
+Operator limit planning now refuses to borrow fragments of long ordinary
+alphabetic baseline bands from adjacent lines. This protects line membership
+before mathematical expression construction; genuine short/nested limits
+remain eligible. This is a relative-geometry heuristic, not a semantic proof
+that every long limit is prose. The profile signature revision prevents reuse
+of stale row-grouping evidence. Older cached physical files can be prepared
+in memory at layout time; rerun extraction to persist the updated profiles.
+
+Whitespace alone is not positive formula evidence. Whitespace-only detector
+proposals are ignored and isolated all-whitespace expression fragments become
+ordinary text while preserving their physical IDs. MathML spaces within real
+expressions and explicitly reviewed valid mspace/mtext remain permitted.
+
+Run `python -m unittest discover -s tests -v` in the installed environment.
+For a cached document ZIP containing compact physical.json at its root:
+`python tests/replay_corpus.py . archive.zip result.json`.
+This replay regenerates profile evidence as needed, parses and validates
+ownership, and reports node/root counts, ID digests and elapsed time. It is
+not a fresh detector/OCR run or a manual accuracy assessment.
+
+### 3.37 v0.3.9 — Lexical URL recognition before physical.json
+
+URL recognition is performed by `src/physical_urls.py`, invoked from
+`physical_paragraph_profiles()` after physical line and provisional paragraph
+profiles have been assembled. It is not a second document parser. The
+physical candidate records appear in `recognition_candidates.url` in
+`physical.json`; each contains `value` (printed text or annotation label),
+`href` (destination), `glyph_ids` in physical reading order, `link_ids`
+(external PDF URI annotation IDs, when present) and `source` (printed or
+annotation). Native glyphs, their geometry and the original `links` array
+remain unchanged. The profile signature is revised to invalidate older
+physical evidence. Re-run `./dex run` to persist URL candidates for existing
+documents; older physical files can be prepared transiently when laying out
+a document. Glyph corrections that regenerate profiles also regenerate URLs.
+
+RFC 3986 sections 2–3 and Appendix C govern the permitted URI syntax and the
+distinction between URI characters and surrounding prose. DEX recognises
+printed HTTP, HTTPS, FTP, mailto, www and DOI forms. Bare DOI references
+and the optional DOI label resolve through https://doi.org/; printed www
+addresses default to HTTPS unless an actual PDF URI annotation supplies its
+destination. The original destination is not fetched. Percent encoding,
+query strings, fragments, valid IPv6 literals and parentheses are supported.
+Ordinary URI scheme validation is restricted to supported schemes; internal
+PDF destinations and other pre-existing annotations retain their existing
+mechanism, not new semantic URL nodes. Unsafe browser schemes are not
+opened. RFC 3986 is a generic syntax, not a guarantee that a destination
+exists. Relative links, arbitrary schemes and Unicode IRIs are not inferred.
+As an approved DEX-specific correction, only within a printed URL candidate,
+U+2013 (en dash) is mapped to U+002D (ASCII hyphen) before validation and
+publication of physical.json. The original glyphs and IDs remain unchanged.
+This is a typographical recovery heuristic, not an RFC 3986 equivalence or
+proof of reachability. Actual valid PDF annotation destinations remain
+authoritative; ordinary annotated labels and prose keep their en dashes.
+Other adjacent invalid Unicode letters, marks or dashes still suppress
+misleading partial URLs. The profile revision is 4 so earlier cached URL
+candidates are regenerated when prepared. Re-extract to persist the
+corrected physical.json; page-layout, reviewer and RAG inherit the same
+normalised value and destination without further substitution.
+
+Printed candidates can span successive lines of a provisional paragraph.
+Physical wrap boundaries are omitted from the URL string; genuine hyphens
+and slashes are never removed or inserted. For an unannotated wrap, a slash,
+URI punctuation or other positive continuation evidence is required. An
+arbitrary alphabetic continuation with no positive clue may remain separate,
+because the first word of ordinary prose can also be a valid path component.
+Trailing punctuation is interpreted contextually, not declared illegal in
+RFC 3986. PDF annotations are authoritative for the destination, and
+punctuation-only annotation anchors remain original PDF links rather than
+semantic URL items. No attempt is made to connect URLs across pages.
+
+The `url()` production in parser.py takes a complete lexical candidate. It
+does not repeat URI parsing. All its physical IDs must be available inside
+the inherited grammatical scope; the row-content helper additionally
+requires contiguous reading-order membership within the selected paragraph,
+heading or margin run. A rejected or partial candidate leaves original
+glyphs available for ordinary recognition. URL recognition precedes maths
+grouping, so a V4 formula proposal cannot own an accepted URL's glyphs.
+A successful URL is a single child of a text node, carrying the complete
+value and href; the child owns the physical IDs. Internal line boundaries
+are suppressed only for that item. Adjacent punctuation retains its
+original spacing through the join_previous flag. Document Review uses the
+existing safe link-opening function for the clickable semantic text; the
+original PDF hyperlink controls remain unchanged. RAG copies the complete
+URL and original annotation references without re-recognising it. Explicit
+manual line replacements are still literal semantic edits; they do not run
+the physical URL recogniser on newly typed text.
+
+No new dependencies or CLI options are required. The release version remains
+0.3.9. Native regression reproduction (no detector/OCR):
+`python tests/replay_native_urls.py input.pdf output.jsonl`.
+The script writes and reloads physical.json page by page and validates the
+semantic page and physical ownership; it optionally skips specified dense
+vector pages for a bounded verification run. It is not a visual accuracy
+benchmark of the pretrained detector.
+
+## DEX 0.3.10 — mathematical arrays and publication integrity
+
+Physical preprocessing records scoped mathematical array candidates in
+`recognition_candidates.mathematical_array`, including delimiter symbols,
+physical delimiter IDs, cell glyph IDs, and bounding boxes. The shared
+row/cell partition in `table_profiles.py` supports aligned grids, vertical
+vectors, paired round/square/curly fences, absolute-value and norm bars,
+one-sided curly braces, grouped equations, piecewise functions and nested
+arrays. Unfenced grids need an explicit local detector proposal. Ordinary
+horizontal vectors are not converted into arrays. A physical proposal is
+not a grammatical commitment: the parser checks inherited scope and
+consumes IDs only on success. Delimiters become stretchy MathML operators;
+cells recursively use the existing MathML productions. Genuine grid rules
+can supply MathML rowlines/columnlines; fenced Boolean tables with headings
+are semantic table nodes with a truth_table kind, delimiter and grid-rule
+metadata retained in RAG. Not all transition diagrams are truth tables.
+
+Each extraction writes directly into a new document directory named
+<PDF stem>_YYYYmmdd_hhmm, preserving relative source directories. If that
+name already exists, the next unused minute suffix is reserved. Previous
+outputs and their manual corrections remain untouched. No staging directory,
+directory exchange or publication recovery is used. New runs start with
+fresh document-local corrections; the shared glyph reference database is
+unchanged. Use the full timestamped directory name for explicit selection.
+An interrupted run may leave incomplete output in its own directory.
+
+The page layout records the SHA-256 revision of the exact physical file.
+Revision comparisons use this digest, not a copied file's timestamp.
+Legacy layouts use their previous size/timestamp check until refreshed.
+Document Review explicitly warns if the layout is missing or stale;
+`./dex refresh` repairs missing/stale semantic layouts from available
+physical data, without requiring a new PDF scan. RAG generation remains a
+separate operation and should be repeated after a changed layout.
+
+All Python module filenames use underscores; public CLI commands are
+unchanged. URL normalisation remains confined to the physical URI
+recogniser: en dashes inside valid URL candidates become ASCII hyphens,
+with original glyphs and physical IDs preserved.

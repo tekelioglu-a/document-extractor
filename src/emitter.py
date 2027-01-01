@@ -57,12 +57,20 @@ def migrate_regions(tree):
     return tree
 
 
+def revision_matches(data,record):
+    if data.get('physical_sha256'):
+        from output_revision import physical_revision
+        return data['physical_sha256']==physical_revision(record)
+    return data.get('physical_stamp')==record['stamp']
+
+
 def read_layout(record):
     """Only return the saved tree matching the registered physical revision."""
     try:
         data=json.loads(Path(record['path']).with_name('page-layout.json').read_text(encoding='utf-8'))
         if (isinstance(data,dict) and data.get('format')=='dex-page-layout' and data.get('source')==record['source']
-                and data.get('physical_size')==record['size'] and data.get('physical_stamp')==record['stamp']
+                and data.get('physical_size')==record['size']
+                and revision_matches(data,record)
                 and isinstance(data.get('document'),dict) and isinstance(data['document'].get('children'),list)):
             migrate_regions(data['document'])
             return data

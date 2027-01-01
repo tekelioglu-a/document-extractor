@@ -1,7 +1,5 @@
-"""Reconstruct complete delimiters in the existing mathematical scope."""
-from geometry import size, baseline, bounds, overlap
-from parser_context import NoMatch
-from emitter import node
+"""Non-owning physical delimiter geometry and assembly proposals."""
+from geometry import size, bounds
 
 
 def assembled(ctx, gs, first):
@@ -49,7 +47,7 @@ def assembled(ctx, gs, first):
                         break
                     seen_middle=True
     if len(winners)!=1:
-        raise NoMatch()
+        return None
     return winners[0]
 
 
@@ -63,25 +61,28 @@ def is_delimiter(ctx,g):
 def delimiter(ctx,gs,first):
     symbol=first.get('unicode')
     pairs=ctx.params['maths']['delimiter_pairs']
+    if symbol=='|':
+        b=fence_bounds([first]); h=b[3]-b[1]
+        # A norm may be painted as two adjacent single bars. Use the
+        # complete visible span, not Unicode alone, and never cross ink.
+        neighbours=[]
+        for g in gs:
+            if g is first or g.get('unicode')!='|':
+                continue
+            q=fence_bounds([g]); z=q[3]-q[1]
+            from geometry import overlap,gap
+            if abs(h-z)<=.12*max(h,z) and overlap(b,q,1)>=.9*max(h,z) and gap(b,q,0)<=.12*max(h,z):
+                lo,hi=sorted(((b[0]+b[2])/2,(q[0]+q[2])/2))
+                if not any(t not in (g,first) and not (t.get('unicode') or '').isspace() and
+                           lo<(t['bbox'][0]+t['bbox'][2])/2<hi and overlap(b,t['bbox'],1)>0 for t in gs):
+                    neighbours.append(g)
+        if len(neighbours)==1:
+            return '‖',sorted([first,neighbours[0]],key=lambda g:g['bbox'][0])
     if symbol in pairs or symbol in pairs.values():
         return symbol,[first]
     if not is_delimiter(ctx,first):
-        raise NoMatch()
+        return None
     return assembled(ctx,gs,first)
-
-
-def emit_delimiter(ctx,plan):
-    symbol,chain=plan
-    ctx.consume(chain)
-    return node('mo',items=chain,value=symbol,attributes={'stretchy':'true','fence':'true'})
-
-
-def extensible_delimiter(ctx):
-    gs=ctx.available('glyphs')
-    if not gs:
-        raise NoMatch()
-    first=min(gs,key=lambda g:(g['bbox'][0],baseline(g),g['id']))
-    return emit_delimiter(ctx,assembled(ctx,gs,first))
 
 
 def fence_bounds(chain):
@@ -90,43 +91,4 @@ def fence_bounds(chain):
     ink=bounds([{'bbox':g.get('ink_bbox') or g['bbox']} for g in chain])
     return [b[0],min(b[1],ink[1]),b[2],max(b[3],ink[3])]
 
-
-def paired(ctx,gs):
-    """Recognise the first complete fence, with a stack for nested pairs."""
-    pairs=ctx.params['maths']['delimiter_pairs']
-    if not gs:
-        raise NoMatch()
-    opening=delimiter(ctx,gs,gs[0])
-    if opening[0] not in pairs:
-        raise NoMatch()
-    lb=fence_bounds(opening[1]); stack=[(opening[0],lb)]; used={g['id'] for g in opening[1]}
-    for g in gs:
-        if g['id'] in used or g['bbox'][0]<lb[2]:
-            continue
-        try:
-            right=delimiter(ctx,gs,g)
-        except NoMatch:
-            continue
-        symbol,chain=right; rb=fence_bounds(chain)
-        if not overlap(lb,rb,1):
-            continue
-        used.update(q['id'] for q in chain)
-        previous,box=stack[-1]
-        # Match comparable vertical spans; a shorter nested symmetric fence
-        # must not close its taller parent.
-        height=max(box[3]-box[1],rb[3]-rb[1])
-        aligned=overlap(box,rb,1)>=height*ctx.params['geometry']['delimiter_pair_min_vertical_overlap_ratio']
-        if symbol==pairs[previous] and aligned:
-            stack.pop()
-            if not stack:
-                inside=[q for q in gs if q not in opening[1]+chain and
-                        lb[2]<=(q['bbox'][0]+q['bbox'][2])/2<=rb[0]]
-                if not inside:
-                    raise NoMatch()
-                return opening,inside,right
-        elif symbol in pairs:
-            stack.append((symbol,rb))
-        else:
-            raise NoMatch()
-    raise NoMatch()
 

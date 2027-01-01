@@ -2,7 +2,7 @@
 import re
 from pathlib import Path
 from time import monotonic
-from importlib import import_module
+
 from parser_context import NoMatch
 from emitter import atomic_json, elapsed
 from geometry import load_parameters
@@ -20,19 +20,20 @@ def validate_mathml_children(n):
     """
     kind=n['type']; children=[c['type'] for c in n['children']]
     exact={'mfrac':2,'mroot':2,'msub':2,'msup':2,'msubsup':3,
-           'munder':2,'mover':2,'munderover':3,'mtd':1,'mathml_expression':1}
-    leaves={'mi','mn','mo','mspace','mprescripts','none'}
+           'munder':2,'mover':2,'munderover':3,'mathml_expression':1}
+    leaves={'mi','mn','mo','mtext','mspace','mprescripts','none'}
     if (kind in exact and len(children)!=exact[kind] or
         kind in leaves and children or
+        kind=='mtd' and len(children)>1 or
         kind in ('mrow','msqrt','mtable','mtr') and not children or
         kind=='mtable' and any(c!='mtr' for c in children) or
         kind=='mtr' and any(c!='mtd' for c in children) or
         kind=='mmultiscripts' and (len(children)!=6 or children[3]!='mprescripts')):
         raise ValueError('Invalid Presentation MathML structure: '+kind)
     if kind=='mathml_expression' and children and children[0] not in (
-            'mrow','mi','mn','mo','mfrac','msqrt','mroot','msub','msup','msubsup',
+            'mrow','mi','mn','mo','mtext','mspace','mfrac','msqrt','mroot','msub','msup','msubsup',
             'mmultiscripts','mover','munder','munderover','mtable'):
-        raise ValueError('Invalid mathematical expression root')
+        raise ValueError('Invalid mathematical expression root: '+children[0])
 
 
 def validate(root):
@@ -55,6 +56,9 @@ def validate(root):
                      'table_title':r'paragraph(?: paragraph)*'}
     def walk(n,seen,parent=None,in_maths=False):
         in_maths=in_maths or n['type']=='mathml_expression'
+        if n['type']=='url' and (parent!='text' or n['children'] or not n.get('objects') or
+                not isinstance(n.get('value'),str) or not n['value'] or not isinstance(n.get('href'),str) or not n['href']):
+            raise ValueError('URL requires a complete owned text candidate')
         if n['type']=='image' and (parent!='figure' or not n.get('objects') or 'scene_crop' not in n):
             raise ValueError('Image requires owned graphics in a figure')
         if n['type'] in ('figure_text','image_marker','coordinates','subfigure','figure_caption','table_note'):
@@ -108,7 +112,7 @@ def write_layout(record,params,db=None):
     from pdf2json import physical_header,read_page,check_document
     path=Path(record['path'])
     check_document(record)
-    catalogue=import_module('glyph-catalogue')
+    import glyph_catalogue as catalogue
     corrections=catalogue.read_corrections(record)
     physical,offsets=physical_header(path,catalogue.page_index(db,record) if db is not None else None)
     changes=corrections['glyphs']
@@ -132,7 +136,8 @@ def write_layout(record,params,db=None):
     result=document(physical,params)
     validate(result)
     check_document(record)
-    data=dict(format='dex-page-layout',source=record['source'],
+    from output_revision import physical_revision
+    data=dict(physical_sha256=physical_revision(record),format='dex-page-layout',source=record['source'],
               physical_size=record['size'],physical_stamp=record['stamp'],document=result)
     if stamp:=catalogue.correction_digest(corrections):
         data['corrections_sha256']=stamp
@@ -150,7 +155,7 @@ def write_layout(record,params,db=None):
 
 def page_layout(source,output,glyph_directory,require_v4=False):
     """Read catalogued physical JSON without re-extraction; write atomically."""
-    catalogue=import_module('glyph-catalogue')
+    import glyph_catalogue as catalogue
     from contextlib import closing
     params=load_parameters()
     params['_require_v4']=require_v4

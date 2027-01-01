@@ -14,8 +14,7 @@ from time import monotonic
 from emitter import elapsed, read_layout, layout_digest
 from physical_profiles import physical_paragraph_profiles
 
-from importlib import import_module
-catalogue = import_module('glyph-catalogue')
+import glyph_catalogue as catalogue
 from pdf2json import physical_header, read_page, check_document, write_document
 
 
@@ -108,7 +107,7 @@ def refresh(directory, output, require_v4=False):
     catalogue.prepare_reference(catalogue.database_path(directory,create=True))
     import parser as layout
     from parser_context import NoMatch
-    exporter=import_module('cli-rag')
+    import cli_rag as exporter
     params=layout.load_parameters()
     params['_require_v4']=require_v4
     failures=documents=0
@@ -124,7 +123,7 @@ def refresh(directory, output, require_v4=False):
                 saved=read_layout(record)
                 rag=exporter.rag_path(record)
                 legacy=path.with_name('rag.json')
-                correction_changed=(path.with_name('corrections.json').exists() and
+                correction_changed=(not saved or path.with_name('corrections.json').exists() and
                                     (not saved or saved.get('corrections_sha256')!=catalogue.correction_digest(corrections) or
                                      saved.get('line_corrections_sha256')!=catalogue.line_digest(corrections)))
                 if correction_changed:

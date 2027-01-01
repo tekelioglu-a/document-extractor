@@ -131,7 +131,7 @@ class ReferenceMatcher:
 
 def reference_recognition(catalogue,db,document,database,stats=None):
     """Exact vector matching; embedded font outlines avoid renderer hinting."""
-    from importlib import import_module
+
     from fontTools.ttLib import TTFont
     from fontTools.pens.svgPathPen import SVGPathPen
     corrections=catalogue.read_corrections(document)['glyphs']
@@ -147,7 +147,7 @@ def reference_recognition(catalogue,db,document,database,stats=None):
         matcher=ReferenceMatcher(reference)
         if not matcher.units:
             return 0
-        reader=import_module('pdf2json')
+        import pdf2json as reader
         header,offsets=reader.physical_header(Path(document['path']),catalogue.page_index(db,document))
         fonts={}; names={}
         for xref,entry in header.get('fonts',{}).items():

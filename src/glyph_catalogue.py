@@ -6,7 +6,7 @@ import sqlite3
 import secrets
 import time
 import unicodedata
-from importlib import import_module
+
 from functools import lru_cache
 from copy import deepcopy
 from pathlib import Path
@@ -142,7 +142,8 @@ def prepare_reference(database):
 
 def physical_paths(output, document=None):
     root=Path(output).resolve()
-    paths=sorted(root.rglob('physical.json'))
+    paths=sorted(p for p in root.rglob('physical.json')
+                 if not any(q.startswith('.dex-stage-') for q in p.relative_to(root).parts))
     if document is not None:
         name=Path(document)
         stem=name.with_suffix('') if name.suffix.lower()=='.pdf' else name
@@ -197,7 +198,7 @@ def save_page_index(db, doc, offsets):
 
 def page_index(db, document):
     """Index pre-upgrade JSON on first access, without invoking PDF extraction."""
-    reader = import_module('pdf2json')
+    import pdf2json as reader
     reader.check_document(document)
     rows = db.execute('SELECT page,offset,length FROM glyph_pages WHERE doc=? ORDER BY page',
                       (document['id'],)).fetchall()
@@ -209,7 +210,7 @@ def page_index(db, document):
     return [tuple(row) for row in rows]
 
 
-def catalogue_document(db, path, offsets=None, disabled=()):
+def catalogue_document(db, path, offsets=None, disabled=(), identity_path=None):
     """Index one physical document; keep stable identities for local corrections.
 
     The scene hashes identify the source independently of later Unicode edits.
@@ -221,7 +222,7 @@ def catalogue_document(db, path, offsets=None, disabled=()):
     if db.execute("SELECT 1 FROM glyph_documents WHERE path=? AND size=? AND stamp=?",
                   (str(path), stat.st_size, stat.st_mtime_ns)).fetchone():
         return False
-    reader = import_module('pdf2json')
+    import pdf2json as reader
     scene_hashes=[]
     data, offsets = reader.physical_header(path, offsets, lambda p: scene_hashes.append(digest(p['scene'])))
     pages=lambda: (reader.read_page(dict(path=str(path),size=stat.st_size,stamp=stat.st_mtime_ns),o) for o in offsets)
@@ -229,7 +230,7 @@ def catalogue_document(db, path, offsets=None, disabled=()):
         raise ValueError(f'{path}: run the glyph-association release of dex first')
     content = digest([data['source'], scene_hashes or [digest(p['scene']) for p in pages()]])
     # The content identity scopes opaque glyphs; a registration identifies a particular output.
-    doc = digest([content, str(path)])
+    doc = digest([content, str(identity_path or path)])
     fonts = data.get('fonts', {})
     programs = {}
     for xref, entry in fonts.items():
@@ -238,8 +239,8 @@ def catalogue_document(db, path, offsets=None, disabled=()):
             programs[int(xref)] = digest(extracted[-1]['base64'])
     with db:
         # Replace occurrence locations; retain automatic labels for an unchanged source.
-        for row in db.execute('SELECT id FROM glyph_documents WHERE path=?',
-                              (str(path),)).fetchall():
+        for row in db.execute('SELECT id FROM glyph_documents WHERE path IN (?,?)',
+                              (str(path),str(identity_path or path))).fetchall():
             db.execute('DELETE FROM glyph_occurrences WHERE doc=?', (row['id'],))
             db.execute('DELETE FROM glyph_pages WHERE doc=?', (row['id'],))
             if row['id']!=doc:
@@ -391,7 +392,8 @@ class LocalOCR:
 
 def recognise_document(db,document,source,ocr,languages='eng',tesseract=True,diagnostics=False):
     from glyph_attempts import recognise
-    return recognise(import_module('glyph-catalogue'),db,document,source,ocr,languages,tesseract,diagnostics)
+    import sys
+    return recognise(sys.modules[__name__],db,document,source,ocr,languages,tesseract,diagnostics)
 
 
 # One document-local owner for edits, revisions and undo.
@@ -489,7 +491,8 @@ def mutate(db,document,entries):
         raise ValueError('Duplicate glyph in batch')
     db.execute('BEGIN IMMEDIATE')
     with db:
-        import_module('pdf2json').check_document(document)
+        from pdf2json import check_document
+        check_document(document)
         data=deepcopy(read_corrections(document))
         rows=effective_rows(db,document,data,{e["id"] for e in entries})
         batch=secrets.token_hex(12)
@@ -522,7 +525,8 @@ def mutate(db,document,entries):
 def undo(db,document,body):
     db.execute('BEGIN IMMEDIATE')
     with db:
-        import_module('pdf2json').check_document(document)
+        from pdf2json import check_document
+        check_document(document)
         data=deepcopy(read_corrections(document))
         active=[r for r in data['history'] if not r['undone']]
         if 'glyph' in body:

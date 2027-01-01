@@ -8,18 +8,18 @@ import json
 import re
 from pathlib import Path
 from xml.etree import ElementTree as ET
-from importlib import import_module
 
-from emitter import atomic_json, mathml, migrate_regions
+
+from emitter import atomic_json, mathml, migrate_regions, revision_matches
 from geometry import bounds
 
-catalogue = import_module('glyph-catalogue')
+import glyph_catalogue as catalogue
 MATH_NS = 'http://www.w3.org/1998/Math/MathML'
 MATH_LEAVES = {'mi', 'mn', 'mo', 'mtext', 'mspace', 'none', 'mprescripts'}
 MATH_ARITY = {'msub': 2, 'msup': 2, 'msubsup': 3, 'mover': 2, 'munder': 2,
               'munderover': 3, 'mfrac': 2, 'mroot': 2}
 MATH_GROUPS = {'mrow', 'msqrt', 'mmultiscripts', 'mtable', 'mtr', 'mtd'}
-MATH_ATTRIBUTES = {'stretchy', 'largeop', 'movablelimits', 'fence', 'separator', 'mathvariant'}
+MATH_ATTRIBUTES = {'stretchy', 'largeop', 'movablelimits', 'fence', 'separator', 'mathvariant','columnalign','rowalign','columnlines','rowlines'}
 
 
 def ids(nodes):
@@ -50,7 +50,8 @@ def line_key(line):
 
 
 def editor_value(line):
-    return ' '.join(n['mathml'] if n['type'] == 'mathml_expression' else n.get('value', '') for n in line)
+    return ''.join((' ' if i and not n.get('join_previous') else '') +
+                   (n['mathml'] if n['type'] == 'mathml_expression' else n.get('value', '')) for i,n in enumerate(line))
 
 
 def math_node(e):
@@ -61,7 +62,7 @@ def math_node(e):
     children = [math_node(c) for c in e]
     if ((tag in MATH_LEAVES and children) or
         (tag in MATH_ARITY and len(children)!=MATH_ARITY[tag]) or
-        (tag in MATH_GROUPS and not children) or
+        (tag in MATH_GROUPS-{'mtd'} and not children) or
         (children and ((e.text or '').strip() or any((c.tail or '').strip() for c in e)))):
         raise ValueError('Invalid MathML children: '+tag)
     types = [c['type'] for c in children]
@@ -220,10 +221,10 @@ def replay(db, record, data, refresh_base=False, only_sheet=None, corrections=No
             continue
         if refresh_base:
             base=sheet
-            bases[str(number)]=dict(size=record['size'],stamp=record['stamp'],tree=deepcopy(base))
+            bases[str(number)]=dict(size=record['size'],stamp=record['stamp'],physical_sha256=data.get('physical_sha256'),tree=deepcopy(base))
         else:
             row=bases.get(str(number))
-            if not row or (row['size'],row['stamp'])!=(record['size'],record['stamp']):
+            if not row or row['size']!=record['size'] or (not revision_matches(dict(row,physical_stamp=row['stamp']),record)):
                 raise ValueError('Missing current line-review base; run dex page-layout')
             base=migrate_regions(row['tree'])
         group={key:r for (page,key),r in edits.items() if page==number}
@@ -270,7 +271,7 @@ def save(db, record, data, body):
         if body['action']=='edit' and value is None:
             raise ValueError('Use Delete to remove a line')
         replacement(line,value,p['type']=='heading')
-        bases.setdefault(str(number),dict(size=record['size'],stamp=record['stamp'],tree=deepcopy(sheet)))
+        bases.setdefault(str(number),dict(size=record['size'],stamp=record['stamp'],physical_sha256=data.get('physical_sha256'),tree=deepcopy(sheet)))
         edits.append(dict(id=1+max((r['id'] for r in edits),default=0),sheet=number,
                           anchor=line_key(line),value=json.dumps(value,ensure_ascii=False),undone=False))
     else:

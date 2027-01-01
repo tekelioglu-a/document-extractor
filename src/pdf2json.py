@@ -22,8 +22,8 @@ uniquely matched occurrences. Unicode source and raw candidate are separate.
 import base64
 import json
 import math
-from importlib import import_module
-catalogue = import_module("glyph-catalogue")
+
+import glyph_catalogue as catalogue
 from collections import Counter, defaultdict
 import re
 import sys
@@ -31,6 +31,7 @@ import traceback
 from pathlib import Path
 from concurrent.futures import ProcessPoolExecutor
 from time import monotonic
+from datetime import datetime, timedelta
 from xml.etree import ElementTree as ET
 from fontTools import agl
 from geometry import measure_glyphs
@@ -307,7 +308,16 @@ def encode(value):
 
 def document_directory(output, source):
     """Preserve relative source directories and remove the PDF extension."""
-    return Path(output) / Path(source).with_suffix('')
+    base = Path(output) / Path(source).with_suffix('')
+    stamp = datetime.now().replace(second=0, microsecond=0)
+    # Reserve a fresh directory even when two runs start in the same minute.
+    while True:
+        target = base.with_name(base.name + stamp.strftime('_%Y%m%d_%H%M'))
+        try:
+            target.mkdir(parents=True, exist_ok=False)
+            return target
+        except FileExistsError:
+            stamp += timedelta(minutes=1)
 
 
 def read_document(path):
@@ -500,7 +510,7 @@ def extract(source, output, manifest, glyph_directory, workers, fast=False, lang
     params = load_parameters()
     params['_require_v4']=True
     failures = 0
-    refresh = import_module('cli-refresh')
+    import cli_refresh as refresh
     with ProcessPoolExecutor(max_workers=workers) as pool:
         for record in manifest['documents']:
             for row in record['attachments']:
@@ -527,12 +537,10 @@ def extract(source, output, manifest, glyph_directory, workers, fast=False, lang
                     from layout_detector import detect
                     proposals = detect(path, count)
                     target = document_directory(output, row['file']) / 'physical.json'
-                    target.parent.mkdir(parents=True, exist_ok=True)
+                    from output_revision import physical_revision
                     # Stream one physical copy, then register its page byte ranges.
                     from contextlib import closing
                     with closing(catalogue.memory_index()) as db:
-                        if target.exists():
-                            catalogue.catalogue_document(db,target.resolve())
                         def pages():
                             yield from pool.map(page_data, ((str(path), i, params, boxes) for i,boxes in enumerate(proposals)))
                         offsets = write_document(target, data, pages(), encode)
@@ -547,9 +555,10 @@ def extract(source, output, manifest, glyph_directory, workers, fast=False, lang
                         document = db.execute('SELECT * FROM glyph_documents WHERE id=?',
                                               (document['id'],)).fetchone()
                         recognised=monotonic()
-                        import_module('parser').write_layout(document,params,db)
+                        from parser import write_layout
+                        write_layout(document,params,db)
                         stats.update(source=row['file'],format='dex-recognition-stats',
-                                     physical_stamp=target.stat().st_mtime_ns,
+                                     physical_stamp=target.stat().st_mtime_ns,physical_sha256=physical_revision(document),
                                      disabled=''.join(sorted(disabled)),
                                      seconds=dict(extraction=extracted-start,recognition=recognised-extracted,
                                                   parsing=monotonic()-recognised,total=monotonic()-start))

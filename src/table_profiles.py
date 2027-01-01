@@ -627,68 +627,226 @@ def table_positions(plans,ruled):
 
 
 
-def mathematical_array_grid(ctx,gs):
-    """Offer a bracketed table/grid using the shared table alignment test.
+def array_cells(ctx, gs, fenced=False, allow_sparse=False, grouped_equations=False):
+    """One physical cell partition, shared by all array/table classifications."""
+    from physical_profiles import glyph_value, maths_rules, fraction_operands
+    from statistics import median
+    if not gs:
+        return None
+    scale=geo.size(gs)
+    # Nested fences and fractions are indivisible cell evidence. Collapse
+    # their geometry for the alignment test, then restore every original ID.
+    original=list(gs); compact=list(gs); grouped={}
+    inner=[]
+    if fenced:
+        for left,right,cells in array_candidates(ctx,compact):
+            if not left or not right:
+                continue
+            members=left[1]+right[1]+[g for r in cells for c in r for g in c]
+            if len(members)<len(original):
+                inner.append(members)
+        for bar in maths_rules(ctx):
+            if not geo.contains(geo.bounds(original),bar['bbox'],scale*.2):
+                continue
+            a,b=fraction_operands(ctx,bar,original,scale)
+            if a and b and len(a+b)<len(original):
+                inner.append(a+b)
+    for members in inner:
+        ids={g['id'] for g in members}
+        if not ids<={g['id'] for g in compact}:
+            continue
+        box=geo.bounds(members)
+        others=[g for g in compact if g['id'] not in ids]
+        y=(box[1]+box[3])/2+scale*.3
+        nearby=[geo.baseline(g) for g in others if abs(geo.baseline(g)-y)<=scale*.65]
+        if nearby:
+            y=min(nearby,key=lambda q:abs(q-y))
+        proxy=dict(members[0],bbox=box,origin=[box[0],y],size=scale,unicode='◇')
+        grouped[proxy['id']]=members
+        compact=others+[proxy]
+    gs=compact
+    def restore(rows):
+        return [[[g for q in c for g in grouped.get(q['id'],[q])] for c in r] for r in rows]
+    # Preserve a smaller displaced script as part of its nearest main row.
+    rows=geo.baseline_rows(gs,max(.28,ctx.params['geometry']['baseline_tolerance']))
+    if len(rows)<2:
+        return None
+    main=[r for r in rows if geo.size(r)>=.8*scale]
+    if len(main)<2:
+        return None
+    for r in rows:
+        if r in main:
+            continue
+        b=geo.bounds(r)
+        neighbours=[(abs(geo.baseline(r[0])-geo.baseline(q[0])),q) for q in main
+                    if geo.gap(b,geo.bounds(q),0)<=scale*.35 and
+                    abs(geo.baseline(r[0])-geo.baseline(q[0]))<=scale*.65]
+        if neighbours:
+            min(neighbours,key=lambda t:t[0])[1].extend(r)
+        else:
+            main.append(r)
+    main.sort(key=lambda r:median(geo.baseline(g) for g in r))
+    runs=[geo.split_runs(sorted(r,key=lambda g:g['bbox'][0]),min(.65,ctx.params['geometry']['run_gap_em'])) for r in main]
+    # Whitespace belongs to its physical cell; isolated trailing blanks are
+    # not evidence of new columns. Merge with the nearest adjacent run.
+    for row in runs:
+        for i in range(len(row)-1,-1,-1):
+            if len(row)>1 and all(glyph_value(g).isspace() for g in row[i]):
+                part=row.pop(i)
+                row[max(0,i-1)].extend(part)
+    if not all(r for r in runs):
+        return None
+    if all(len(r)==len(runs[0]) and all(aligned(ctx,a,b) for a,b in zip(runs[0],r)) for r in runs[1:]):
+        if fenced or len(runs[0])>=2:
+            return restore(runs)
+    # One-sided grouping of complete equations/cases: unequal row lengths
+    # are legal, but at least the row starts or relational operators align.
+    if grouped_equations and all(aligned(ctx,main[0],r) for r in main[1:]):
+        return restore([[r] for r in main])
+    if not allow_sparse:
+        return None
+    # Repeated column anchors support missing cells and a smaller standalone
+    # annotation row (e.g. an arrow in a transformation diagram).
+    clusters=[]
+    for i,row in enumerate(runs):
+        for cell in row:
+            b=geo.bounds(cell)
+            x=(b[0]+b[2])/2
+            matched=[(abs(x-c[0]),c) for c in clusters if i not in c[1] and
+                     (abs(x-c[0])<=scale*.55 or aligned(ctx,cell,next(iter(c[1].values()))))]
+            if matched:
+                c=min(matched,key=lambda t:t[0])[1]
+                c[1][i]=cell
+                c[0]=median((geo.bounds(q)[0]+geo.bounds(q)[2])/2 for q in c[1].values())
+            else:
+                clusters.append([x,{i:cell}])
+    repeated=[c for c in clusters if len(c[1])>=2]
+    if len(repeated)<2:
+        return None
+    if any(len(c[1])==1 and not (fenced or all(
+            len(''.join(glyph_value(g) for g in q).strip())<=2 for q in c[1].values())) for c in clusters):
+        return None
+    clusters.sort(key=lambda c:c[0])
+    if len(clusters)>max(len(r) for r in runs)+2:
+        return None
+    return restore([[c[1].get(i,[]) for c in clusters] for i in range(len(runs))])
 
-    Accept matching, spanning or one-sided delimiters; return evidence only.
-    This makes no grammatical decision and consumes no physical object.
-    """
-    from importlib import import_module
-    from physical_profiles import glyph_value,row_runs
-    from parser_context import NoMatch
-    brackets=import_module('parser-bracket')
+
+def mathematical_array_grid(ctx,gs,allow_unfenced=False,leading=True):
+    """Return one disjoint, non-owning grid; one-sided braces are legal."""
+    from physical_profiles import glyph_value, fraction_operands, maths_rules
+    import physical_brackets as brackets
+    if len(gs)<3:
+        return None
     pairs=ctx.params['maths']['delimiter_pairs']
     scale=geo.size(gs)
     fences=[]
     for g in gs:
         if not brackets.is_delimiter(ctx,g):
             continue
-        try:
-            token=brackets.delimiter(ctx,gs,g)
-        except NoMatch:
-            continue
-        if token[1][0] is not g:
+        token=brackets.delimiter(ctx,gs,g)
+        if token is None or token[1][0] is not g:
             continue
         box=brackets.fence_bounds(token[1])
-        if box[3]-box[1]>=scale*1.8:
+        if box[3]-box[1]>=scale*1.65:
             fences.append((token,box))
-    for left,lb in sorted((pair for pair in fences if pair[0][0] in pairs),key=lambda p:p[1][0]):
-        if any(g['bbox'][2]<lb[0] and g not in left[1] and not glyph_value(g).isspace() for g in gs):
+    fences.sort(key=lambda p:p[1][0])
+    # A complete pair is preferred; one-sided curly braces may open or close.
+    plans=[]
+    for left,lb in fences:
+        if left[0] not in pairs:
             continue
-        # Prefer a real matching closure; a single left brace may legally
-        # delimit cases or simultaneous equations without any closing glyph.
-        rights=[pair for pair in fences if pair[0][0]==pairs[left[0]] and
-                pair[1][0]>lb[2] and geo.overlap(lb,pair[1],1)>0]
-        for candidate in sorted(rights,key=lambda v:v[1][0])+[None]:
-            right,rb=candidate if candidate else (None,None)
-            if not candidate and rights:
-                continue
-            used=left[1]+(right[1] if right else [])
-            edge=rb[0] if rb else float('inf')
-            vertical=[min(lb[1],rb[1]),max(lb[3],rb[3])] if rb else [lb[1],lb[3]]
-            inside=[g for g in gs if g not in used and lb[2]<=g['bbox'][0] and g['bbox'][2]<=edge
-                    and g['bbox'][1]>=vertical[0]-scale*.3 and g['bbox'][3]<=vertical[1]+scale*.3]
-            rows=geo.baseline_rows(inside,ctx.params['geometry']['baseline_tolerance']) if inside else []
-            if len(rows)<2 or (min(lb[3]-lb[1],rb[3]-rb[1]) if rb else lb[3]-lb[1])<geo.size(inside)*2:
-                continue
-            cells=[row_runs(ctx,r) for r in rows]
-            if not cells[0] or not all(len(r)==len(cells[0]) and all(aligned(ctx,a,b) for a,b in zip(cells[0],r)) for r in cells[1:]):
-                continue
-            # A single-column, two-row stacked fraction enclosed by a fence
-            # is not a mathematical table. Its fraction rule owns the split.
-            if len(cells[0])==1:
-                from physical_profiles import fraction_operands,maths_rules
-                if any(all(fraction_operands(ctx,bar,inside,geo.size(inside)))
-                       for bar in maths_rules(ctx) if geo.contains(geo.bounds(inside),bar['bbox'],geo.size(inside))):
-                    continue
-            if min(g['bbox'][1] for g in gs)<vertical[0]-geo.size(inside):
-                continue
-            return left,right,cells
-    return None
+        rights=[(r,rb) for r,rb in fences if r[0]==pairs[left[0]] and rb[0]>=lb[2] and
+                geo.overlap(lb,rb,1)>=.65*max(lb[3]-lb[1],rb[3]-rb[1])]
+        # Match an outer pair to the correct equal-height closure.
+        rights.sort(key=lambda p:(abs((p[1][3]-p[1][1])-(lb[3]-lb[1])),p[1][0]))
+        plans.extend((left,r,lb,rb) for r,rb in rights)
+        if left[0]=='{' and not rights:
+            plans.append((left,None,lb,None))
+    for right,rb in fences:
+        if right[0]=='}' and not any(r is right for _,r,_,_ in plans):
+            plans.append((None,right,None,rb))
+    for left,right,lb,rb in plans:
+        used=(left[1] if left else [])+(right[1] if right else [])
+        vertical=[min(b[1] for b in (lb,rb) if b),max(b[3] for b in (lb,rb) if b)]
+        a=lb[2] if lb else float('-inf')
+        b=rb[0] if rb else float('inf')
+        if left and not right:
+            # A neighbouring parallel brace starts a different expression.
+            next_fence=next((q for _,q in fences if q[0]>lb[2] and
+                             geo.overlap(lb,q,1)>.6*(lb[3]-lb[1])),None)
+            if next_fence:
+                b=next_fence[0]-scale
+        if right and not left:
+            prev=[q for _,q in fences if q[2]<rb[0] and geo.overlap(rb,q,1)>.6*(rb[3]-rb[1])]
+            if prev:
+                a=max(q[2] for q in prev)
+        inside=[g for g in gs if g not in used and a-.10*scale<=g['bbox'][0] and g['bbox'][2]<=b+.10*scale
+                and g['bbox'][1]>=vertical[0]-.35*scale and g['bbox'][3]<=vertical[1]+.35*scale]
+        if not inside:
+            continue
+        # For one-sided delimiters, take contiguous horizontal runs only:
+        # do not swallow a distant sibling equation or the next prose block.
+        if not (left and right):
+            edge=lb[2] if left else rb[0]
+            direction=1 if left else -1
+            ordered=sorted(inside,key=lambda g:direction*(g['bbox'][0] if left else g['bbox'][2]))
+            chosen=[]
+            for g in ordered:
+                near=g['bbox'][0] if left else g['bbox'][2]
+                if direction*(near-edge)>7.0*scale:
+                    break
+                chosen.append(g)
+                edge=max(edge,g['bbox'][2]) if left else min(edge,g['bbox'][0])
+            inside=chosen
+        if not inside:
+            continue
+        union=used+inside
+        if leading and any(g not in union and g['bbox'][2]<geo.bounds(union)[0]-.1*scale
+                           and not glyph_value(g).isspace() for g in gs):
+            continue
+        cells=array_cells(ctx,inside,True,True,not (left and right))
+        if cells is None:
+            continue
+        if len(cells[0])==1 and any(all(fraction_operands(ctx,bar,inside,geo.size(inside)))
+                for bar in maths_rules(ctx) if geo.contains(geo.bounds(inside),bar['bbox'],geo.size(inside))):
+            continue
+        return left,right,cells
+    if not allow_unfenced:
+        return None
+    # Unfenced grids require an explicit scoped formula/table proposal and
+    # compact symbolic cells. Never turn aligned prose into a matrix.
+    cells=array_cells(ctx,gs,False,True)
+    if cells is None or len(cells[0])<2:
+        return None
+    values=[''.join(glyph_value(g) for g in cell).strip() for row in cells for cell in row]
+    if any(len(v)>8 or any(len(w)>3 and w.isalpha() for w in v.split()) for v in values):
+        return None
+    return None,None,cells
+
+
+def array_candidates(ctx,gs,allow_unfenced=False):
+    """Enumerate fenced sibling candidates, or a single qualified unfenced grid."""
+    remaining=list(gs)
+    while remaining:
+        plan=mathematical_array_grid(ctx,remaining,False,False)
+        if plan is None:
+            break
+        left,right,cells=plan
+        refs=(left[1] if left else [])+(right[1] if right else [])+[g for r in cells for c in r for g in c]
+        ids={g['id'] for g in refs}
+        if not ids:
+            break
+        yield plan
+        remaining=[g for g in remaining if g['id'] not in ids]
+    if len(remaining)==len(gs) and allow_unfenced:
+        plan=mathematical_array_grid(ctx,gs,True,False)
+        if plan:
+            yield plan
 
 
 def truth_table_evidence(rows):
-    """Content evidence only: header labels followed by Boolean assignments."""
+    """Header labels followed by Boolean assignments, optionally row labels."""
     from physical_profiles import glyph_value
     if len(rows)<3 or len(rows[0])<2 or any(len(row)!=len(rows[0]) for row in rows):
         return False
@@ -696,3 +854,29 @@ def truth_table_evidence(rows):
     booleans={'0','1','T','F','True','False','true','false','⊤','⊥'}
     return (any(v not in booleans and any(ch.isalpha() for ch in v) for v in values[0])
             and all(v in booleans for row in values[1:] for v in row))
+
+
+def array_grid_rules(ctx,grid,rules=None):
+    """Thin rules that actually separate rows/columns, not cell fractions."""
+    from physical_profiles import maths_rules
+    gs=[g for row in grid for cell in row for g in cell]
+    if not gs:
+        return []
+    b=geo.bounds(gs); scale=geo.size(gs); found=[]
+    row_boxes=[geo.bounds([g for c in r for g in c]) for r in grid]
+    col_boxes=[geo.bounds([g for r in grid for g in r[j]]) for j in range(len(grid[0]))]
+    for path in maths_rules(ctx) if rules is None else rules:
+        x,y,X,Y=path['bbox']
+        for orientation,boxes,lo,hi,span,required in (
+            ('row',row_boxes,y,Y,X-x,b[2]-b[0]),
+            ('column',col_boxes,x,X,Y-y,b[3]-b[1])):
+            axis=1 if orientation=='row' else 0
+            orth=1-axis
+            overlap=geo.overlap(b,path['bbox'],orth)
+            if hi-lo>scale*.2 or span<required*.75 or overlap<required*.75 or lo<b[axis] or hi>b[axis+2]:
+                continue
+            for i,(a,c) in enumerate(zip(boxes,boxes[1:]),1):
+                if a and c and a[axis+2]-scale*.2<=(lo+hi)/2<=c[axis]+scale*.2:
+                    found.append((path,dict(orientation=orientation,after=i)))
+                    break
+    return found

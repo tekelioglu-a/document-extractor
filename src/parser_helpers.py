@@ -4,7 +4,7 @@ import re
 import geometry as geo
 from parser_context import NoMatch, attempt, optional, terminal
 from emitter import node
-from physical_profiles import glyph_value, row_font
+from physical_profiles import glyph_value, row_font, word_gap
 from physical_profiles import block_rows
 
 
@@ -101,3 +101,59 @@ def figure_same_style(a,q,params):
 def inside_maths(n,b):
     return ('bbox' in n and geo.contains(n['bbox'],b) and
             (n['type']=='mathml_expression' or any(inside_maths(c,b) for c in n['children'])))
+
+def url_candidates(ctx):
+    """Index committed physical proposals, not URL syntax."""
+    if not hasattr(ctx,'_url_index'):
+        ctx._url_index={}
+        for q in ctx.page.get('recognition_candidates',{}).get('url',[]):
+            if q.get('glyph_ids'):
+                ctx._url_index.setdefault(q['glyph_ids'][0],[]).append(q)
+    return ctx._url_index
+
+
+def row_content(ctx,rows,paths,parse_plain,parse_url):
+    """Emit scoped line content; a complete URL may absorb internal line breaks.
+
+    The caller has already selected its grammatical paragraph/heading.
+    A candidate must be contiguous in its reading order and fully contained.
+    """
+    index=url_candidates(ctx)
+    flat=[(g,i) for i,r in enumerate(rows) for g in r]
+    ids=[g['id'] for g,_ in flat]
+    out=[]; pos=0; last_row=None
+    while pos<len(flat):
+        g,row=flat[pos]
+        if last_row is not None and row!=last_row:
+            out.append(node('line_break'))
+        join=bool(pos and row==last_row and not glyph_value(flat[pos-1][0]).isspace()
+                  and not glyph_value(g).isspace() and not word_gap(ctx,flat[pos-1][0],g))
+        candidate=next((q for q in index.get(g['id'],[]) if
+                        ids[pos:pos+len(q['glyph_ids'])]==q['glyph_ids'] and
+                        not set(q['glyph_ids'])&ctx.consumed),None)
+        if candidate:
+            end=pos+len(candidate['glyph_ids'])
+            members=[g for g,_ in flat[pos:end]]
+            with ctx.scope(members):
+                recognised=optional(ctx,parse_url)
+            if recognised is not None:
+                out.append(node('text',[recognised],value=recognised['value'],**({'join_previous':True} if join else {})))
+                last_row=flat[end-1][1];pos=end
+                continue
+        end=pos+1
+        while end<len(flat) and flat[end][1]==row:
+            if any(ids[end:end+len(q['glyph_ids'])]==q['glyph_ids'] and
+                   not set(q['glyph_ids'])&ctx.consumed for q in index.get(ids[end],[])):
+                break
+            end+=1
+        group=[g for g,_ in flat[pos:end]]
+        b=geo.bounds(group); margin=geo.size(group)*ctx.params['geometry']['fraction_margin_em']
+        bars=[p for p in paths if p['id'] not in ctx.consumed and geo.overlap(b,p['bbox'],0)>0
+              and b[1]-margin<=p['bbox'][1]<=p['bbox'][3]<=b[3]+margin]
+        with ctx.scope(group+bars):
+            parts=parse_plain(ctx)
+        if parts and join:
+            parts[0]['join_previous']=True
+        out.extend(parts)
+        last_row=row;pos=end
+    return out

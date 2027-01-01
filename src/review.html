@@ -44,7 +44,7 @@ td.big{font-size:20px}td.unicode-name{min-width:7em;font-size:12px;overflow-wrap
 #batchMessage{overflow-wrap:anywhere;color:#16562e;font-weight:bold}.error{color:#a32424!important}
 #batchRefreshReminder{color:#a32424;font-weight:bold}.context{border:1px solid #d5dce5;min-height:40px}
 .context svg{display:block;width:100%;max-height:720px}.occ{max-height:250px;overflow:auto}.occ button{margin:3px;font-size:13px}
-details{margin:10px 0}pre{white-space:pre-wrap;overflow-wrap:anywhere}#assignChar{width:6em;font-size:18px}
+details{margin:10px 0}pre{white-space:pre-wrap;overflow-wrap:anywhere}
 #documentMode{--left:61%;grid-template-columns:minmax(0,var(--left)) 8px minmax(0,1fr)}
 #paneSplitter{align-self:stretch;cursor:col-resize;touch-action:none;background:#cbd5e1;border-radius:4px}#paneSplitter:hover,#paneSplitter:focus{background:#648cb5}
 #ragTreeFrame{position:relative}
@@ -106,6 +106,7 @@ header:has(#indexNotice:not([hidden]))>:not(#indexNotice){display:none}
 </div></nav><div id="pageIndex" hidden></div><span id="indexNotice" role="status" hidden>Please wait. Indexing the selected document…</span></header>
 <main id="documentMode" hidden>
 <section class="panel">
+<p id="layoutWarning" role="alert" style="color:#a00;font-weight:bold" hidden></p>
 <p id="docStats" class="muted"></p>
 <p id="docError" role="status"></p><div id="paperView"><input type="range" min="25" max="250" value="100" id="docZoom" aria-label="Zoom" title="Zoom"><div id="paper"></div></div>
 </section><div id="paneSplitter" role="separator" aria-label="Resize document panes" aria-orientation="vertical" tabindex="0" aria-valuemin="25" aria-valuemax="75"></div><section class="panel"><div id="layoutMenu"><button type="button" id="layoutToggle" aria-expanded="false" aria-controls="layoutOptions">Document Structure ▾</button>
@@ -130,11 +131,9 @@ header:has(#indexNotice:not([hidden]))>:not(#indexNotice){display:none}
 <dt>Dictionary</dt><dd>Exact reference outline or independently verified, unambiguous raster match.</dd><dt>Tesseract</dt><dd>Glyph OCR corroborated by contextual or dictionary evidence.</dd><dt>GLM-OCR</dt><dd>Identity obtained from the local GLM-OCR recogniser, without human approval.</dd>
 <dt>Manually Verified</dt><dd>Identity explicitly approved or corrected by the reviewer.</dd>
 </dl><form method="dialog"><button autofocus>Close</button></form></dialog>
-<button id="refresh">Refresh</button></div>
+</div>
 <div id="count"></div>
 <div class="toolbar"><button id="selectVisible">Select visible</button><button id="clearSelection">Clear selection</button><button class="primary" id="approveBatch">Approve selected</button><span id="batchCount"></span></div>
-<div class="toolbar"><label>Same Unicode text <input id="assignChar" autocomplete="off" placeholder="e.g. 1"></label><button class="primary" id="assignBatch">Assign and approve selected</button></div>
-<div class="toolbar"><label>Bold <select id="batchBold"><option value="">Preserve</option><option value="true">Yes</option><option value="false">No</option></select></label><label>Italic <select id="batchItalic"><option value="">Preserve</option><option value="true">Yes</option><option value="false">No</option></select></label><button class="primary" id="styleBatch">Change selected styles</button></div>
 <div class="toolbar"><button class="primary" id="changeSelected">Change Selected</button><button class="primary" id="saveDrafts">Save all corrections</button><button id="clearDrafts">Discard unsaved corrections</button><button id="markUnknown">Mark selected unknown</button><button id="undoBatch">Undo batch</button></div>
 <p class="muted" id="batchHint"></p><p id="batchMessage" role="status"></p><p id="batchRefreshReminder" hidden>Don't forget to run ./dex refresh after you have finished!</p>
 <div class="catalogue-table"><table>
@@ -212,7 +211,6 @@ const valid=s=>typeof s==='string'&&Array.from(s).length>0&&Array.from(s).length
 const visible=()=>displayed.slice(page*size,(page+1)*size);
 const fresh=e=>byId.get(e.id)?.revision===e.revision;
 const entry=r=>({id:r.id,revision:r.revision});
-const style=(bold,italic)=>{const r={};for(const [k,id] of [['bold',bold],['italic',italic]])if($(id).value)r[k]=$(id).value==='true';return r};
 // A draft and a selected mapping retain their original revision until saved.
 function updateDraft(r,key,value){
  const draft={...(drafts.get(r.id)||entry(r))};
@@ -226,8 +224,6 @@ function actions(){
  const stale=es.some(e=>!fresh(e))||ds.some(e=>!fresh(e));
  $('batchCount').textContent=es.length+' selected · '+ds.length+' unsaved';
  $('approveBatch').disabled=busy||!es.length||approvals.some(e=>!fresh(e)||('char'in e?!valid(e.char):byId.get(e.id)?.char==null));
- $('assignBatch').disabled=busy||!es.length||es.some(e=>!fresh(e))||cs.length>0||!valid(rawChar($('assignChar').value));
- $('styleBatch').disabled=busy||!es.length||es.some(e=>!fresh(e))||cs.length>0||!Object.keys(style('batchBold','batchItalic')).length;
  $('changeSelected').disabled=busy||!cs.length||cs.some(e=>!good(e));
  $('saveDrafts').disabled=busy||!ds.length||ds.some(e=>!good(e));
  $('clearSelection').disabled=busy||!es.length;$('clearDrafts').disabled=busy||!ds.length;$('undoBatch').disabled=busy||!lastBatch;
@@ -517,7 +513,7 @@ function treeBranch(prefix,index,count){
 }
 let ragRequest=0,ragFullData=null,ragFullDoc=null,ragValue=null,ragSheet=null,openAfterEdit=new Set(),lineBusy=false;
 const mathTags=new Set('mi mn mo mtext mspace mrow msub msup msubsup mmultiscripts mprescripts none mover munder munderover mfrac msqrt mroot mtable mtr mtd'.split(' '));
-const mathAttributes=new Set('stretchy largeop movablelimits fence separator mathvariant'.split(' '));
+const mathAttributes=new Set('stretchy largeop movablelimits fence separator mathvariant columnalign rowalign columnlines rowlines'.split(' '));
 function mathPreview(n){
  const e=document.createElementNS('http://www.w3.org/1998/Math/MathML',mathTags.has(n.type)?n.type:'mrow');
  if(n.value!=null)e.textContent=String(n.value);
@@ -525,15 +521,47 @@ function mathPreview(n){
  for(const c of n.children||[])e.append(mathPreview(c));
  return e;
 }
+function previewTruthTable(host,n){
+ const ns='http://www.w3.org/1998/Math/MathML',make=t=>document.createElementNS(ns,t);
+ const math=make('math'),row=make('mrow'),table=make('mtable');
+ const rows=n.children.filter(c=>c.type==='table_row');
+ function delim(v){const e=make('mo');e.textContent=v;e.setAttribute('stretchy','true');e.setAttribute('fence','true');row.append(e)}
+ if(n.delimiters?.[0])delim(n.delimiters[0]);
+ for(const r of rows){
+  const tr=make('mtr');
+  for(const c of r.children){
+   const td=make('mtd'),group=make('mrow');
+   function cell(q){if(q.type==='mathml_expression'){for(const x of q.children)group.append(mathPreview(x))}
+    else if(q.value!=null){const m=make('mtext');m.textContent=String(q.value);group.append(m)}
+    else for(const x of q.children||[])cell(x)}
+   cell(c);td.append(group);tr.append(td);
+  }table.append(tr);
+ }
+ for(const [kind,count] of [['row',rows.length],['column',Math.max(0,...rows.map(r=>r.children.length))]]){
+  const rules=Array.from({length:Math.max(0,count-1)},(_,i)=>n.grid_rules?.some(r=>r.orientation===kind&&r.after===i+1)?'solid':'none');
+  if(rules.length)table.setAttribute(kind+'lines',rules.join(' '));
+ }
+ row.append(table);if(n.delimiters?.[1])delim(n.delimiters[1]);math.append(row);host.append(math);
+}
 function previewContent(host,n){
- if(n.type==='mathml_expression'){
+ if(n.type==='table'&&n.table_kind==='truth_table')previewTruthTable(host,n);
+ else if(n.type==='mathml_expression'){
   const math=document.createElementNS('http://www.w3.org/1998/Math/MathML','math');
   for(const c of n.children||[])math.append(mathPreview(c));
   host.append(math);
+ }else if(n.type==='url'){
+  const action=linkAction({kind_name:'uri',destination:{uri:n.href}});
+  if(action){
+   const a=document.createElement('a');a.textContent=n.value;a.href=n.href;
+   a.target='_blank';a.rel='noopener noreferrer';
+   a.onclick=e=>{e.preventDefault();e.stopPropagation();action()};host.append(a);
+  }else host.append(document.createTextNode(n.value??''));
+ }else if(n.type==='text'&&(n.children||[]).length===1&&n.children[0].type==='url'){
+  previewContent(host,n.children[0]);
  }else if(n.type==='line_break')host.append(document.createTextNode(' '));
  else if(n.value!=null)host.append(document.createTextNode(typeof n.value==='string'?n.value:JSON.stringify(n.value)));
  else for(const [i,c] of (n.children||[]).entries()){
-  if(i&&c.type!=='line_break'&&n.children[i-1].type!=='line_break')host.append(document.createTextNode(' '));
+  if(i&&!c.join_previous&&c.type!=='line_break'&&n.children[i-1].type!=='line_break')host.append(document.createTextNode(' '));
   previewContent(host,c);
  }
 }
@@ -561,7 +589,7 @@ function lineGroups(children){
  for(const c of children)c.type==='line_break'?groups.push([]):groups.at(-1).push(c);
  return groups.filter(g=>g.length);
 }
-function lineValue(line){return line.map(n=>n.type==='mathml_expression'?n.mathml:n.value??'').join(' ')}
+function lineValue(line){return line.map((n,i)=>(i&&!n.join_previous?' ':'')+(n.type==='mathml_expression'?n.mathml:n.value??'')).join('')}
 function lineBounds(line){
  const boxes=line.map(n=>n.bbox).filter(Boolean);
  return boxes.length?[Math.min(...boxes.map(b=>b[0])),Math.min(...boxes.map(b=>b[1])),
@@ -665,7 +693,7 @@ function jsonBranch(value,sheet=null,open=false,logical=null){
  summary.append(text('span',name+(label!=null?' '+label:''),'jsonLabel'));
  element.append(summary);
  if(value.bbox&&sheet!==null)summary.append(locateButton(summary,value.bbox,sheet,logical));
- if(value.value!=null||['paragraph','heading','mathml_expression','author_name','institution','email'].includes(value.type)){
+ if(value.value!=null||['paragraph','heading','mathml_expression','author_name','institution','email'].includes(value.type)||value.type==='table'&&value.table_kind==='truth_table'){
   const preview=text('span','','jsonPreview');previewContent(preview,value);summary.append(preview);
  }
  if(expandable)expandBranch(element,open||Boolean(openAfterEdit.size&&sourceIds(value).some(id=>openAfterEdit.has(id))),host=>{
@@ -731,7 +759,7 @@ function linkAction(link){
  if(d.uri){
   try{
    const url=new URL(d.uri);
-   if(['http:','https:','mailto:'].includes(url.protocol))return ()=>window.open(url.href,'_blank','noopener,noreferrer');
+   if(['http:','https:','ftp:','mailto:'].includes(url.protocol))return ()=>window.open(url.href,'_blank','noopener,noreferrer');
   }catch(e){}
  }
  return null;
@@ -820,7 +848,8 @@ async function navigateDocument(number,occurrence=null,refreshNav=false,keepJson
   if(!target)throw Error('Page outside document');
   const d=!reload&&documentData?.page.number===target.page?documentData:await loadPage(doc,target.page);
   if(stamp!==documentRequest)return;
-  documentData=d;navigation={...nav,doc};viewNumber=number;focusGlyph=occurrence;
+  documentData=d;navigation={...nav,doc};
+  $('layoutWarning').textContent=nav.layout_warning||'';$('layoutWarning').hidden=!nav.layout_warning;viewNumber=number;focusGlyph=occurrence;
   const select=$('docPage');
   if(reload){select.replaceChildren();nav.views.forEach((v,i)=>{const o=text('option',v.label);o.value=i+1;select.append(o)})}
   select.value=number;
@@ -876,8 +905,6 @@ async function save(entries=null,undo=null){
  }catch(e){msg('batchMessage',e.message,true)}finally{busy=false;$('docSelect').disabled=false;actions()}
 }
 $('approveBatch').onclick=()=>save([...checked.values()].map(e=>({...e,...drafts.get(e.id),approve:true})));
-$('assignBatch').onclick=()=>save([...checked.values()].map(e=>({...e,char:rawChar($('assignChar').value)})));
-$('styleBatch').onclick=()=>save([...checked.values()].map(e=>({...e,...style('batchBold','batchItalic')})));
 $('changeSelected').onclick=()=>save([...checked.keys()].filter(k=>drafts.has(k)).map(k=>drafts.get(k)));
 $('saveDrafts').onclick=()=>save([...drafts.values()]);
 $('undoBatch').onclick=()=>save(null,{batch:lastBatch});
@@ -885,7 +912,6 @@ $('markUnknown').onclick=()=>save([...checked.values()].map(e=>({...e,char:null}
 $('selectVisible').onclick=()=>{for(const r of visible())if(checked.size<limit&&!checked.has(r.id))checked.set(r.id,entry(r));paint()};
 $('clearSelection').onclick=()=>{checked.clear();paint()};$('clearDrafts').onclick=()=>{drafts.clear();paint()};
 $('search').oninput=()=>filter();$('searchMode').onchange=$('filter').onchange=()=>filter();
-$('refresh').onclick=()=>refresh().catch(e=>msg('batchMessage',e.message,true));
 $('back').onclick=()=>{page--;paint()};$('forward').onclick=()=>{page++;paint()};
 for(const b of document.querySelectorAll('[data-sort]'))b.onclick=()=>{sort=b.dataset.sort;filter()};
 $('statusHelp').onclick=()=>$('statusDialog').showModal();
@@ -893,8 +919,6 @@ $('statusDialog').onclick=e=>{
  const dialog=$('statusDialog'),r=dialog.getBoundingClientRect();
  if(e.target===dialog&&(e.clientX<r.left||e.clientX>r.right||e.clientY<r.top||e.clientY>r.bottom))dialog.close();
 };
-$('assignChar').onfocus=()=>paletteTarget=$('assignChar');$('assignChar').oninput=()=>{formatCorrection($('assignChar'));actions()};
-for(const id of ['batchBold','batchItalic'])$(id).onchange=actions;
 // Unicode palettes include complete symbols, individual combining marks and
 // semantic multi-character ligatures. Click to copy for catalogue editing.
 const palettes={

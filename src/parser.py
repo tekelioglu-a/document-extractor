@@ -11,7 +11,7 @@ import unicodedata
 from pathlib import Path
 from statistics import median
 from time import monotonic
-from importlib import import_module
+
 import geometry as geo
 from parser_context import (ParserContext, NoMatch, attempt, alternative,
                             optional, one_or_more, terminal)
@@ -39,7 +39,7 @@ from layout_entities import (
 
 
 
-from parser_helpers import (first_row,scoped,glyph_node,finish_page,metadata_field,page_number_value,display_bounds,optional_probe,ordinary_glyph,translate_page_node,metadata_values,figure_same_style,inside_maths)
+from parser_helpers import (first_row,scoped,glyph_node,finish_page,metadata_field,page_number_value,display_bounds,optional_probe,ordinary_glyph,translate_page_node,metadata_values,figure_same_style,inside_maths,url_candidates,row_content)
 from parser_maths import (math_evidence,neural_math,maths_order,accent_symbol,accent_base,script_delta,script_candidates,decoration,math_leaf,radical_parts,matrix_parts,ElementMath)
 from parser_mathml import extensible_delimiter,brackets
 from parser_mathml import (maths_subtree,decorated,decorate_base,msub,msup,msubsup,mmultiscripts,mover,munder,munderover,decorated_expression,mrow,maths_function,mathml_element,fenced_expression,protected_operator,mathml_expression,mfrac,mathematical_rule,bar_decoration,msqrt,mroot,mathematical_array,mtable,mtr,mtd)
@@ -172,12 +172,12 @@ def page(ctx):
 
 
 def header(ctx,items=None):
-    return claim_margin(ctx,'header',margin_candidate(ctx,True)[0] if items is None else items,text)
+    return claim_margin(ctx,'header',margin_candidate(ctx,True)[0] if items is None else items,lambda c:row_content(c,[maths_order(c)],[],lambda q:[text(q)],url))
 
 
 
 def footer(ctx,items=None):
-    return claim_margin(ctx,'footer',margin_candidate(ctx,False)[0] if items is None else items,text)
+    return claim_margin(ctx,'footer',margin_candidate(ctx,False)[0] if items is None else items,lambda c:row_content(c,[maths_order(c)],[],lambda q:[text(q)],url))
 
 
 
@@ -279,13 +279,8 @@ def paragraph(ctx,rows=None,normal=None):
     margin=scale*ctx.params['geometry']['fraction_margin_em']
     paths=[p for p in maths_rules(ctx) if geo.overlap(box,p['bbox'],0)>0 and box[1]-margin<=p['bbox'][1]<=p['bbox'][3]<=box[3]+margin
            and p['bbox'][3]-p['bbox'][1]<=scale*ctx.params['geometry']['fraction_bar_height_em']]
-    for i,r in enumerate(selected):
-        if i:
-            children.append(node('line_break'))
-        b=geo.bounds(r); margin=geo.size(r)*ctx.params['geometry']['fraction_margin_em']
-        bars=[p for p in paths if p['id'] not in ctx.consumed and geo.overlap(b,p['bbox'],0)>0 and b[1]-margin<=p['bbox'][1]<=p['bbox'][3]<=b[3]+margin]
-        with ctx.scope(r+bars):
-            children.extend(text_content(ctx))
+    with ctx.scope(gs+paths):
+        children=row_content(ctx,selected,paths,text_content,url)
     return node('paragraph',children,typography=recognised_paragraph_profile(ctx,selected))
 
 
@@ -319,10 +314,8 @@ def heading(ctx,rows=None,normal=None,body=None):
             ctx.consume(prefix)
             children.append(node('heading_number',items=prefix,value=plain(ctx,prefix)))
             selected=[r[len(prefix):],*selected[1:]]
-    for i,row in enumerate(selected):
-        if i:
-            children.append(node('line_break'))
-        children.append(scoped(ctx,row,text))
+    with ctx.scope(list_flat(selected)):
+        children.extend(row_content(ctx,selected,[],lambda c:[text(c)],url))
     return node('heading',children)
 
 
@@ -343,7 +336,7 @@ def text_content(ctx):
         while end<len(gs) and owners.get(gs[end]['id'])==owner:
             end+=1
         group=gs[start:end]
-        if owner is None:
+        if owner is None or all(glyph_value(g).isspace() for g in group):
             out.append(scoped(ctx,group,text))
         else:
             b=geo.bounds(group); tol=geo.size(group)*ctx.params['geometry']['fraction_margin_em']
@@ -411,8 +404,25 @@ def text_element(ctx,decorated_only=False):
     if decorated_only:
         return decorated_expression(ctx)
     if len(ctx.available('glyphs'))==1:
-        return ordinary_glyph(ctx)
-    return alternative(ctx,decorated_expression,ordinary_glyph)
+        return alternative(ctx,url,ordinary_glyph)
+    return alternative(ctx,url,decorated_expression,ordinary_glyph)
+
+
+def url(ctx):
+    """Consume a complete lexical URL candidate; never reparse its syntax."""
+    items=ctx.available('glyphs')
+    ids={g['id'] for g in items}
+    if not ids:
+        raise NoMatch()
+    index=url_candidates(ctx)
+    q=next((q for g in items for q in index.get(g['id'],[]) if set(q['glyph_ids'])==ids
+            and len(q['glyph_ids'])==len(items)),None)
+    if q is None:
+        raise NoMatch()
+    members=[ctx.objects[k] for k in q['glyph_ids']]
+    ctx.consume(members)
+    return node('url',items=members,value=q['value'],href=q['href'],link_ids=q.get('link_ids',[]))
+
 
 
 
@@ -423,7 +433,7 @@ def table(ctx,rows=None,normal=None):
     rows=block_rows(ctx,ctx.available('glyphs')) if rows is None else rows
     if not rows or ctx.page.get('raster_bbox'):
         raise NoMatch()
-    if recognised:=optional(ctx,lambda c:bracketed_truth_table(c,table_row)):
+    if recognised:=optional(ctx,lambda c:bracketed_truth_table(c,table_row,rows[0])):
         return recognised
     if recognised:=optional(ctx,lambda c:profiled_table(c,rows,table_row,caption)):
         return recognised
