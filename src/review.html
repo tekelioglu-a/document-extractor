@@ -127,7 +127,7 @@ header:has(#indexNotice:not([hidden]))>:not(#indexNotice){display:none}
 <dt>All glyphs</dt><dd>All reviewable glyphs in the selected output, excluding identified whitespace.</dd>
 <dt>Unidentified</dt><dd>No Unicode identity has been assigned, or it was marked unknown.</dd>
 <dt>From Document</dt><dd>Initial Unicode identity supplied by the PDF; not necessarily independently verified.</dd>
-<dt>Dictionary</dt><dd>Exact, unambiguous reference font outline.</dd><dt>Tesseract</dt><dd>Ordinary text with agreeing contextual and isolated OCR evidence.</dd><dt>GLM-OCR</dt><dd>Identity obtained from the local GLM-OCR recogniser, without human approval.</dd>
+<dt>Dictionary</dt><dd>Exact reference outline or independently verified, unambiguous raster match.</dd><dt>Tesseract</dt><dd>Glyph OCR corroborated by contextual or dictionary evidence.</dd><dt>GLM-OCR</dt><dd>Identity obtained from the local GLM-OCR recogniser, without human approval.</dd>
 <dt>Manually Verified</dt><dd>Identity explicitly approved or corrected by the reviewer.</dd>
 </dl><form method="dialog"><button autofocus>Close</button></form></dialog>
 <button id="refresh">Refresh</button></div>
@@ -194,7 +194,7 @@ function loadPage(doc, page) {
 }
 function msg(id,value,error=false){$(id).textContent=value;$(id).classList.toggle('error',error)}
 const text=(tag,value,cls='')=>{const e=document.createElement(tag);e.textContent=value;e.className=cls;return e};
-const statusLabel=s=>({'From document':'From Document','Reference outline':'Dictionary','Human verified':'Manually Verified'}[s]||s);
+const statusLabel=s=>({'From document':'From Document','Reference outline':'Dictionary','Reference raster':'Dictionary','Human verified':'Manually Verified'}[s]||s);
 const badge=r=>text('span',statusLabel(r.status),'badge '+(r.status==='Unidentified'?'unknown':r.status==='Human verified'?'human':''));
 // The dotted circle is a display aid only; never store it with a mark.
 const markOnly=s=>typeof s==='string'&&/^\p{M}+$/u.test(s);
@@ -261,7 +261,7 @@ async function paint(){
 }
 function filter(reset=true,target=null){
  const q=$('search').value,exact=$('searchMode').value==='exact',status=$('filter').value;
- displayed=all.filter(r=>(!status||r.status===status)&&(!q||(exact?r.char===q:[r.char,r.name,r.font,r.id,r.status,statusLabel(r.status)].join(' ').toLowerCase().includes(q.toLowerCase()))));
+ displayed=all.filter(r=>(!status||r.status===status||(status==='Reference outline'&&r.status==='Reference raster'))&&(!q||(exact?r.char===q:[r.char,r.name,r.font,r.id,r.status,statusLabel(r.status)].join(' ').toLowerCase().includes(q.toLowerCase()))));
  displayed.sort((a,b)=>(sort==='uses'?b.uses-a.uses:String((sort==='status'?statusLabel(a.status):a[sort])??'\uffff').localeCompare(String((sort==='status'?statusLabel(b.status):b[sort])??'\uffff')))||a.id.localeCompare(b.id));
  page=target?Math.max(0,Math.floor(displayed.findIndex(r=>r.id===target)/size)):reset?0:Math.min(page,Math.max(0,Math.ceil(displayed.length/size)-1));
  $('count').textContent=displayed.length+' of '+all.length+' unique glyphs · '+all.filter(r=>r.char===null).length+' unidentified';return paint();

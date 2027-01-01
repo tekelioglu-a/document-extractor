@@ -8,7 +8,7 @@ from importlib import import_module
 import os
 import sys
 
-VERSION = "0.3.5"
+VERSION = "0.3.6"
 COMMANDS = (
     "check-tools", "glyph-reference", "run",
     "review", "refresh", "page-layout", "rag",

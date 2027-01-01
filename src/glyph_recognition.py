@@ -207,45 +207,72 @@ def reference_recognition(catalogue,db,document,database,stats=None):
         return len(values)
 
 
+def glyph_text(value):
+    """Only plausible visible glyph strings; multi-letter answers need corroboration."""
+    if not isinstance(value,str) or not 1<=len(value)<=8:
+        return None
+    value=unicodedata.normalize('NFC',value)
+    if any(unicodedata.category(c)[0] not in 'LNPSM' or c=='\ufffd' for c in value):
+        return None
+    if len(value)>1 and (len(value)>4 or any(unicodedata.category(c)[0] not in 'LM' for c in value)):
+        return None
+    # Expand typographic Latin ligatures only, not mathematical Unicode variants.
+    return ''.join(unicodedata.normalize('NFKC',c) if '\ufb00'<=c<='\ufb06' else c for c in value)
+
+
 class TesseractOCR:
-    """Ordinary text only; contextual boxes and isolated recognition must agree."""
+    """Return raw candidates separately from decisions, with contextual geometry."""
     def __init__(self,languages='eng'):
         self.languages=languages
         self.available=False
-        self.calls=0;self.seconds=0
+        self.calls=0;self.seconds=0;self.last_error=None
         if shutil.which('tesseract'):
             try:
                 result=subprocess.run(['tesseract','--list-langs'],capture_output=True,text=True,timeout=15)
                 self.available=result.returncode==0 and set(languages.split('+'))<=set(result.stdout.splitlines()[1:])
-            except (OSError,subprocess.TimeoutExpired):
-                pass
+                if not self.available:
+                    self.last_error='required recognition language unavailable'
+            except (OSError,subprocess.TimeoutExpired) as error:
+                self.last_error=str(error)
+        else:
+            self.last_error='tesseract not installed'
 
     def call(self,png,psm,config):
         if not self.available:
             return ''
-        start=time.monotonic();self.calls+=1
+        start=time.monotonic();self.calls+=1;self.last_error=None
         try:
             result=subprocess.run(['tesseract','stdin','stdout','-l',self.languages,'--psm',str(psm),config],
                                   input=png,capture_output=True,timeout=20)
-            return result.stdout.decode('utf-8','replace') if result.returncode==0 else ''
-        except (OSError,subprocess.TimeoutExpired):
+            if result.returncode:
+                self.last_error=result.stderr.decode('utf-8','replace')[:500]
+                return ''
+            return result.stdout.decode('utf-8','replace')
+        except (OSError,subprocess.TimeoutExpired) as error:
+            self.last_error=str(error)
             return ''
         finally:
             self.seconds+=time.monotonic()-start
 
-    def single(self,png):
-        rows=self.call(png,10,'tsv').splitlines()[1:]
+    def single_evidence(self,png):
+        raw=self.call(png,10,'tsv')
         words=[]
-        for row in rows:
+        for row in raw.splitlines()[1:]:
             fields=row.split('\t')
             if len(fields)==12 and fields[11].strip():
                 try:
-                    if float(fields[10])>=85:
-                        words.append(fields[11].strip())
+                    confidence=float(fields[10])
+                    if 0<=confidence<=100:
+                        words.append((fields[11].strip(),confidence))
                 except ValueError:
                     pass
-        value=''.join(words)
-        return value if len(value)==1 and unicodedata.category(value)[0] in 'LN' else None
+        text=''.join(c for c,_ in words)
+        return dict(raw=text,value=glyph_text(text),confidence=min((c for _,c in words),default=0),
+                    error=self.last_error)
+
+    def single(self,png):
+        evidence=self.single_evidence(png)
+        return evidence['value'] if evidence['confidence']>=85 else None
 
     def context(self,png,width,height):
         out=[]
@@ -253,10 +280,10 @@ class TesseractOCR:
             fields=line.rsplit(maxsplit=5)
             if len(fields)!=6:
                 continue
-            c=fields[0]
+            c=glyph_text(fields[0])
             try:
                 x,y,X,Y=map(int,fields[1:5])
-                if len(c)==1 and unicodedata.category(c)[0] in 'LN':
+                if c:
                     out.append((c,[x,height-Y,X,height-y]))
             except ValueError:
                 pass
@@ -264,6 +291,17 @@ class TesseractOCR:
 
 
 def contextual_character(box,characters):
-    from layout_entities import coverage,centre_in
-    candidates=[c for c,b in characters if centre_in(box,b) and coverage(box,b)>=.55 and coverage(b,box)>=.45]
-    return candidates[0] if len(candidates)==1 else None
+    from layout_entities import coverage,centre_in,envelope
+    candidates=[(c,b) for c,b in characters if centre_in(box,b) and coverage(box,b)>=.55 and coverage(b,box)>=.45]
+    if len(candidates)==1:
+        return candidates[0][0]
+    # A ligature can cover multiple adjacent makebox characters. Require
+    # their combined box to agree with the glyph and their centres inside it.
+    pieces=[(c,b) for c,b in characters if centre_in(b,box) and coverage(b,box)>=.65]
+    if 2<=len(pieces)<=4:
+        pieces.sort(key=lambda item:item[1][0])
+        b=envelope([b for _,b in pieces])
+        if coverage(box,b)>=.65 and coverage(b,box)>=.65 and all(
+                a[1][2]<=z[1][0]+.15*(box[2]-box[0]) for a,z in zip(pieces,pieces[1:])):
+            return glyph_text(''.join(c for c,_ in pieces))
+    return None

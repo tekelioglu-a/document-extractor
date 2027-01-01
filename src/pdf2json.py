@@ -449,7 +449,7 @@ def recognition_counts(rows):
     groups={}
     for row in rows.values():
         status=row['status'] if row['char'] is not None else 'Unidentified'
-        status={'Reference outline':'Dictionary','From geometry':'Geometric whitespace'}.get(status,status)
+        status={'Reference outline':'Dictionary','Reference raster':'Dictionary','From geometry':'Geometric whitespace'}.get(status,status)
         group=groups.setdefault(status,dict(identities=0,occurrences=0))
         group['identities']+=1
         group['occurrences']+=row['uses']
@@ -469,8 +469,17 @@ def recognise_glyphs(db, document, path, database, ocr, languages, disabled):
         start=monotonic()
         dictionary['accepted_identities']=reference_recognition(catalogue,db,document,database,dictionary)
         dictionary['seconds']=monotonic()-start
-    if 't' not in disabled or ocr is not None:
-        result=catalogue.recognise_document(db,document,path,ocr,languages,tesseract='t' not in disabled)
+    result={}
+    if database is not None or 't' not in disabled or ocr is not None:
+        import os
+        result=catalogue.recognise_document(db,document,path,ocr,languages,tesseract='t' not in disabled,
+                                             database=database,diagnostics=os.environ.get('DEX_GLYPH_DIAGNOSTICS')=='1')
+        dictionary['raster_attempted_identities']=result.get('raster_attempted_identities',0)
+        dictionary['raster_accepted_identities']=result.get('raster_accepted_identities',0)
+        dictionary['accepted_identities']+=dictionary['raster_accepted_identities']
+        dictionary['raster_seconds']=result.get('raster_seconds',0)
+        dictionary['raster_index_seconds']=result.get('raster_index_seconds',0)
+        dictionary['seconds']+=dictionary['raster_seconds']+dictionary['raster_index_seconds']
         for prefix,name in (('tesseract','tesseract'),('glm','glm_ocr')):
             methods[name].update({key[len(prefix)+1:]:value for key,value in result.items() if key.startswith(prefix+'_')})
     automatic=recognition_counts(catalogue.base_rows(db,document))
@@ -479,7 +488,9 @@ def recognise_glyphs(db, document, path, database, ocr, languages, disabled):
                                              -initial['by_source'].get(label,{}).get('identities',0))
     return dict(initial=initial,automatic=automatic,
                 effective=recognition_counts(catalogue.effective_rows(db,document)),
-                methods=methods,manual_unknown_identities=sum(
+                methods=methods,recognition_reasons=result.get('reasons',{}),
+                **({'diagnostics':result['diagnostics']} if 'diagnostics' in result else {}),
+                manual_unknown_identities=sum(
                     'char' in r and r['char'] is None for r in catalogue.read_corrections(document)['glyphs'].values()))
 
 

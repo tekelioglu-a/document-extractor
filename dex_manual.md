@@ -232,10 +232,15 @@ applied. The initial counts include reusable automatic labels from previous
 runs; the difference from the automatic counts measures newly assigned
 labels. Per-method enabled status, attempted identities, newly accepted
 identities and elapsed seconds are recorded. OCR call counts distinguish
-Tesseract's contextual and isolated calls from GLM-OCR requests. Dictionary
+Tesseract's combined contextual and isolated calls from GLM-OCR requests. Dictionary
 attempts count distinct glyph identities actually examined. The timings
 separate physical extraction, recognition/publication, and parsing. These
-counts describe assignments, not independently verified accuracy. The file is
+counts describe assignments, not independently verified accuracy. Since v0.3.6,
+reason counters distinguish missing visual association, unusable ink, unavailable
+services, and rejected or uncorroborated candidates; raster statistics and OCR
+cache hits are recorded separately. Use `DEX_GLYPH_DIAGNOSTICS=1 ./dex run` to
+include per-occurrence raw candidate text, confidence, contextual evidence,
+reference distance/margin and accepted source in the statistics file. The file is
 a snapshot of the last successful run; later manual corrections or refresh
 do not update it. Geometric whitespace remains internal bookkeeping rather
 than an available reviewer filter.
@@ -2193,13 +2198,9 @@ over raster or renderer-rounded outlines. Unsupported or ambiguous artwork
 is not labelled by the dictionary. Explicit manual corrections take
 precedence, and the original physical Unicode candidate is retained.
 
-For unresolved visible glyphs in V4-supported ordinary text, Tesseract
-recognises the surrounding line and locates the character using aligned
-boxes. The isolated glyph result must agree and meet the configured
-confidence gate before DEX assigns the Tesseract status. Maths does not
-receive this prose treatment. Local GLM-OCR remains the targeted fallback;
-unresolved glyphs remain available for review. Fast mode skips Tesseract and
-GLM-OCR but allows exact reference matching. Run glyph-reference to populate
+For the original v0.3.1–0.3.5 behaviour, Tesseract used a V4 prose gate
+and an 85% isolated-character threshold. These restrictions were superseded
+by the evidence-based policy in section 3.33. Run glyph-reference to populate
 the local dictionary before extraction.
 
 Clicking a reviewable glyph in Document Review selects the exact catalogue
@@ -2220,3 +2221,65 @@ in tests, never in production.
 ### 3.32 Shared caption production (v0.3.5)
 
 Figures and tables use `caption : paragraph+`. Table titles remain separate above the body. Adjacent table notes may form part of the same caption. Physical detector labels are unchanged; both parents use the same grammatical caption function and exclusive ownership. Regenerate older semantic trees with `dex page-layout` before RAG export.
+
+
+### 3.33 Glyph occurrence ranking and evidence-based recognition (v0.3.6)
+
+Recognition remains upstream of the grammatical parser. DEX first uses
+the existing exact outline dictionary. For unresolved identities it ranks
+visible occurrences by overlap, usable ink size and line/prose evidence,
+retaining up to three distinct line contexts. V4 is a ranking hint, not
+a veto. A failed attempt cannot suppress a cleaner later occurrence.
+The original physical scene, Unicode evidence, and manual correction
+journal remain unchanged.
+
+The dictionary additionally derives a versioned raster index from imported
+font programs whose current SHA-256 still matches the imported fingerprint.
+The index stores 24×24 binary shape signatures and aspect buckets, compares
+different Unicode candidates and requires a strong margin before accepting
+a near-exact isolated match. Approximate matches provide supporting
+evidence rather than an automatic identity. A font missing from its stored
+path or changed since import is skipped; reimport the current fonts as
+needed. An older DEX release will not recognise the new derived tables;
+back up the dictionary before upgrading if downgrade compatibility is needed.
+The first extraction with unresolved glyphs may take longer while
+building this persistent derived index. No additional external dependencies
+are needed. Both exact and raster matches appear under Dictionary in Glyph
+Review; their distinct provenance remains in physical JSON.
+
+Tesseract returns isolated candidates and confidence separately from
+acceptance. Punctuation and combining marks are no longer structurally
+excluded; plausibly short letter sequences can be recognised as ligatures
+with corroboration. Contextual bounding boxes can merge aligned pieces.
+Context and isolated results must corroborate one another, with a lower
+confidence floor (45) or repeated consistent lower-confidence observations;
+strong raster evidence may also corroborate a high-confidence isolated
+candidate. Conflicting observations remain unresolved. In formula regions,
+text-OCR-derived Latin/Greek letters and prose dashes require strong
+visual reference evidence or fallback recognition: DEX must not mistake
+a mathematical minus sign for an em dash. Arbitrary threshold reduction
+without corroboration is not used. A bounded page/line/PNG cache reduces
+duplicate OCR work.
+
+For potentially overlapping ink DEX attempts a glyph-only SVG render;
+a supported simple bitmap stencil is extracted directly and checked
+against original page ink. Invalid or unsupported renderings fall back
+to the measured page crop. Original ink and contextual line rendering
+are retained. No glyph is invented from an absent bounding box.
+
+GLM-OCR checks the local Ollama model inventory at each document boundary
+where unresolved identities remain. A transport failure stops requests
+for that document, with a warning, but later documents can reconnect.
+Valid short glyph sequences are considered instead of rejecting every
+multi-character response; corroboration is required for multi-character
+results or conflicting/overlapping examples. Unresolved identities stay
+available for manual review. The external model itself remains unchanged.
+Live GLM-OCR performance depends on the local installed model/server.
+
+The existing recognition switches retain their meaning: -x d disables both
+dictionary forms and all dictionary writes; -x t disables Tesseract;
+-x o disables GLM-OCR; -f equals -x to and leaves the dictionary enabled.
+Run `DEX_GLYPH_DIAGNOSTICS=1 ./dex run` for opt-in details in the per-document
+recognition_stats.json. No parser grammar or layout-detector changes were
+made for this release. See the separate benchmark results for measured
+recoveries, limits and the additional recognition time.

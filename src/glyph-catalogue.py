@@ -108,7 +108,7 @@ def prepare_reference(database):
         names={r[0] for r in db.execute("SELECT name FROM sqlite_master WHERE type='table'")}
         obsolete=names & {'document_glyphs','glyph_documents','glyph_occurrences','glyph_document_labels',
                           'glyph_history','line_edits','line_bases','refresh_pending','glyph_pages'}
-        if names-obsolete-{'reference_faces','reference_glyphs','reference_outline_index','reference_outline_faces'}:
+        if names-obsolete-{'reference_faces','reference_glyphs','reference_outline_index','reference_outline_faces','reference_raster_v1','reference_raster_v1_faces'}:
             raise ValueError('Unrecognised tables in glyph database; migrate manually')
         if not obsolete:
             return
@@ -315,7 +315,7 @@ def glyph_label(doc,key,g,fonts,old,disabled=()):
     bold,italic=(int(bool(flags&16)),int(bool(flags&2))) if kind and kind!='Type3' else (None,None)
     if char is None and g.get('empty_ink') and g['bbox'][2]>g['bbox'][0]:
         char,status=' ','From geometry'
-    method={'GLM-OCR':'o','Tesseract':'t','Reference outline':'d'}.get(old.get(key,{}).get('status'))
+    method={'GLM-OCR':'o','Tesseract':'t','Reference outline':'d','Reference raster':'d'}.get(old.get(key,{}).get('status'))
     if char is None and method is not None and method not in disabled:
         char,status=old[key]['char'],old[key]['status']
     return doc,key,char,status,style.get('bold',bold),style.get('italic',italic)
@@ -337,125 +337,61 @@ def base_rows(db, document, keys=None):
 
 
 class LocalOCR:
-    """One local Ollama connection policy per extraction run."""
+    """Recover service availability at document boundaries; never cache a failed answer."""
     def __init__(self):
-        self.available = True
+        self.available=True
         self.calls=0
         self.seconds=0
+        self.last_raw=None
+        self.last_error=None
 
-    def recognise(self, png):
+    def begin_document(self):
+        from urllib.request import Request, build_opener, ProxyHandler
+        self.last_error=None
+        try:
+            with build_opener(ProxyHandler({})).open(Request('http://127.0.0.1:11434/api/tags'),timeout=5) as response:
+                models=json.load(response)['models']
+            self.available=any(m.get('name',m.get('model','')).split(':')[0]=='glm-ocr' for m in models)
+            if not self.available:
+                self.last_error='glm-ocr model not installed'
+        except (OSError,ValueError,KeyError,TypeError,AttributeError) as error:
+            self.available=False
+            self.last_error=str(error)
+        if not self.available:
+            import sys
+            print(f'WARNING: local GLM-OCR unavailable for this document: {self.last_error}',file=sys.stderr)
+
+    def recognise(self,png):
         import base64
         import sys
         from urllib.request import Request, build_opener, ProxyHandler
+        from glyph_recognition import glyph_text
+        self.last_raw=None;self.last_error=None
         if not self.available:
             return None
         self.calls+=1
         start=time.monotonic()
-        body = dict(model='glm-ocr', stream=False, options={'temperature':0},
-                    messages=[dict(role='user', content='Text Recognition:',
-                                   images=[base64.b64encode(png).decode('ascii')])])
+        body=dict(model='glm-ocr',stream=False,options={'temperature':0},
+                  messages=[dict(role='user',content='Text Recognition:',
+                                 images=[base64.b64encode(png).decode('ascii')])])
         try:
-            request = Request('http://127.0.0.1:11434/api/chat',
-                              data=packed(body).encode(), headers={'Content-Type':'application/json'})
-            with build_opener(ProxyHandler({})).open(request, timeout=120) as response:
-                value=json.load(response)['message']['content'].strip()
-        except (OSError, ValueError, KeyError, TypeError, AttributeError) as error:
+            request=Request('http://127.0.0.1:11434/api/chat',data=packed(body).encode(),
+                            headers={'Content-Type':'application/json'})
+            with build_opener(ProxyHandler({})).open(request,timeout=120) as response:
+                self.last_raw=json.load(response)['message']['content'].strip()
+            return glyph_text(self.last_raw)
+        except (OSError,ValueError,KeyError,TypeError,AttributeError) as error:
             self.available=False
-            print(f'WARNING: local GLM-OCR unavailable: {error}; unresolved glyphs retained',file=sys.stderr)
+            self.last_error=str(error)
+            print(f'WARNING: local GLM-OCR interrupted: {error}; retry on next document',file=sys.stderr)
             return None
         finally:
             self.seconds+=time.monotonic()-start
-        # A single glyph is being recognised, not a line or a formula.
-        return value if len(value)==1 and valid_text(value) and not value.isspace() else None
 
 
-def recognise_document(db, document, source, ocr, languages='eng', tesseract=True):
-    """Resolve unique unknown identities from their measured original ink.
-    A saved correction (including an explicit unknown) always takes precedence.
-    """
-    import pymupdf as pdf
-    from PIL import Image, ImageOps
-    from io import BytesIO
-    from glyph_recognition import TesseractOCR, contextual_character
-    from layout_entities import centre_in
-    tess=TesseractOCR(languages) if tesseract else None
-    corrected=read_corrections(document)['glyphs']
-    pending = {(r['page'],r['occurrence']):r['glyph'] for r in db.execute("""
-        SELECT o.page,o.occurrence,o.glyph FROM glyph_occurrences o
-        JOIN glyph_document_labels g ON g.doc=o.doc AND g.glyph=o.glyph
-        WHERE o.doc=? AND g.char IS NULL AND o.visual IS NOT NULL
-        """,(document['id'],)) if 'char' not in corrected.get(r['glyph'],{})}
-    result=dict(tesseract_available=bool(tess and tess.available),
-                glm_available=bool(ocr and ocr.available),
-                tesseract_attempted_identities=0, glm_attempted_identities=0,
-                tesseract_calls=0,tesseract_seconds=0,glm_calls=0,glm_seconds=0)
-    glm_start=(ocr.calls,ocr.seconds) if ocr else (0,0)
-    if not pending:
-        return result
-    attempted=set()
-    reader=import_module('pdf2json')
-    with pdf.open(source) as original:
-        for offset in page_index(db,document):
-            page=reader.read_page(document,offset)
-            p=original[page['number']-1]
-            display=None
-            context_cache={}
-            lines={ident:line for line in page.get('line_profiles',[]) for ident in line['glyph_ids']}
-            prose=[q['bbox'] for q in page.get('layout_proposals',[]) if q['label'] in ('text','paragraph_title','doc_title','reference_content','figure_title','footnote')]
-            maths=[q['bbox'] for q in page.get('layout_proposals',[]) if q['label'] in ('inline_formula','display_formula')]
-            for g in page['glyphs']:
-                identity=pending.get((page['number'],g['id']))
-                if not identity or identity in attempted or not g.get('ink_bbox') or g.get('type')==3:
-                    continue
-                box=pdf.Rect(g['ink_bbox']) & p.rect
-                if box.is_empty or min(box.width,box.height)<=0:
-                    continue
-                attempted.add(identity)
-                ordinary=tess is not None and tess.available and g['id'] in lines and any(centre_in(g['ink_bbox'],b) for b in prose) and not any(centre_in(g['ink_bbox'],b) for b in maths)
-                if not ordinary and (ocr is None or not ocr.available):
-                    continue
-                scale=96/max(box.width,box.height)
-                if display is None:
-                    display=p.get_displaylist()
-                pix=display.get_pixmap(matrix=pdf.Matrix(scale,scale),clip=box,colorspace=pdf.csRGB)
-                image=ImageOps.expand(Image.frombytes('RGB',(pix.width,pix.height),pix.samples),border=16,fill='white')
-                png=BytesIO()
-                image.save(png,format='PNG')
-                value=None; status='GLM-OCR'
-                line=lines.get(g['id'])
-                if ordinary and line:
-                    key=line['id']
-                    if key not in context_cache:
-                        crop=pdf.Rect(line['bbox']) & p.rect
-                        if not crop.is_empty:
-                            zoom=min(6,1800/max(crop.width,1))
-                            cp=display.get_pixmap(matrix=pdf.Matrix(zoom,zoom),clip=crop,colorspace=pdf.csRGB)
-                            chars=tess.context(cp.tobytes('png'),cp.width,cp.height)
-                            context_cache[key]=(zoom,cp.x,cp.y,chars)
-                        else:
-                            context_cache[key]=None
-                    context=context_cache[key]
-                    if context:
-                        result["tesseract_attempted_identities"]+=1
-                        z,x,y,chars=context
-                        target=[box.x0*z-x,box.y0*z-y,box.x1*z-x,box.y1*z-y]
-                        expected=contextual_character(target,chars)
-                        if expected and tess.single(png.getvalue())==expected:
-                            value,status=expected,'Tesseract'
-                if value is None and ocr is not None and ocr.available:
-                    result["glm_attempted_identities"]+=1
-                    value=ocr.recognise(png.getvalue())
-                if value is not None:
-                    with db:
-                        db.execute("""UPDATE glyph_document_labels SET char=?,status=?
-                                      WHERE doc=? AND glyph=? AND char IS NULL""",(value,status,document['id'],identity))
-
-    result.update(tesseract_calls=tess.calls if tess is not None else 0,
-                  tesseract_seconds=tess.seconds if tess is not None else 0,
-                  glm_calls=ocr.calls-glm_start[0] if ocr is not None else 0,
-                  glm_seconds=ocr.seconds-glm_start[1] if ocr is not None else 0,
-                  glm_available_at_end=bool(ocr and ocr.available))
-    return result
+def recognise_document(db,document,source,ocr,languages='eng',tesseract=True,database=None,diagnostics=False):
+    from glyph_attempts import recognise
+    return recognise(import_module('glyph-catalogue'),db,document,source,ocr,languages,tesseract,database,diagnostics)
 
 
 # One document-local owner for edits, revisions and undo.
