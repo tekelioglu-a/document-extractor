@@ -1,5 +1,8 @@
 """Non-owning table geometry. No grammatical nodes or consumption here."""
 from collections import defaultdict
+import builtins
+import re
+import unicodedata
 from statistics import median
 import geometry as geo
 
@@ -37,7 +40,7 @@ def overlap(a,b):
 
 def stroke(g,scale,cfg):
     """A thin filled strip or monochrome mask, not the outline of its fill."""
-    from parser import rule_candidate
+    from physical_profiles import rule_candidate
     x,y,X,Y=g['bbox']; w,h=X-x,Y-y
     if not rule_candidate(g) or min(w,h)>cfg['stroke_width_em']*scale:
         return None
@@ -137,7 +140,7 @@ def glossary(ctx,rows,strong=False):
     The candidate uses several supporting rows, not a single exact run pair.
     A definition may wrap or contain several separate text runs.
     """
-    from parser import row_baseline, horizontal
+    from physical_profiles import row_baseline, horizontal
     cfg=ctx.params['table']; result=[]
     runs=[physical_runs(ctx,r) for r in rows]
     boxes=[[geo.bounds(q) for q in rr] for rr in runs]
@@ -208,7 +211,7 @@ def hinted_network(ctx,gs):
     The best supported seed supplies logical columns, not an exact row
     template. Missing slots and split runs are allowed after fitting.
     """
-    from parser import row_baseline
+    from physical_profiles import row_baseline
     cfg=ctx.params['table']; rows=rows_of(ctx,gs); scale=geo.size(gs)
     runs=[physical_runs(ctx,r) for r in rows]
     boxes=[[geo.bounds(q) for q in rr] for rr in runs]
@@ -308,7 +311,7 @@ def profile(ctx,plan,evidence):
 
 def table_profiles(ctx):
     """Compute candidate regions before line/paragraph profiling."""
-    from parser import horizontal, table_rules, table_text_plan, table_positions, block_rows
+    from physical_profiles import horizontal, block_rows
     gs=[g for g in ctx.available('glyphs') if horizontal(g)]
     if not gs:
         return []
@@ -360,3 +363,265 @@ def table_profiles(ctx):
             if not any(overlap(record['bbox'],g['bbox']) for g in graphics) and not any(overlap(record['bbox'],q['bbox'])>=.5*(record['bbox'][2]-record['bbox'][0])*(record['bbox'][3]-record['bbox'][1]) for q in proposals if q['label'] in ('image','chart','display_formula')):
                 result.append(record)
     return result
+
+
+def aligned(ctx,a,b):
+    from physical_profiles import glyph_value
+    A,B=geo.bounds(a),geo.bounds(b)
+    tol=ctx.params['table']['relative_alignment_tolerance']*max(geo.size(a),geo.size(b))
+    anchors=lambda B:(B[0],B[2],(B[0]+B[2])/2)
+    da=next((g['bbox'][0] for g in a if glyph_value(g)=='.'),None)
+    db=next((g['bbox'][0] for g in b if glyph_value(g)=='.'),None)
+    return any(abs(x-y)<=tol for x,y in zip(anchors(A),anchors(B))) or (da is not None and db is not None and abs(da-db)<=tol)
+
+
+
+def masked_table_grid(ctx,rows):
+    """V4 plus TeX image-mask rules: recover native closed table cells."""
+    from physical_profiles import layout_boxes, rule_candidate, box_contains_center, list_flat
+    if not rows:
+        return [],[],[]
+    scale=geo.size(rows[0]); first=geo.bounds(rows[0])
+    tol=ctx.params['table']['relative_alignment_tolerance']*scale
+    hint=next((b for b in layout_boxes(ctx,'table') if geo.contains(b,first,scale)),None)
+    if hint is None:
+        return [],[],[]
+    masks=[]; segments=[]; thickness=[]
+    for g in ctx.available('images'):
+        if not rule_candidate(g) or not geo.contains(hint,g['bbox'],scale):
+            continue
+        x,y,X,Y=g['bbox']
+        if min(X-x,Y-y)>ctx.params['table']['mask_rule_max_relative_thickness']*max(X-x,Y-y) or max(X-x,Y-y)<scale:
+            continue
+        masks.append(g); thickness.append(min(X-x,Y-y))
+        segments.append((0,(x+X)/2,y,Y) if X-x<Y-y else (1,(y+Y)/2,x,X))
+    cells=geo.ruled_cells(segments,max([tol,*thickness]))
+    if len(cells)<4 or any(geo.overlap(a,b,0)>0 and geo.overlap(a,b,1)>0
+                           for i,a in enumerate(cells) for b in cells[i+1:]):
+        return [],[],[]
+    grid=geo.bounds([dict(bbox=b) for b in cells])
+    band=[]
+    for r in rows:
+        if not all(box_contains_center(g,grid) for g in r):
+            break
+        band.append(r)
+    if len(band)<2:
+        return [],[],[]
+    assigned=[[] for b in cells]
+    for g in list_flat(band):
+        hits=[i for i,b in enumerate(cells) if box_contains_center(g,b)]
+        if len(hits)!=1:
+            return [],[],[]
+        assigned[hits[0]].append(g)
+    groups=defaultdict(builtins.list)
+    for b,gs in zip(cells,assigned):
+        groups[b[1]].append((gs,b))
+    return [sorted(v,key=lambda c:c[1][0]) for _,v in sorted(groups.items())],masks,band
+
+
+
+def table_rules(ctx,rows):
+    """Return leading graphical grid evidence, preserving the source IDs."""
+    from physical_profiles import list_flat
+    first=geo.bounds(rows[0]); scale=geo.size(rows[0])
+    tol=ctx.params['table']['relative_alignment_tolerance']*scale
+    paths=ctx.available('paths')
+    frames=[g for g in paths if geo.contains(g['bbox'],first,tol)
+            and g['bbox'][3]>first[3] and
+            (not g.get('items') or len(g['items'])==1 and g['items'][0][0]=='re')]
+    frame=min(frames,key=lambda g:(g['bbox'][2]-g['bbox'][0])*(g['bbox'][3]-g['bbox'][1]),default=None)
+    limit=frame['bbox'] if frame else None
+    band=[r for r in rows if geo.contains(limit,geo.bounds(r),tol)] if limit else rows
+    if not band or band[0] is not rows[0]:
+        return [],[],[]
+    if not frame:
+        # For an unframed grid, search the connected leading rule band,
+        # not every unrelated rule or diagram on the rest of the column.
+        near=[g for g in paths if geo.gap(first,g['bbox'],1)<=scale
+              and geo.overlap(first,g['bbox'],0)>0]
+        if not near:
+            return [],[],band
+        # Expand only through touching orthogonal rules, before any
+        # expensive intersection reconstruction.
+        candidates=[g for g in paths if (min(g['bbox'][2]-g['bbox'][0],g['bbox'][3]-g['bbox'][1])<=tol
+                   or len(g.get('items',[]))==1 and g['items'][0][0]=='re')]
+        selected=[g for g in near if g in candidates]
+        if not selected:
+            return [],[],band
+        known={g['id'] for g in selected}
+        while selected:
+            box=geo.bounds(selected)
+            added=[g for g in candidates if g['id'] not in known and
+                   all(geo.gap(box,g['bbox'],axis)<=tol for axis in (0,1))]
+            if not added:
+                break
+            selected.extend(added);known.update(g['id'] for g in added)
+        paths=selected
+    region=geo.bounds(list_flat(band))
+    rules=[]; segments=[]
+    for g in paths:
+        box=g['bbox']; x,y,X,Y=box
+        if limit and not geo.contains(limit,box,tol):
+            continue
+        if not limit and (Y<region[1]-scale or y>region[3]+scale or X<region[0]-scale or x>region[2]+scale):
+            continue
+        if X-x<=tol and Y-y>tol:
+            parts=[(0,x,y,Y)]
+        elif Y-y<=tol and X-x>tol:
+            parts=[(1,y,x,X)]
+        elif g is frame or len(g.get('items',[]))==1 and g['items'][0][0]=='re':
+            parts=[(0,x,y,Y),(0,X,y,Y),(1,y,x,X),(1,Y,x,X)]
+        else:
+            continue
+        segments.extend(parts); rules.append(g)
+    cells=geo.ruled_cells(segments,tol) if {a for a,*_ in segments}=={0,1} else []
+    # A complete grid may contain a spanning cell; an outer frame alone
+    # is evidence for a region, not for a one-cell table.
+    if len(cells)>1 and not any(geo.overlap(a,b,0)>0 and geo.overlap(a,b,1)>0 for i,a in enumerate(cells) for b in cells[i+1:]):
+        grid=geo.bounds([{'bbox':b} for b in cells])
+        if geo.contains(grid,first,tol) and not any(
+                geo.overlap(grid,g['bbox'],0)>0 and geo.overlap(grid,g['bbox'],1)>0
+                for g in ctx.available('images')):
+            selected=[r for r in band if geo.contains(grid,geo.bounds(r),tol)]
+            if selected and selected[0] is band[0]:
+                assigned=[[] for b in cells]
+                for g in list_flat(selected):
+                    matches=[i for i,b in enumerate(cells) if geo.contains(b,g['bbox'])]
+                    if len(matches)!=1:
+                        break
+                    assigned[matches[0]].append(g)
+                else:
+                    if sum(bool(c) for c in assigned)>1:
+                        groups={}
+                        for box,gs in zip(cells,assigned):
+                            groups.setdefault(box[1],[]).append((gs,box))
+                        return [sorted(v,key=lambda c:c[1][0]) for _,v in sorted(groups.items())],[g for g in rules if geo.contains(grid,g['bbox'],tol)],selected
+    return [],[frame] if frame else [],band
+
+
+
+def table_text_plan(ctx,rows,normal,strong):
+    from physical_profiles import normal_spacing, row_runs, row_baseline, caption_start, plain, glyph_value, row_font, list_flat
+    p=ctx.params['geometry']; scale=geo.size(rows[0])
+    normal=normal_spacing(rows,scale,p) if strong else normal or normal_spacing(rows,scale,p)
+    pitch=max(scale,normal)
+    runs=[row_runs(ctx,r) for r in rows]
+    # Find a two-dimensional alignment network near the leading edge.
+    pairs=[]
+    for i,r in enumerate(runs):
+        if i and row_baseline(rows[i])-row_baseline(rows[i-1])>ctx.params['grouping']['gap_multiplier']*pitch:
+            break
+        if len(r)<2:
+            if not strong and not pairs:
+                break
+            continue
+        for j in range(i+1,len(runs)):
+            if row_baseline(rows[j])-row_baseline(rows[j-1])>ctx.params['grouping']['gap_multiplier']*pitch:
+                break
+            q=runs[j]
+            if len(r)==len(q) and all(aligned(ctx,a,b) for a,b in zip(r,q)):
+                pairs.append((i,j,r,q))
+                break
+            if len(q)>=2 and not strong:
+                break
+        if pairs:
+            break
+        if not strong:
+            break
+    if not pairs:
+        return [],[]
+    i,j,ref,other=pairs[0]
+    if i>0 and not strong:
+        return [],[]
+    boxes=[geo.bounds(a+b) for a,b in zip(ref,other)]
+    corridors=geo.corridors(boxes,0)
+    if len(corridors)!=len(ref)-1:
+        return [],[]
+    splits=[(a+b)/2 for a,b in corridors]
+    # Ordinary aligned prose may be short, but needs positive table evidence
+    # beyond the left margin: compact columns, numeric data, or a table frame.
+    if not strong and not any(
+            any(glyph_value(g).isdigit() or g.get('flags',0)&8 for g in a+b)
+            or max(geo.bounds(a)[2]-geo.bounds(a)[0],geo.bounds(b)[2]-geo.bounds(b)[0])
+               <=max(y-x for x,y in corridors)
+            for a,b in zip(ref,other)):
+        return [],[]
+    starts=[row_baseline(rows[k]) for k,r in enumerate(runs) if len(r)==len(ref)
+            and all(aligned(ctx,a,b) for a,b in zip(ref,r))]
+    logical_pitch=median([b-a for a,b in zip(starts,starts[1:])] or [pitch])
+    plans=[]; accepted=[]
+    for k,r in enumerate(runs):
+        if k and (row_baseline(rows[k])-row_baseline(rows[k-1])>ctx.params['grouping']['gap_multiplier']*pitch
+                  or caption_start(ctx,rows[k]) or re.match(r'^(?:Table|Notes?)\s*[:0-9]',plain(ctx,rows[k]),re.I)):
+            break
+        assignments=[]
+        for run in r:
+            b=geo.bounds(run)
+            first=sum(b[0]>=x for x in splits); last=sum(b[2]>x for x in splits)
+            if first!=last and not (strong and k<i):
+                break
+            assignments.append((first,last,run))
+        else:
+            slots={a for a,b,_ in assignments}
+            d=row_baseline(rows[k])-row_baseline(rows[k-1]) if k else 0
+            # First-column text normally opens a row; a tight continuation
+            # with the same leading style remains inside the preceding cell.
+            continuation=plans and (0 not in slots and k>=i or strong and d<logical_pitch/p['paragraph_spacing_ratio'] and d<=pitch*p['paragraph_spacing_ratio'] and
+                any(0==a and row_font(run)==row_font(plans[-1][0][0]) for a,_,run in assignments if plans[-1][0][0]))
+            if not strong and len(slots)<2 and (not plans or d>pitch*p['paragraph_spacing_ratio']):
+                break
+            if not continuation:
+                plans.append([])
+            for a,b,run in assignments:
+                cell=next((c for c in plans[-1] if c[1]==a and c[2]==b),None)
+                if cell is None:
+                    cell=[[],a,b];plans[-1].append(cell)
+                cell[0].extend(run)
+            accepted.append(rows[k])
+            continue
+        break
+    if len(plans)<2 or len(accepted)<=j:
+        return [],[]
+    # Weak text networks must not steal unknown ink, graph labels or equations.
+    # An explicit frame/title can still legitimately enclose such cells.
+    if not strong and (not any(g.get('unicode','').strip() if g.get('unicode') else False
+                               for g in list_flat(accepted))
+            or any(abs(g.get('dir',[1,0])[1])>abs(g.get('dir',[1,0])[0])
+                   for g in list_flat(accepted))
+            or any('=' in plain(ctx,r) and sum(unicodedata.category(c)=='Sm'
+                       for c in plain(ctx,r))>1 for r in accepted)):
+        return [],[]
+    # Empty positions remain empty; a span owns one cell, never copies.
+    result=[]
+    for plan in plans:
+        if any(a<=d and c<=b for i,(_,a,b) in enumerate(plan) for _,c,d in plan[i+1:]):
+            return [],[]
+        y,Y=geo.bounds(list_flat([c[0] for c in plan]))[1::2]
+        left=min(boxes[0][0],min(geo.bounds(c[0])[0] for c in plan))
+        right=max(boxes[-1][2],max(geo.bounds(c[0])[2] for c in plan))
+        edges=[left,*splits,right]
+        occupied={j for _,a,b in plan for j in range(a,b+1)}
+        plan+= [([],j,j) for j in range(len(edges)-1) if j not in occupied]
+        result.append([(gs,[edges[a],y,edges[b+1],Y]) for gs,a,b in sorted(plan,key=lambda c:c[1])])
+    return result,accepted
+
+
+
+def table_positions(plans,ruled):
+    """Convert already recognised cell edges to one-based grid positions."""
+    boxes=[b for cells in plans for _,b in cells]
+    xs=sorted({x for b in boxes for x in (b[0],b[2])}) if ruled else sorted({b[2] for cells in plans for _,b in cells[:-1]})
+    ys=sorted({y for b in boxes for y in (b[1],b[3])}) if ruled else []
+    for i,cells in enumerate(plans):
+        positions=[]
+        for j,(_,b) in enumerate(cells):
+            if ruled:
+                c,C=xs.index(b[0]),xs.index(b[2])
+                r,R=ys.index(b[1]),ys.index(b[3])
+            else:
+                c=0 if j==0 else xs.index(b[0])+1
+                C=len(xs)+1 if j==len(cells)-1 else xs.index(b[2])+1
+                r,R=i,i+1
+            positions.append(dict(row=r+1,column=c+1,rowspan=R-r,colspan=C-c))
+        yield positions
+

@@ -285,8 +285,8 @@ def page_data(task):
                     fonts=font_records)
         measure_glyphs(result)
         result['links']=page_links(p,glyphs,prefix)
-        layout=import_module('parser')
-        params=evidence[0] if evidence else layout.load_parameters()
+        from geometry import load_parameters
+        params=evidence[0] if evidence else load_parameters()
         if evidence:
             from layout_entities import consolidate
             result['raw_layout_proposals']=evidence[1]
@@ -470,16 +470,10 @@ def recognise_glyphs(db, document, path, database, ocr, languages, disabled):
         dictionary['accepted_identities']=reference_recognition(catalogue,db,document,database,dictionary)
         dictionary['seconds']=monotonic()-start
     result={}
-    if database is not None or 't' not in disabled or ocr is not None:
+    if 't' not in disabled or ocr is not None:
         import os
         result=catalogue.recognise_document(db,document,path,ocr,languages,tesseract='t' not in disabled,
-                                             database=database,diagnostics=os.environ.get('DEX_GLYPH_DIAGNOSTICS')=='1')
-        dictionary['raster_attempted_identities']=result.get('raster_attempted_identities',0)
-        dictionary['raster_accepted_identities']=result.get('raster_accepted_identities',0)
-        dictionary['accepted_identities']+=dictionary['raster_accepted_identities']
-        dictionary['raster_seconds']=result.get('raster_seconds',0)
-        dictionary['raster_index_seconds']=result.get('raster_index_seconds',0)
-        dictionary['seconds']+=dictionary['raster_seconds']+dictionary['raster_index_seconds']
+                                             diagnostics=os.environ.get('DEX_GLYPH_DIAGNOSTICS')=='1')
         for prefix,name in (('tesseract','tesseract'),('glm','glm_ocr')):
             methods[name].update({key[len(prefix)+1:]:value for key,value in result.items() if key.startswith(prefix+'_')})
     automatic=recognition_counts(catalogue.base_rows(db,document))
@@ -502,8 +496,8 @@ def extract(source, output, manifest, glyph_directory, workers, fast=False, lang
         raise ValueError('Output must be outside the source directory')
     disabled = set(disabled) | (set('to') if fast else set())
     database, ocr = prepare_glyph_recognition(glyph_directory, disabled)
-    layout = import_module('parser')
-    params = layout.load_parameters()
+    from geometry import load_parameters
+    params = load_parameters()
     params['_require_v4']=True
     failures = 0
     refresh = import_module('cli-refresh')
@@ -553,7 +547,7 @@ def extract(source, output, manifest, glyph_directory, workers, fast=False, lang
                         document = db.execute('SELECT * FROM glyph_documents WHERE id=?',
                                               (document['id'],)).fetchone()
                         recognised=monotonic()
-                        layout.write_layout(document,params,db)
+                        import_module('parser').write_layout(document,params,db)
                         stats.update(source=row['file'],format='dex-recognition-stats',
                                      physical_stamp=target.stat().st_mtime_ns,
                                      disabled=''.join(sorted(disabled)),

@@ -178,3 +178,40 @@ def consolidate(page,params):
             native.append(dict(bbox=box,native_ids=members))
     return proposals,composites+[q for q in native if len(q['native_ids'])>1 and
             not any(set(q['native_ids'])<=set(c['native_ids']) for c in composites)]
+
+
+def figure_proposals(ctx):
+    """Join overlapping panels or panels sharing one external V4 caption."""
+    from physical_profiles import layout_boxes, list_flat, profiles_current
+    if 'figure_candidates' in ctx.page and profiles_current(ctx):
+        return ctx.page['figure_candidates']
+    if hasattr(ctx,'_figure_proposals'):
+        return ctx._figure_proposals
+    raw=layout_boxes(ctx,'image','chart')
+    p=ctx.params['layout_detector']
+    w,h=ctx.page['width'],ctx.page['height']
+    caps=[c for c in layout_boxes(ctx,'figure_title') if c[2]-c[0]>=p['caption_min_page_width']*w
+          and max((coverage(c,b) for b in raw),default=0)<p['caption_max_internal_overlap']]
+    def anchor(b):
+        found=[(max(0,c[1]-b[3]),i) for i,c in enumerate(caps)
+               if -p['caption_above_tolerance']*h<=c[1]-b[3]<=p['caption_max_gap']*h and
+               overlap(b,c,0)>=p['caption_horizontal_overlap']*min(b[2]-b[0],c[2]-c[0])]
+        return min(found)[1] if found else None
+    groups=[]
+    for b in raw:
+        cap=anchor(b)
+        joined=[q for q in groups if any(max(coverage(a,b),coverage(b,a))>=p['panel_overlap']
+                or cap is not None and anchor(a)==cap for a in q)]
+        for q in joined:
+            groups.remove(q)
+        groups.append([b]+list_flat(joined))
+    out=[]
+    for g in groups:
+        b=[min(a[0] for a in g),min(a[1] for a in g),max(a[2] for a in g),max(a[3] for a in g)]
+        area=(b[2]-b[0])*(b[3]-b[1])/(w*h)
+        if area<p['figure_max_page_area'] and (anchor(b) is not None or area>=p['figure_min_page_area']) and not any(
+                coverage(b,t)>p['table_formula_veto_coverage'] for t in layout_boxes(ctx,'table')):
+            out.append(b)
+    ctx._figure_proposals=out
+    return out
+

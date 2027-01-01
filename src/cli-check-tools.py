@@ -94,7 +94,7 @@ def render(rows, available):
     print(f'\nAvailable logical CPUs: {available}')
 
 
-def check_tools(available,languages='eng'):
+def check_tools(available,languages='eng',config=None):
     rows=inventory(languages);render(rows,available)
     repairs={r[-1] for r in rows if not r[3] and r[-1]}
     if repairs:
@@ -123,4 +123,8 @@ def check_tools(available,languages='eng'):
             except (OSError,ValueError,subprocess.CalledProcessError) as exc:
                 print(f'Installation incomplete: {exc}')
             rows=inventory(languages);render(rows,available)
-    return int(any(r[2] and not r[3] for r in rows))
+    compatible=True
+    if config is not None:
+        from paddle_threads import record_check
+        compatible=record_check(config,installation()[0])['passed']
+    return int(not compatible or any(r[2] and not r[3] for r in rows))

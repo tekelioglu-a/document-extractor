@@ -73,9 +73,9 @@ def apply_document(db, document, params=None):
                         changed+=1
                 changed_pages+=changed!=previous
                 if changed!=previous and 'paragraph_profiles' in page:
-                    import parser as layout
+                    from geometry import load_parameters
                     if params is None:
-                        params=layout.load_parameters()
+                        params=load_parameters()
                     page['paragraph_profiles']=physical_paragraph_profiles(page,params)
                 yield page
         # Stage in the same directory; partial OCR output is never published.

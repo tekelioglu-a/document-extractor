@@ -237,10 +237,10 @@ attempts count distinct glyph identities actually examined. The timings
 separate physical extraction, recognition/publication, and parsing. These
 counts describe assignments, not independently verified accuracy. Since v0.3.6,
 reason counters distinguish missing visual association, unusable ink, unavailable
-services, and rejected or uncorroborated candidates; raster statistics and OCR
+services, and rejected or uncorroborated candidates; OCR
 cache hits are recorded separately. Use `DEX_GLYPH_DIAGNOSTICS=1 ./dex run` to
 include per-occurrence raw candidate text, confidence, contextual evidence,
-reference distance/margin and accepted source in the statistics file. The file is
+accepted source in the statistics file. The file is
 a snapshot of the last successful run; later manual corrections or refresh
 do not update it. Geometric whitespace remains internal bookkeeping rather
 than an available reviewer filter.
@@ -2233,30 +2233,19 @@ a veto. A failed attempt cannot suppress a cleaner later occurrence.
 The original physical scene, Unicode evidence, and manual correction
 journal remain unchanged.
 
-The dictionary additionally derives a versioned raster index from imported
-font programs whose current SHA-256 still matches the imported fingerprint.
-The index stores 24×24 binary shape signatures and aspect buckets, compares
-different Unicode candidates and requires a strong margin before accepting
-a near-exact isolated match. Approximate matches provide supporting
-evidence rather than an automatic identity. A font missing from its stored
-path or changed since import is skipped; reimport the current fonts as
-needed. An older DEX release will not recognise the new derived tables;
-back up the dictionary before upgrading if downgrade compatibility is needed.
-The first extraction with unresolved glyphs may take longer while
-building this persistent derived index. No additional external dependencies
-are needed. Both exact and raster matches appear under Dictionary in Glyph
-Review; their distinct provenance remains in physical JSON.
+In v0.3.8 dictionary recognition is restricted to exact vector outlines.
+Reference raster index construction and matching have been removed. Existing
+raster tables are tolerated but unused; prior automatic raster labels are not
+reused on a new run. Manual corrections and imported font data are preserved.
+Raster crops and bitmap stencil checks for OCR remain unchanged.
 
 Tesseract returns isolated candidates and confidence separately from
 acceptance. Punctuation and combining marks are no longer structurally
 excluded; plausibly short letter sequences can be recognised as ligatures
 with corroboration. Contextual bounding boxes can merge aligned pieces.
 Context and isolated results must corroborate one another, with a lower
-confidence floor (45) or repeated consistent lower-confidence observations;
-strong raster evidence may also corroborate a high-confidence isolated
-candidate. Conflicting observations remain unresolved. In formula regions,
-text-OCR-derived Latin/Greek letters and prose dashes require strong
-visual reference evidence or fallback recognition: DEX must not mistake
+confidence floor (45) or repeated consistent lower-confidence observations. Conflicting observations remain unresolved. In formula regions,
+text-OCR-derived Latin/Greek letters and prose dashes require fallback recognition: DEX must not mistake
 a mathematical minus sign for an em dash. Arbitrary threshold reduction
 without corroboration is not used. A bounded page/line/PNG cache reduces
 duplicate OCR work.
@@ -2283,3 +2272,103 @@ Run `DEX_GLYPH_DIAGNOSTICS=1 ./dex run` for opt-in details in the per-document
 recognition_stats.json. No parser grammar or layout-detector changes were
 made for this release. See the separate benchmark results for measured
 recoveries, limits and the additional recognition time.
+
+### 3.34 Glyph style corrections, bitmap mathematical baselines and Paddle checks (v0.3.7)
+
+In Glyph Review, the last column (Stored style) contains independent Bold and
+Italic checkboxes. An indeterminate checkbox means style has not been
+identified. Character and style changes share the existing unsaved draft;
+Save drafts or Change selected commits both in one document-local correction.
+A style-only correction is allowed, including for an unidentified glyph.
+Undo, revision checks and refresh retain their existing meaning. Explicit
+style choices override extracted font flags in the reviewer and parser
+input. After refresh, corrected text nodes carry style_runs (text, bold,
+italic); a consistently styled maths token carries MathML mathvariant.
+Original scene and native font flags are unchanged.
+
+`./dex glyph-reference -l` (or `--list`) prints the indexed font inventory
+from the same read-only query as the import command. It does not discover
+fonts, import, migrate or create the database. A missing database is reported
+as an error. The import summary counts successful face imports, previously
+known/duplicate fingerprints and face-processing warnings; a warning can
+also accompany a successfully imported face without Unicode mappings.
+
+For Type 3 bitmap mathematical glyphs, a native drawing origin may not
+represent the writing baseline. DEX uses measured ink bottoms for Latin
+letters and digits, with a configurable estimated descender correction
+for common Latin descenders and commas (scripts.bitmap_descender_em).
+The existing 2% script tolerance rejects candidates on either side of the
+corrected baseline. The operator anchor uses the measured mathematical
+axis for large bitmap operators; sibling ownership is maintained.
+Verified duplicate-origin blank bitmap advances in maths are owned by the enclosing row
+without emitting meaningless spacing glyphs; legitimate empty multiscript
+slots are preserved. This heuristic is intentionally limited to measured
+bitmap glyphs; normal vector font origins are unchanged.
+
+`./dex check-tools` performs a small isolated CPU PaddlePaddle matrix
+multiplication with the configured OpenMP/MKL/OpenBLAS environment. It
+reports the outcome and available build details and writes the
+paddle_thread_check entry in dex.conf, preserving all other preferences.
+The descriptive keys are paddle_check_detail, paddle_version and paddle_mkl.
+Older saved results remain usable until check-tools replaces them.
+Only check-tools updates the entry. It stores the thread environment and
+relative installed package/native binary file identity (size and mtime);
+no Paddle import or computational test occurs in ordinary DEX startup.
+When the current CPU configuration matches a previously successful test,
+DEX filters only the complete known OMP_NUM_THREADS advisory.
+Unverified, failed, changed or non-CPU configurations retain that warning;
+all other messages, and all diagnostics from failed subprocesses, remain
+visible. The check is evidence of compatibility for this operation,
+not a guarantee that every inference will succeed. Defaults remain four
+threads; no performance measurements justify changing the default.
+Set OMP_NUM_THREADS before check-tools and use the same settings for run
+if choosing another thread count. Repeat check-tools after upgrading Paddle
+or changing the environment.
+
+### 3.35 Physical and grammatical recognition separation (v0.3.8)
+
+The physical extractor no longer imports parser recognition routines to build
+its line, paragraph or table profiles. The shared non-owning candidate
+measurements are in geometry.py, physical_profiles.py, table_profiles.py and
+layout_entities.py. The existing parser productions alone commit ownership,
+choose grammatical alternatives and produce MathML/document nodes.
+
+The physical page now stores geometry_profile=1 and the existing parameter
+signature. Each glyph has layout_baseline (displayed page coordinates in PDF
+points) and layout_baseline_method (native, bitmap_ink or bitmap_ink_descender).
+The original origin, bbox, size, font, scene and occurrence IDs are retained.
+For rotated pages alternative displayed coordinates are stored as layout_origin,
+layout_direction and layout_bbox; measured bitmap layout_size and layout_bbox
+retain their former meanings. A large operator or delimiter may have an
+optional layout_math_axis (the prior mathematical line-anchor estimate, not
+the raw writing origin). Script comparisons read layout_baseline and retain
+the same symmetric 2% displacement tolerance. The estimate is deliberately
+limited to the formerly supported bitmap Latin characters, digits and comma;
+ordinary vector-font alignment and the existing mathematical ownership logic
+are not changed.
+
+A redundant zero-ink bitmap advance records redundant_advance_of, the IDs of
+visible glyphs sharing its origin. The physical occurrence is not deleted.
+Within a mathematical row it is non-emitting only if a corresponding visible
+glyph belongs to that scope. Distinct-origin spaces are kept.
+
+Page-level outside_ids, figure_candidates and physical_regions (ordered
+candidate columns of occurrence IDs) are stored alongside the existing
+line_profiles, paragraph_profiles and table_profiles. The parser reuses them
+when the parameter signature and exact relevant scope match. When grammar has
+removed a header, footer, caption, or otherwise narrowed a scope, it may ask
+the same physical helpers to propose new local candidates. It never repairs
+bitmap baselines while recognising a script. Document-wide margin recurrence,
+semantic ownership, ambiguous fractions, limits, scripts, table versus
+matrix decisions and final paragraph classification remain grammatical.
+No all-pairs spatial relation matrix is stored.
+
+The extraction pass prepares physical data, and publication of automatic
+glyph labels regenerates affected physical pages. Manual corrections remain
+in corrections.json; effective glyph labels and physical profiles are rebuilt
+in the input adapter before the grammar reads that page. This avoids changing
+the authoritative native extraction or correction journal. Older physical
+files are prepared transiently when a new layout is requested. Run
+`./dex run` on the original PDFs to persist the new fields in physical.json;
+no reinstall or new dependency is necessary. Existing page-layout.json and
+RAG outputs should be regenerated to use the new code.

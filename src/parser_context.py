@@ -1,6 +1,6 @@
 """Transactional state and grammar combinators; no recognition rules."""
 from contextlib import contextmanager
-from geometry import transform_box, transform_point
+from geometry import layout_object
 
 
 class NoMatch(Exception):
@@ -18,17 +18,9 @@ class ParserContext:
             m=page.get('rotation_matrix',[1,0,0,1,0,0])
             for kind in ('glyphs','paths','images'):
                 for original in page.get(kind,[]):
-                    g=dict(original,kind=kind)
-                    b=g.get('bbox',g.get('rect'))
-                    if b is None:
+                    g=layout_object(original,kind,m)
+                    if g is None:
                         continue
-                    g['bbox']=g.get('layout_bbox') or transform_box(b,m)
-                    if 'layout_size' in g:
-                        g['size']=g['layout_size']
-                    if 'origin' in g:
-                        g['origin']=transform_point(g['origin'],m)
-                        d=g.get('dir',[1,0])
-                        g['dir']=[m[0]*d[0]+m[2]*d[1],m[1]*d[0]+m[3]*d[1]]
                     self.objects[g['id']]=g
         self.scope_ids=set(self.objects)
         self.scope_order=tuple(self.objects)

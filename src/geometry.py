@@ -1,5 +1,7 @@
 """Geometry only: displayed page coordinates, alignment and gap measurements."""
 from statistics import median
+from pathlib import Path
+import json
 from math import hypot
 
 
@@ -326,3 +328,100 @@ def raster_halves(page,image,white_fraction):
         boxes.append([x+(lo+box[0])*(X-x)/w,y+box[1]*(Y-y)/h,
                       x+(lo+box[2])*(X-x)/w,y+box[3]*(Y-y)/h] if box else None)
     return boxes
+
+
+def load_parameters(path=Path(__file__).resolve().with_name('params.json')):
+    p=json.loads(Path(path).read_text(encoding='utf-8'))
+    for section in ('paragraph','scripts','table','grouping','geometry','layout_detector'):
+        for key,value in p[section].items():
+            if isinstance(value,bool) or not isinstance(value,(float,int)) or not 0<value<100:
+                raise ValueError(f'Invalid recognition parameter {section}.{key}')
+    seen=set(); index={}
+    for op in p['maths']['protected_operators']:
+        if op['id'] in seen:
+            raise ValueError('Duplicate protected operator')
+        seen.add(op['id'])
+        representations=[''.join(chr(int(c.removeprefix('U+'),16)) for c in u.split()) for u in op['unicode']]
+        if op['symbol'] not in representations or any(not r for r in representations):
+            raise ValueError('Malformed operator Unicode list')
+        for representation in representations:
+            entries=index.setdefault(representation[0],[])
+            if any(r==representation for r,_ in entries):
+                raise ValueError('Ambiguous operator Unicode: '+representation)
+            entries.append((representation,op))
+    p['_delimiter_extenders']={chr(int(u.removeprefix('U+'),16)) for u in p['maths']['delimiter_extenders']}
+    p['_operator_index']={c:sorted(entries,key=lambda item:len(item[0]),reverse=True) for c,entries in index.items()}
+    return p
+
+
+
+def layout_object(original,kind,m):
+    """Read the precomputed displayed geometry; legacy records keep their native fallback."""
+    g=dict(original,kind=kind)
+    b=g.get('bbox',g.get('rect'))
+    if b is None:
+        return None
+    g['bbox']=g.get('layout_bbox') or transform_box(b,m)
+    if 'layout_size' in g:
+        g['size']=g['layout_size']
+    if 'origin' in g:
+        g['origin']=g.get('layout_origin') or transform_point(g['origin'],m)
+        d=g.get('dir',[1,0])
+        g['dir']=g.get('layout_direction') or [m[0]*d[0]+m[2]*d[1],m[1]*d[0]+m[3]*d[1]]
+    return g
+
+
+def prepare_glyph_layout(page,params):
+    """Normalise physical measurements once, after the effective glyph labels are known."""
+    import unicodedata
+    m=page.get('rotation_matrix',[1,0,0,1,0,0])
+    maths=params['maths']
+    delimiters=set(maths['delimiter_pairs'])|set(maths['delimiter_pairs'].values())|params['_delimiter_extenders']
+    delimiters.update(c for parts in maths['delimiter_components'].values() for c in parts)
+    origins={}
+    rotated=tuple(m)!=(1,0,0,1,0,0)
+    for kind in ('glyphs','paths','images'):
+        for raw in page.get(kind,[]):
+            g=layout_object(raw,kind,m)
+            if g is None:
+                continue
+            # Only persist alternative coordinates where the native record differs.
+            if rotated:
+                raw['layout_bbox']=g['bbox']
+                if 'origin' in g:
+                    raw.update(layout_origin=list(g['origin']),layout_direction=g['dir'])
+            if kind!='glyphs':
+                continue
+            y=baseline(g); s=size([g]); ink=g.get('ink_bbox')
+            value=g.get('unicode') or '�'
+            bitmap='layout_size' in g
+            estimate=y; method='native'
+            if bitmap and ink and abs(g.get('dir',[1,0])[0])>.9:
+                if len(value)==1 and (value.isdecimal() or value.isalpha() and 'LATIN' in unicodedata.name(value,'') or value==','):
+                    estimate=ink[3]-(s*params['scripts']['bitmap_descender_em'] if value in 'gjpqy,' else 0)
+                    method='bitmap_ink_descender' if value in 'gjpqy,' else 'bitmap_ink'
+            raw.update(layout_baseline=estimate,layout_baseline_method=method)
+            raw.pop('layout_math_axis',None)
+            if ink:
+                tall=ink[3]-ink[1]>s
+                operator=any(rep==value for rep,_ in params['_operator_index'].get(value[0],[]))
+                if (bitmap and tall and operator or not bitmap and y<(ink[1]+ink[3])/2 and (operator or value in delimiters and tall)):
+                    raw['layout_math_axis']=(ink[1]+ink[3])/2+s*params['geometry']['math_axis_offset_em']
+                if not g.get('empty_ink'):
+                    origins.setdefault(tuple(g['origin']),[]).append(g['id'])
+    for g in page.get('glyphs',[]):
+        g.pop('redundant_advance_of',None)
+        if g.get('empty_ink') and 'layout_size' in g and (g.get('unicode') is None or (g.get('unicode') or '�').isspace()):
+            ids=origins.get(tuple(g.get('layout_origin') or transform_point(g['origin'],m)))
+            if ids:
+                g['redundant_advance_of']=ids
+
+
+def script_baseline(ctx,g):
+    """Read the prepared script anchor without repairing glyph geometry."""
+    return g.get('layout_baseline',baseline(g))
+
+
+def maths_baseline(ctx,g):
+    """Large operator/delimiter anchor, otherwise the native writing origin."""
+    return g.get('layout_math_axis',baseline(g))

@@ -19,7 +19,8 @@
     },
     "scripts": {
         "minimum_relative_baseline_displacement": 0.02,
-        "maximum_relative_size_increase": 0.05
+        "maximum_relative_size_increase": 0.05,
+        "bitmap_descender_em": 0.30
     },
     "table": {
         "relative_alignment_tolerance": 0.02,

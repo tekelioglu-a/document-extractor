@@ -315,7 +315,7 @@ def glyph_label(doc,key,g,fonts,old,disabled=()):
     bold,italic=(int(bool(flags&16)),int(bool(flags&2))) if kind and kind!='Type3' else (None,None)
     if char is None and g.get('empty_ink') and g['bbox'][2]>g['bbox'][0]:
         char,status=' ','From geometry'
-    method={'GLM-OCR':'o','Tesseract':'t','Reference outline':'d','Reference raster':'d'}.get(old.get(key,{}).get('status'))
+    method={'GLM-OCR':'o','Tesseract':'t','Reference outline':'d'}.get(old.get(key,{}).get('status'))
     if char is None and method is not None and method not in disabled:
         char,status=old[key]['char'],old[key]['status']
     return doc,key,char,status,style.get('bold',bold),style.get('italic',italic)
@@ -389,9 +389,9 @@ class LocalOCR:
             self.seconds+=time.monotonic()-start
 
 
-def recognise_document(db,document,source,ocr,languages='eng',tesseract=True,database=None,diagnostics=False):
+def recognise_document(db,document,source,ocr,languages='eng',tesseract=True,diagnostics=False):
     from glyph_attempts import recognise
-    return recognise(import_module('glyph-catalogue'),db,document,source,ocr,languages,tesseract,database,diagnostics)
+    return recognise(import_module('glyph-catalogue'),db,document,source,ocr,languages,tesseract,diagnostics)
 
 
 # One document-local owner for edits, revisions and undo.
@@ -455,6 +455,8 @@ def apply_overrides(page,changes):
         for k in ('bold','italic'):
             if k in change:
                 g.setdefault('label',{})[k]=change[k]
+                if change[k] is not None:
+                    g['label']['style_corrected']=True
 
 
 def corrected_physical(db,document,physical,corrections):

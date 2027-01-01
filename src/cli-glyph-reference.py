@@ -165,6 +165,28 @@ def parallel_faces(tasks, workers):
                     pending.add(pool.submit(process_face, task))
 
 
+def print_fonts(database):
+    """The same read-only inventory for import and list-only operation."""
+    with sqlite3.connect(database.as_uri() + '?mode=ro', uri=True) as db:
+        rows = db.execute('SELECT family, samples, path FROM reference_faces ORDER BY family COLLATE NOCASE, path, face_index').fetchall()
+    headers = ('family', 'samples', 'path')
+    widths = [max([len(h)] + [len(str(row[i])) for row in rows]) for i, h in enumerate(headers)]
+    for row in [headers, tuple('-' * w for w in widths), *rows]:
+        print('  '.join(str(value).ljust(width) for value, width in zip(row, widths)).rstrip())
+    return len(rows)
+
+
+def list_fonts(directory):
+    database = Path(directory).resolve() / 'glyphs.sqlite3'
+    try:
+        count = print_fonts(database)
+        print(f'{count} indexed font face(s).')
+        return 0
+    except (OSError, ValueError, sqlite3.Error) as error:
+        print(f'ERROR glyph-reference: {error}', file=sys.stderr)
+        return 1
+
+
 def glyph_reference(directory, source, workers):
     """Import selected faces into directory and print their inventory; return status."""
     try:
@@ -213,13 +235,7 @@ def glyph_reference(directory, source, workers):
                     db.execute('INSERT INTO reference_faces VALUES (?,?,?,?,?,?,?)',
                         (path, index, family, style, digest, units, len(rows)))
                 imported += 1
-        # Open the completed database read-only, equivalent to sqlite3 -readonly.
-        with sqlite3.connect(database.as_uri() + '?mode=ro', uri=True) as db:
-            rows = db.execute('SELECT family, samples, path FROM reference_faces').fetchall()
-        headers = ('family', 'samples', 'path')
-        widths = [max(len(h), *(len(str(row[i])) for row in rows)) if rows else len(h) for i, h in enumerate(headers)]
-        for row in [headers, tuple('-' * w for w in widths), *rows]:
-            print('  '.join(str(value).ljust(width) for value, width in zip(row, widths)).rstrip())
+        print_fonts(database)
         print(f'Imported {imported} font face(s); {skipped} skipped; {failures} warning(s).')
         return int(not (imported or skipped))
     except (OSError, ValueError, sqlite3.Error, subprocess.SubprocessError) as error:

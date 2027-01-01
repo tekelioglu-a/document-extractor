@@ -3,7 +3,7 @@ from collections import Counter,defaultdict
 from contextlib import ExitStack
 from io import BytesIO
 from importlib import import_module
-from math import isfinite
+from math import isfinite,log
 from functools import lru_cache
 import time
 import unicodedata
@@ -20,12 +20,28 @@ AGREEMENT_CONFIDENCE=45
 HIGH_CONFIDENCE=85
 
 
+def signature(image):
+    from PIL import Image, ImageOps
+    ink=ImageOps.invert(image.convert('L')).point(lambda p: 255 if p>=128 else 0)
+    box=ink.getbbox()
+    if not box:
+        return None
+    ink=ink.crop(box)
+    w,h=ink.size
+    if min(w,h)<2:
+        return None
+    # Keep aspect separately instead of equating stretched shapes.
+    aspect=round(20*log(w/h))
+    bits=ink.resize((24,24),Image.Resampling.LANCZOS).point(lambda p:255 if p>=128 else 0).convert('1').tobytes()
+    return aspect,bits
+
+
+
 def bitmap_image(preview,source_image):
     """Directly recover a single stencil mask. MuPDF's SVG renderer may
     paint a masked rectangle solid; never use that as glyph evidence.
     Compare orientation with the original rendered ink, without inventing it.
     """
-    from glyph_raster import signature
     root=preview['definitions'][0]
     children=root.get('children',[])
     masks=[n for n in children if n['tag'].endswith('}mask')]
@@ -153,24 +169,21 @@ def rank_occurrences(catalogue,db,document,reader,pending):
     return groups
 
 
-def agreed(evidence,context,prior,raster,math=False):
+def agreed(evidence,context,prior,math=False):
     v=evidence['value'];confidence=evidence['confidence']
     if not v:
         return None
     # In formula regions text OCR's agreement is not independent of its
     # language bias: Latin/Greek lookalikes and prose dashes require visual
     # reference or additional mathematical recognition.
-    visual=bool(raster and raster['value']==v and raster['distance']<=.08 and raster['margin']>=.035)
-    if math and (any(unicodedata.category(c).startswith('L') for c in v) or any(c in '-–—' for c in v)) and not visual:
+    if math and (any(unicodedata.category(c).startswith('L') for c in v) or any(c in '-–—' for c in v)):
         return None
     # An earlier confident contradictory observation is a reason to review,
     # unless a separate reference or another agreeing contextual observation resolves it.
-    if any(p['value'] and p['value']!=v and p['confidence']>=75 for p in prior) and not visual and not any(
+    if any(p['value'] and p['value']!=v and p['confidence']>=75 for p in prior) and not any(
             p['value']==v and p['context']==v and p['confidence']>=45 for p in prior):
         return None
     if context==v and confidence>=AGREEMENT_CONFIDENCE:
-        return v
-    if raster and raster['value']==v and raster['distance']<=.10 and raster['margin']>=.025 and confidence>=HIGH_CONFIDENCE:
         return v
     # Two distinct lines with the same OCR and context can rescue a low
     # confidence glyph. Do not count multiple renders of one occurrence.
@@ -181,7 +194,7 @@ def agreed(evidence,context,prior,raster,math=False):
     return None
 
 
-def recognise(catalogue,db,document,source,ocr,languages,tesseract,database,diagnostics):
+def recognise(catalogue,db,document,source,ocr,languages,tesseract,diagnostics):
     tess=TesseractOCR(languages) if tesseract else None
     corrected=catalogue.read_corrections(document)['glyphs']
     rows=list(db.execute("""SELECT o.page,o.occurrence,o.glyph,o.visual FROM glyph_occurrences o
@@ -190,9 +203,8 @@ def recognise(catalogue,db,document,source,ocr,languages,tesseract,database,diag
     unknown={r['glyph'] for r in rows if 'char' not in corrected.get(r['glyph'],{})}
     pending={(r['page'],r['occurrence']):r['glyph'] for r in rows if r['glyph'] in unknown and r['visual'] is not None}
     result=dict(tesseract_available=bool(tess and tess.available),glm_available=False,
-        tesseract_attempted_identities=0,glm_attempted_identities=0,raster_attempted_identities=0,
-        raster_accepted_identities=0,tesseract_calls=0,tesseract_seconds=0,glm_calls=0,glm_seconds=0)
-    reasons=Counter();details=[];t_attempt=set();o_attempt=set();r_attempt=set()
+        tesseract_attempted_identities=0,glm_attempted_identities=0,tesseract_calls=0,tesseract_seconds=0,glm_calls=0,glm_seconds=0)
+    reasons=Counter();details=[];t_attempt=set();o_attempt=set()
     start=(ocr.calls,ocr.seconds) if ocr else (0,0)
     if not unknown:
         return result
@@ -208,14 +220,6 @@ def recognise(catalogue,db,document,source,ocr,languages,tesseract,database,diag
     reasons['no_eligible_ink']+=len(set(pending.values())-groups.keys())
     with ExitStack() as stack:
         original=stack.enter_context(pdf.open(source))
-        raster=None
-        if database is not None and groups:
-            from contextlib import closing
-            from glyph_raster import RasterMatcher
-            reference=stack.enter_context(closing(catalogue.connect(database)))
-            rstart=time.monotonic()
-            raster=RasterMatcher(reference)
-            result['raster_index_seconds']=time.monotonic()-rstart
         @lru_cache(maxsize=3)
         def page_data(offset):
             page=reader.read_page(document,offset)
@@ -248,7 +252,7 @@ def recognise(catalogue,db,document,source,ocr,languages,tesseract,database,diag
                 number=item['page'];box=pdf.Rect(item['box'])&original[number-1].rect
                 if box.is_empty or min(box.width,box.height)<=0:
                     reasons['clipped_ink']+=1;continue
-                if not (raster or tess and tess.available or ocr and ocr.available):
+                if not (tess and tess.available or ocr and ocr.available):
                     reasons['no_available_method']+=1;break
                 scale=96/max(box.width,box.height)
                 pix=display(number).get_pixmap(matrix=pdf.Matrix(scale,scale),clip=box,colorspace=pdf.csRGB)
@@ -256,7 +260,7 @@ def recognise(catalogue,db,document,source,ocr,languages,tesseract,database,diag
                 crop_kind='page'
                 # Attempt isolated scene only for potentially contaminated ink;
                 # preserve the validated original page crop for clean occurrences.
-                if item['overlap']>=.15 or raster:
+                if item['overlap']>=.15:
                     page,nodes,svg_ids,uses=page_data(tuple(item['offset']))
                     use=uses.get(item['gid'])
                     preview=catalogue.preview(use,nodes,svg_ids) if use else None
@@ -267,18 +271,6 @@ def recognise(catalogue,db,document,source,ocr,languages,tesseract,database,diag
                     image=iso;crop_kind='isolated'
                 png=BytesIO();image.save(png,format='PNG');png=png.getvalue()
                 diagnostic=dict(identity=identity,page=number,glyph=item['gid'],crop=crop_kind,ordinary=item['ordinary'],overlap=round(item['overlap'],3),math=item['math'])
-                candidate=None
-                if raster:
-                    r_attempt.add(identity)
-                    rstart=time.monotonic()
-                    candidate=raster.candidate(iso or image)
-                    result['raster_seconds']=result.get('raster_seconds',0)+time.monotonic()-rstart
-                    diagnostic['raster']=candidate
-                    # Near-identical uniquely separated shapes only; approximate
-                    # matches remain corroboration, never independent labels.
-                    if iso and candidate and candidate['distance']<=.025 and candidate['margin']>=.06 and not (item['math'] and candidate['value'] in '-–—'):
-                        value=candidate['value'];status='Reference raster'
-                        result['raster_accepted_identities']+=1
                 if not value and tess and tess.available:
                     t_attempt.add(identity)
                     expected=None
@@ -289,7 +281,7 @@ def recognise(catalogue,db,document,source,ocr,languages,tesseract,database,diag
                             expected=contextual_character([box.x0*z-x,box.y0*z-y,box.x1*z-x,box.y1*z-y],chars)
                     ev=dict(single(png),context=expected)
                     diagnostic['tesseract']=ev
-                    value=agreed(ev,expected,prior,candidate,item['math'])
+                    value=agreed(ev,expected,prior,item['math'])
                     if value:
                         status='Tesseract'
                     else:
@@ -330,7 +322,7 @@ def recognise(catalogue,db,document,source,ocr,languages,tesseract,database,diag
             else:
                 reasons['unresolved_identity']+=1
     result.update(tesseract_attempted_identities=len(t_attempt),glm_attempted_identities=len(o_attempt),
-        raster_attempted_identities=len(r_attempt),tesseract_single_cache_hits=single.cache_info().hits,
+        tesseract_single_cache_hits=single.cache_info().hits,
         tesseract_context_cache_hits=context.cache_info().hits,tesseract_calls=tess.calls if tess else 0,
         tesseract_seconds=tess.seconds if tess else 0,glm_calls=ocr.calls-start[0] if ocr else 0,
         glm_seconds=ocr.seconds-start[1] if ocr else 0,glm_available_at_end=bool(ocr and ocr.available),

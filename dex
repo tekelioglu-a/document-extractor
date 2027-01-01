@@ -8,7 +8,7 @@ from importlib import import_module
 import os
 import sys
 
-VERSION = "0.3.6"
+VERSION = "0.3.8"
 COMMANDS = (
     "check-tools", "glyph-reference", "run",
     "review", "refresh", "page-layout", "rag",
@@ -23,6 +23,7 @@ def main():
     parser.add_argument("-i", metavar="SOURCE", help="Input file or directory")
     parser.add_argument("-o", metavar="OUTPUT", help="Output directory")
     parser.add_argument("-d", metavar="DOCUMENT", help="review only the selected document in the output directory")
+    parser.add_argument("-l", "--list", action="store_true", help="list indexed font faces without importing (glyph-reference only)")
     parser.add_argument("-s", metavar="FONT_SOURCE", help="glyph-reference source: linux, windows, all or font directory (default: detected OS)")
     parser.add_argument("-j", type=int, metavar="WORKERS", help="workers for run or glyph-reference (default: all logical CPUs)")
     parser.add_argument("-f", "--fast", action="store_true", help="skip OCR during run; preserve all other processing")
@@ -34,6 +35,8 @@ def main():
     layout_source = args.i
     if args.j is not None and (args.j < 1 or args.command not in ("glyph-reference", "run")):
         parser.error("-j requires run or glyph-reference and a positive worker count")
+    if args.list and (args.command != "glyph-reference" or args.s is not None or args.j is not None):
+        parser.error("-l/--list requires glyph-reference without -s or -j")
     if args.s is not None and args.command != "glyph-reference":
         parser.error("-s is only valid with glyph-reference")
 
@@ -66,7 +69,7 @@ def main():
     try:
         config = json.loads((root / "dex.conf").read_text(encoding="utf-8"))
         keys = {"glyph_directory", "default_input", "default_output"}
-        if not isinstance(config, dict) or not keys <= set(config) or set(config) - (keys | {"WSL", "reviewer", "ocr_languages"}):
+        if not isinstance(config, dict) or not keys <= set(config) or set(config) - (keys | {"WSL", "reviewer", "ocr_languages", "paddle_thread_check"}):
             raise ValueError("dex.conf must contain glyph_directory, default_input and default_output")
         for key in keys:
             if not isinstance(config[key], str) or not config[key].strip():
@@ -87,9 +90,10 @@ def main():
     directory = config["glyph_directory"]
     try:
         if args.command == "check-tools":
-            return import_module("cli-check-tools").check_tools(available,languages)
+            return import_module("cli-check-tools").check_tools(available,languages,root / "dex.conf")
         if args.command == "glyph-reference":
-            return import_module("cli-glyph-reference").glyph_reference(directory, args.s or "all", workers)
+            module = import_module("cli-glyph-reference")
+            return module.list_fonts(directory) if args.list else module.glyph_reference(directory, args.s or "all", workers)
         if args.command == "review":
             return import_module("cli-review").review(directory, args.o, root / "dex.conf", args.d)
         if args.command == "page-layout":

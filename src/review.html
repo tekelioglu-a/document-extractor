@@ -138,7 +138,7 @@ header:has(#indexNotice:not([hidden]))>:not(#indexNotice){display:none}
 <div class="toolbar"><button class="primary" id="changeSelected">Change Selected</button><button class="primary" id="saveDrafts">Save all corrections</button><button id="clearDrafts">Discard unsaved corrections</button><button id="markUnknown">Mark selected unknown</button><button id="undoBatch">Undo batch</button></div>
 <p class="muted" id="batchHint"></p><p id="batchMessage" role="status"></p><p id="batchRefreshReminder" hidden>Don't forget to run ./dex refresh after you have finished!</p>
 <div class="catalogue-table"><table>
-<thead><tr><th>Select</th><th>Original</th><th><button data-sort="char">Current ↑</button></th><th><button data-sort="name">Name ↑</button></th><th>New character</th><th><button data-sort="status">Status ↑</button></th><th><button data-sort="uses">Uses ↓</button></th><th>Stored style</th><th><button data-sort="font">Font ↑</button></th></tr></thead>
+<thead><tr><th>Select</th><th>Original</th><th><button data-sort="char">Current ↑</button></th><th><button data-sort="name">Name ↑</button></th><th>New character</th><th><button data-sort="status">Status ↑</button></th><th><button data-sort="uses">Uses ↓</button></th><th><button data-sort="font">Font ↑</button></th><th>Stored style</th></tr></thead>
 <tbody id="rows"></tbody></table></div>
 <div class="toolbar"><button id="back">Previous</button><span id="pageinfo"></span><button id="forward">Next</button></div>
 </section>
@@ -146,14 +146,16 @@ header:has(#indexNotice:not([hidden]))>:not(#indexNotice){display:none}
 <p id="empty">Choose any glyph in the catalogue to inspect its usage.</p>
 <div id="editpanel" hidden>
 <section id="glyphUsage" aria-label="Glyph usage examples">
-<h2>Source examples</h2><div class="toolbar" id="examples"></div>
-<details open><summary>All occurrences <span id="uses"></span></summary><div class="occ" id="occurrences"></div></details>
+<h2>Source examples</h2>
 <div class="toolbar"><button id="examplePrev">Previous examples</button><span id="contextInfo" class="details"></span><button id="exampleNext">Next examples</button></div><div id="context" class="context" hidden></div>
+<div class="toolbar" id="examples"></div>
+<details open><summary>All occurrences <span id="uses"></span></summary><div class="occ" id="occurrences"></div></details>
 </section>
 <section id="glyphPalettes" aria-label="Glyph palettes">
 <label>Greek lower case</label><div class="palette" id="greek"></div>
 <label>Greek upper case</label><div class="palette" id="upper"></div>
 <label>Maths and punctuation</label><div class="palette" id="math"></div>
+<label>Special Symbols</label><div class="palette" id="special"></div>
 <label>Logical operators</label><div class="palette" id="logic"></div>
 <label>Quotes, apostrophes and primes</label><div class="palette" id="quotes"></div>
 <label>Combining accents and overlays (assign only the mark)</label><div class="palette" id="accents"></div>
@@ -212,10 +214,15 @@ const fresh=e=>byId.get(e.id)?.revision===e.revision;
 const entry=r=>({id:r.id,revision:r.revision});
 const style=(bold,italic)=>{const r={};for(const [k,id] of [['bold',bold],['italic',italic]])if($(id).value)r[k]=$(id).value==='true';return r};
 // A draft and a selected mapping retain their original revision until saved.
+function updateDraft(r,key,value){
+ const draft={...(drafts.get(r.id)||entry(r))};
+ if(value===undefined)delete draft[key];else draft[key]=value;
+ if(['char','bold','italic'].some(k=>k in draft))drafts.set(r.id,draft);else drafts.delete(r.id);
+}
 function actions(){
  const es=[...checked.values()],ds=[...drafts.values()],cs=es.filter(e=>drafts.has(e.id)).map(e=>drafts.get(e.id));
- const good=e=>fresh(e)&&valid(e.char);
- const approvals=es.map(e=>drafts.get(e.id)||{...e,approve:true});
+ const good=e=>fresh(e)&&(!("char" in e)||valid(e.char))&&("char" in e||"bold" in e||"italic" in e);
+ const approvals=es.map(e=>({...e,...drafts.get(e.id),approve:true}));
  const stale=es.some(e=>!fresh(e))||ds.some(e=>!fresh(e));
  $('batchCount').textContent=es.length+' selected · '+ds.length+' unsaved';
  $('approveBatch').disabled=busy||!es.length||approvals.some(e=>!fresh(e)||('char'in e?!valid(e.char):byId.get(e.id)?.char==null));
@@ -249,10 +256,20 @@ async function paint(){
   const ink=text('div','','ink');add(ink);tr.ink=ink;
   add(text('span',character(r))).className='big';add(text('span',r.name)).className='unicode-name';
   const input=document.createElement('input');input.className='inline-char';input.value=displayChar(drafts.get(r.id)?.char||'');input.setAttribute('aria-label','New character for '+r.name);input.classList.toggle('pending',drafts.has(r.id));input.onclick=e=>e.stopPropagation();input.onfocus=()=>{paletteTarget=input;if(selected?.id!==r.id)choose(r.id)};
-  input.oninput=()=>{const value=formatCorrection(input);if(value)drafts.set(r.id,{...entry(r),char:value});else drafts.delete(r.id);input.classList.toggle('pending',drafts.has(r.id));actions()};add(input);
+  input.oninput=()=>{const value=formatCorrection(input);updateDraft(r,'char',value||undefined);input.classList.toggle('pending',drafts.has(r.id));actions()};add(input);
   add(badge(r));add(text('span',r.uses));
-  add(text('span',[r.bold===null?'Bold ?':r.bold?'Bold':'Normal',r.italic===null?'Italic ?':r.italic?'Italic':'Upright'].join(', '),'details'));
-  add(text('span',r.font,'details'));tr.onclick=()=>choose(r.id);$('rows').append(tr);
+  add(text('span',r.font,'details'));
+  const styles=text('span','','details');
+  for(const [key,title] of [['bold','Bold'],['italic','Italic']]){
+   const label=text('label',' '+title),box=document.createElement('input');box.type='checkbox';
+   const stored=drafts.get(r.id)?.[key]??r[key];
+   box.checked=stored===true||stored===1;box.indeterminate=stored==null;
+   box.setAttribute('aria-label',title+' for '+r.name);
+   label.prepend(box);label.onclick=e=>e.stopPropagation();
+   box.onchange=()=>{updateDraft(r,key,box.checked);input.classList.toggle('pending',drafts.has(r.id));actions()};
+   styles.append(label);
+  }
+  add(styles);tr.onclick=()=>input.focus();$('rows').append(tr);
  }
  $('pageinfo').textContent=(page+1)+' / '+Math.max(1,Math.ceil(displayed.length/size));$('back').disabled=page===0;$('forward').disabled=(page+1)*size>=displayed.length;actions();
  if(!rows.length)return;
@@ -858,7 +875,7 @@ async function save(entries=null,undo=null){
   msg('batchMessage',result.count+' glyph(s) '+(undo?'restored.':'saved.'));$('batchRefreshReminder').hidden=false;await refresh();
  }catch(e){msg('batchMessage',e.message,true)}finally{busy=false;$('docSelect').disabled=false;actions()}
 }
-$('approveBatch').onclick=()=>save([...checked.values()].map(e=>drafts.get(e.id)||{...e,approve:true}));
+$('approveBatch').onclick=()=>save([...checked.values()].map(e=>({...e,...drafts.get(e.id),approve:true})));
 $('assignBatch').onclick=()=>save([...checked.values()].map(e=>({...e,char:rawChar($('assignChar').value)})));
 $('styleBatch').onclick=()=>save([...checked.values()].map(e=>({...e,...style('batchBold','batchItalic')})));
 $('changeSelected').onclick=()=>save([...checked.keys()].filter(k=>drafts.has(k)).map(k=>drafts.get(k)));
@@ -884,6 +901,7 @@ const palettes={
  greek:[...'αβγδεζηθικλμνξοπρςστυφχψωϑϕϵϱϖϰ'],
  upper:[...'ΑΒΓΔΕΖΗΘΙΚΛΜΝΞΟΠΡΣΤΥΦΧΨΩ'],
  math:[...'±∓×÷·⋅∗∘√∛∜∂∇∆∫∬∭∮∑∏∞≈≃≅≡≠≤≥≪≫≺≻⊕⊗⊙∝∈∉∋⊂⊃⊆⊇∪∩∅ℕℤℚℝℂℓℏ℘ℵ𝒜𝒞𝓡ℛ∥‖|/\\()[]{}⌈⌉⌊⌋⟨⟩←→⊣↔↑↓↦….,:;!?•°%‰−+*='],
+ special:[...'–—•🙲'],
  logic:[...'∀∃∄¬∧∨⊻⊼⊽⇒⇐⇔→↔⊢⊣⊨⊭⊥⊤∴∵≡≢'],
  quotes:['"',"'",...'‘’‚‛“”„‟‹›«»′″‴⁗`´ʼʹʺ'],
  accents:[...'̸̷̶̧̨̣̲̀́̂̃̄̆̇̈̊̌̋̅⃗⃑'],

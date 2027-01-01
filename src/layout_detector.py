@@ -36,8 +36,15 @@ def detect(path, count):
         raise RuntimeError('PP-DocLayoutV4 is not installed; run ./dex check-tools (see dex_manual.md)')
     with tempfile.TemporaryDirectory() as tmp:
         output = Path(tmp) / 'regions.json'
-        subprocess.run([str(python), "-E", "-s", __file__, str(path), str(model), str(output)], check=True,
-                       stdout=subprocess.DEVNULL)
+        from paddle_threads import can_filter, filter_warning
+        command=[str(python), "-E", "-s", __file__, str(path), str(model), str(output)]
+        if can_filter(ROOT/'dex.conf',python):
+            proc=subprocess.run(command,stdout=subprocess.DEVNULL,stderr=subprocess.PIPE,text=True)
+            # On failure report the original unfiltered diagnostics.
+            sys.stderr.write(filter_warning(proc.stderr) if proc.returncode==0 else proc.stderr)
+            proc.check_returncode()
+        else:
+            subprocess.run(command,check=True,stdout=subprocess.DEVNULL)
         pages = json.loads(output.read_text())
     if len(pages) != count:
         raise ValueError('Layout detector returned a different page count')
@@ -54,7 +61,7 @@ def infer(path, model_dir, output):
     from paddleocr import LayoutDetection
     model = LayoutDetection(model_name='PP-DocLayoutV4', model_dir=model_dir,
                             device=os.environ.get('DEX_LAYOUT_DEVICE', 'cpu'),
-                            cpu_threads=4, enable_mkldnn=False)
+                            cpu_threads=int(os.environ['OMP_NUM_THREADS']), enable_mkldnn=False)
     pages = []
     with fitz.open(path) as doc:
         for page in doc:
