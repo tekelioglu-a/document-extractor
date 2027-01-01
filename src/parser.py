@@ -2037,8 +2037,8 @@ def profiled_table(ctx,rows):
                 raise NoMatch()
         # Captions below confirmed tables are associated only with adjacent
         # remaining text. A V4 figure_title is evidence, not ownership.
-        caption=None
         following=[r for r in rows if all(g['id'] not in ctx.consumed for g in r)]
+        selected=[]
         if following:
             for candidate in q.get('caption_candidates',[]):
                 b=candidate['bbox']
@@ -2051,13 +2051,10 @@ def profiled_table(ctx,rows):
                     cap.append(r)
                 if cap and (candidate['label']=='table_title' or re.match(r'^Table\s+\w',plain(ctx,cap[0]),re.I)
                             or q['method']=='mask_comparison' and candidate['label']=='figure_title'):
-                    caption=scoped(ctx,list_flat(cap),table_title)
+                    selected=cap
                     break
-        note=None
-        following=[r for r in rows if all(g['id'] not in ctx.consumed for g in r)]
-        if following and re.match(r'^Notes?\s*:\s*\S',plain(ctx,following[0]),re.I) and geo.gap(q['bbox'],geo.bounds(following[0]),1)<=ctx.params['grouping']['gap_multiplier']*geo.size(following[0]):
-            note=scoped(ctx,list_flat(paragraph_extent(ctx,following)),table_note)
-        return node('table',[caption,*out,note],items=[ctx.objects[k] for k in q['rule_ids']],
+        cap_node=table_caption(ctx,following, q['bbox'],selected)
+        return node('table',[*out,cap_node],items=[ctx.objects[k] for k in q['rule_ids']],
                     bbox=q['bbox'],table_profile_id=q['id'])
     return None
 
@@ -2127,12 +2124,20 @@ def table(ctx,rows=None,normal=None):
                 out.append(table_row(ctx,cells,positions))
         if ctx.available():
             raise NoMatch()
-    note=None
-    following=rows[len(band):]
-    if following and re.match(r'^Notes?\s*:\s*\S',plain(ctx,following[0]),re.I) and geo.gap(box,geo.bounds(following[0]),1)<=ctx.params['grouping']['gap_multiplier']*geo.size(following[0]):
-        selected=paragraph_extent(ctx,following)
-        note=scoped(ctx,list_flat(selected),table_note)
-    return node('table',[title,*out,note],items=rules)
+    following=[r for r in rows if all(g['id'] not in ctx.consumed for g in r)]
+    return node('table',[title,*out,table_caption(ctx,following,box)],items=rules)
+
+
+def table_caption(ctx,following,box,selected=()):
+    """Select adjacent table caption evidence; use the shared production."""
+    selected=[*selected]
+    rest=following[len(selected):]
+    if rest and re.match(r'^(?:Notes?\s*:|Table\s+(?:\d+|[IVXLCDM]+)\b)',plain(ctx,rest[0]),re.I):
+        previous=geo.bounds(selected[-1]) if selected else box
+        b=geo.bounds(rest[0])
+        if b[1]>=previous[3] and geo.overlap(previous,b,0)>0 and geo.gap(previous,b,1)<=ctx.params['grouping']['gap_multiplier']*geo.size(rest[0]):
+            selected+=paragraph_extent(ctx,rest)
+    return scoped(ctx,list_flat(selected),caption) if selected else None
 
 
 def table_text_plan(ctx,rows,normal,strong):
@@ -2280,10 +2285,6 @@ def table_cell(ctx,box=None,**position):
     return node('table_cell',children,**position,**({'bbox':box} if box else {}))
 
 
-def table_note(ctx):
-    return node('table_note',one_or_more(ctx,paragraph))
-
-
 # Figures: preserve source scene references rather than inventing new ink.
 def coalesce_contained_figures(children):
     """Suppress nested figure crops, retaining every physical occurrence."""
@@ -2355,7 +2356,7 @@ def separate_guided_figure(ctx,rows,visuals,graphics,margin):
         # from a neighbouring figure at the same height.
         caps=[c for c in layout_boxes(ctx,'figure_title') if 0<=c[1]-b[3]<=margin
               and geo.overlap(b,c,0)>=.35*min(b[2]-b[0],c[2]-c[0])]
-        caption=None
+        cap_node=None
         left,_,right,_=display_bounds(ctx,[ctx.objects[k] for k in ctx.scope_order])
         with ctx.scope(native+glyphs):
             picture=image(ctx,left,right,b)
@@ -2365,8 +2366,8 @@ def separate_guided_figure(ctx,rows,visuals,graphics,margin):
             selected=[r for r in selected if r]
             if selected:
                 with ctx.scope(list_flat(selected)):
-                    caption=figure_caption(ctx,selected)
-        return node('figure',[picture,caption])
+                    cap_node=caption(ctx,selected)
+        return node('figure',[picture,cap_node])
     return None
 
 
@@ -2559,7 +2560,7 @@ def figure(ctx,rows=None,normal=None):
     left,_,right,_=display_bounds(ctx,[ctx.objects[k] for k in ctx.scope_order])
     with ctx.scope(group+label_glyphs):
         picture=image(ctx,left,right,guided)
-    caption=None
+    cap_node=None
     if cap is not None:
         caption_rows=rows[cap:]
         if guided_caption is not None and any(box_contains_center(g,guided_caption) for g in caption_rows[0]):
@@ -2568,8 +2569,8 @@ def figure(ctx,rows=None,normal=None):
             selected=[r for r in selected if r]
             if selected:
                 with ctx.scope(list_flat(selected)):
-                    caption=figure_caption(ctx,selected)
-                return node('figure',[picture,caption])
+                    cap_node=caption(ctx,selected)
+                return node('figure',[picture,cap_node])
         # A subsequent large gap, subsequent caption or a differently
         # styled new paragraph can delimit the caption, never its length.
         end=1; first=caption_rows[0]
@@ -2580,8 +2581,8 @@ def figure(ctx,rows=None,normal=None):
                 break
             end+=1
         with ctx.scope(list_flat(caption_rows[:end])):
-            caption=figure_caption(ctx,caption_rows[:end],spacing)
-    return node('figure',[picture,caption])
+            cap_node=caption(ctx,caption_rows[:end],spacing)
+    return node('figure',[picture,cap_node])
 
 
 def image(ctx,left,right,guided=None):
@@ -2606,7 +2607,7 @@ def image(ctx,left,right,guided=None):
     return node('image',items=items,bbox=[left,y,right,Y],scene_crop=[left+offset,y,right+offset,Y])
 
 
-def figure_caption(ctx,rows=None,normal=None):
+def caption(ctx,rows=None,normal=None):
     rows=block_rows(ctx,ctx.available('glyphs')) if rows is None else rows
     children=[]
     while rows:
@@ -2614,7 +2615,7 @@ def figure_caption(ctx,rows=None,normal=None):
         rows=[r for r in rows if r[0]['id'] not in ctx.consumed]
     if not children:
         raise NoMatch()
-    return node('figure_caption',children)
+    return node('caption',children)
 
 
 # Lists and footnotes: marker belongs to the item, continuation lines belong
@@ -2773,17 +2774,17 @@ def validate(root):
                      'table_cell':r'(?:'+blocks+r'(?: '+blocks+r')*)?',
                      'author':r'author_name(?: institution)*(?: email)*',
                      'author_name':r'text','institution':r'text','email':r'text',
-                     'figure':r'image(?: figure_caption)?',
+                     'figure':r'image(?: caption)?',
                      'image':r'',
-                     'figure_caption':r'paragraph(?: paragraph)*',
-                     'table':r'(?:table_title )?table_row(?: table_row)*(?: table_note)?',
+                     'caption':r'paragraph(?: paragraph)*',
+                     'table':r'(?:table_title )?table_row(?: table_row)*(?: caption)?',
                      'table_row':r'table_cell(?: table_cell)*',
-                     'table_title':r'paragraph(?: paragraph)*', 'table_note':r'paragraph(?: paragraph)*'}
+                     'table_title':r'paragraph(?: paragraph)*'}
     def walk(n,seen,parent=None,in_maths=False):
         in_maths=in_maths or n['type']=='mathml_expression'
         if n['type']=='image' and (parent!='figure' or not n.get('objects') or 'scene_crop' not in n):
             raise ValueError('Image requires owned graphics in a figure')
-        if n['type'] in ('figure_text','image_marker','coordinates','subfigure'):
+        if n['type'] in ('figure_text','image_marker','coordinates','subfigure','figure_caption','table_note'):
             raise ValueError('Obsolete figure production')
         if n['type']=='separator' and (in_maths or parent not in ('column','table_cell','list_item','footnote') or n['children']):
             raise ValueError('Separator outside grammatical block scope')

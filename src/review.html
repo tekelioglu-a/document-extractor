@@ -655,8 +655,8 @@ function jsonBranch(value,sheet=null,open=false,logical=null){
   if(sheet!==null&&['paragraph','heading'].includes(value.type)){
    lineGroups(children).forEach((line,i)=>host.append(lineBranch(value,line,i,sheet,logical)));
   }else if(value.type==='figure'){
-   for(const c of children.filter(c=>c.type==='figure_caption'))host.append(jsonBranch(c,sheet,false,logical));
-   for(const c of children.filter(c=>c.type!=='figure_caption'))host.append(jsonBranch(c,sheet,false,logical));
+   for(const c of children.filter(c=>c.type==='caption'))host.append(jsonBranch(c,sheet,false,logical));
+   for(const c of children.filter(c=>c.type!=='caption'))host.append(jsonBranch(c,sheet,false,logical));
   }else for(const c of children)host.append(jsonBranch(c,sheet,false,logical));
  });
  return element;

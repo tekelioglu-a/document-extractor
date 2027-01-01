@@ -635,7 +635,7 @@ They are not grammatical paragraphs. Each page also records
   form disjoint logical positions and must not reuse native glyphs.
 - `caption_candidates`: adjacent detector proposals. A caption is not part
   of the physical table body; the parser may recognise an associated
-  table_title or table_note separately.
+  table_title above the body or a shared caption below it.
 - Unresolved V4 table proposals contain no certified cell grid. The parser
   may still recognise these through its existing grammar. In RAG, rejected
   proposals appear only as `unverified_table_candidates` metadata on the
@@ -2216,3 +2216,7 @@ recognition. Use the separate six-paper benchmark evidence and test report
 for the actual results, reference-level misses, exercise limits and
 reproduction commands. The document-specific benchmark labels exist only
 in tests, never in production.
+
+### 3.32 Shared caption production (v0.3.5)
+
+Figures and tables use `caption : paragraph+`. Table titles remain separate above the body. Adjacent table notes may form part of the same caption. Physical detector labels are unchanged; both parents use the same grammatical caption function and exclusive ownership. Regenerate older semantic trees with `dex page-layout` before RAG export.

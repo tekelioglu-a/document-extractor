@@ -174,7 +174,7 @@ def apply_sheet(base, edits):
         else:
             n['children']=[c for c in n['children'] if visit(c)]
         kind=n['type']
-        if kind in ('paragraph','heading','figure_caption','table_title','table_note','list','footnote_section') and not n['children']:
+        if kind in ('paragraph','heading','caption','table_title','list','footnote_section') and not n['children']:
             return False
         if kind in ('list_item','footnote') and len(n['children'])<2:
             return False

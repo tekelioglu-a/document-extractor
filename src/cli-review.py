@@ -163,7 +163,7 @@ def review(directory, output, config_path=None, document=None):
             classes=reviewer.get('document_structure',{})
             # Rename saved palette keys once; retain the user's colours,
             # patterns, opacity and enabled state, not a new default.
-            for old,new in (('layout_region','region'),('subfigure','image')):
+            for old,new in (('layout_region','region'),('subfigure','image'),('figure_caption','caption'),('table_note','caption')):
                 if old in classes:
                     classes.setdefault(new,classes.pop(old))
                     renamed=True

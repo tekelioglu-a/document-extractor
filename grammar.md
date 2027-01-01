@@ -143,7 +143,7 @@ document-layout class. The delimiter pairs and accent symbols are defined in
 
 ```antlr
 table
-    : table_title? table_row+ table_note?
+    : table_title? table_row+ caption?
     ;
 
 table_title
@@ -157,10 +157,6 @@ table_row
 table_cell
     : block*
     ;
-
-table_note
-    : paragraph+
-    ;
 ```
 
 ## Figures
@@ -171,11 +167,7 @@ scene, excluding the optional caption. The caption remains machine-readable.
 
 ```antlr
 figure
-    : image figure_caption?
-    ;
-
-figure_caption
-    : paragraph+
+    : image caption?
     ;
 ```
 
@@ -223,5 +215,10 @@ separator
     : horizontal_bar
     | whitespace
     ;
+
+caption
+    : paragraph+
+    ;
+
 ```
 
