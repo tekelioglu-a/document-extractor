@@ -165,6 +165,8 @@ def line_profile(ctx,row,rules=None):
     displaced=[g for g in glyphs if not g.get('_drop_capital_span') and g.get('size',0)<.9*size
                and abs(geo.baseline(g)-base)>.15*size]
     cap=next((g for g in row if g.get('_drop_capital_span')),None)
+    marker=marker_match(ctx,row)
+    note_marker=marker_match(ctx,row,footnote=True)
     under,under_ids=line_underline(ctx,row,rules)
     near_rules=[r for r in rules or [] if geo.overlap(b,r['bbox'],0) and geo.gap(b,r['bbox'],1)<=size]
     if not hasattr(ctx,'_profile_images'):
@@ -172,7 +174,9 @@ def line_profile(ctx,row,rules=None):
     image_ids=[g['id'] for g in ctx._profile_images if g['id'] in ctx.scope_ids and geo.overlap(b,g['bbox'],0) and geo.gap(b,g['bbox'],1)<=size]
     return dict(q,id='line:'+row[0]['id'],glyph_ids=[g['id'] for g in row],bbox=b,baseline=base,
                 baseline_gap=None,gap=None,direction=row[0].get('dir',[1,0]),glyph_count=len(glyphs),
-                word_count=len(value.split()),starts_with_marker=bool(marker_match(ctx,row)),
+                word_count=len(value.split()),starts_with_marker=bool(marker),
+                item_marker_evidence=dict(text=marker.group().strip(),end=marker.end()) if marker else None,
+                footnote_marker_evidence=dict(text=note_marker.group().strip(),end=note_marker.end()) if note_marker else None,
                 starts_with_uppercase=bool(value and value[0].isupper()),
                 ends_with_punctuation=value[-1] if value and unicodedata.category(value[-1]).startswith('P') else None,
                 ends_with_hyphen=value.endswith(('-', '‐','‑')),caption_marker=bool(caption_start(ctx,row)),
@@ -202,6 +206,8 @@ def paragraph_profile(rows,params,lines=None):
                 line_spacing=median(pitches) if pitches else None,paragraph_spacing=None,gap=None,
                 first_line_indent=starts[0]-median(comparisons) if comparisons else None,
                 line_count=len(rows),glyph_count=len(glyphs),bbox=geo.bounds(list_flat(rows)),
+                starts_with_marker=bool(lines and lines[0].get('starts_with_marker')),
+                hanging_continuation=bool(len(rows)>1 and comparisons and starts[0]<median(comparisons)),
                 line_ids=[q['id'] for q in lines] if lines is not None else None,
                 underline_fraction=sum(v*n for v,n in under)/denom if denom else None,
                 drop_capital_id=cap['id'] if cap else None)
@@ -338,6 +344,54 @@ def physical_paragraph_profiles(page,params):
     page['figure_candidates']=figure_proposals(ctx)
     page['physical_regions']=regions if not remaining else []
     page['line_profiles']=all_lines
+    # Non-owning candidates: annotations reference existing physical evidence.
+    # An absent candidate never precludes recognition using native geometry.
+    table_ids={k for q in page.get('table_profiles',[]) for k in q.get('rule_ids',[])}
+    page['recognition_candidates']={
+        'table':[{'id':q['id'],'bbox':q['bbox'],'evidence':'table_profile'}
+                 for q in page.get('table_profiles',[]) if q.get('rows')],
+        'figure':[{'bbox':b,'evidence':'native_or_v4'} for b in page['figure_candidates']],
+        'list_item':[{'line_id':q['id'],'evidence':q['item_marker_evidence']}
+                     for q in all_lines if q.get('item_marker_evidence')],
+        'footnote':[{'line_id':q['id'],'evidence':q['footnote_marker_evidence']}
+                    for q in all_lines if q.get('footnote_marker_evidence')],
+        'horizontal_separator':[{'path_id':g['id'],'bbox':g['bbox'],'kind':'horizontal_rule'}
+            for g in ctx.available('paths') if g['id'] not in table_ids and rule_like(ctx,g,geo.size(ctx.available('glyphs')))],
+    }
+    for column in result:
+        for a,b in zip(column['paragraphs'],column['paragraphs'][1:]):
+            gap=a.get('gap'); typical=a.get('paragraph_spacing')
+            if gap is not None and gap>ctx.params['grouping']['gap_multiplier']*max(
+                    typical or 0,a.get('dominant_font_size') or 1):
+                page['recognition_candidates']['horizontal_separator'].append(
+                    {'kind':'vertical_gap','bbox':[a['bbox'][0],a['bbox'][3],a['bbox'][2],b['bbox'][1]],
+                     'gap':gap,'paragraph_spacing':typical})
+    # V4 formula rectangles can localise a grid which would otherwise be
+    # obscured by unrelated neighbouring prose. Store only physical IDs and
+    # evidence, leaving syntax and object ownership to the maths parser.
+    from table_profiles import mathematical_array_grid
+    candidates=page['recognition_candidates']['mathematical_array']=[]
+    for box in layout_boxes(ctx,'display_formula','inline_formula'):
+        glyphs=[g for g in ctx.available('glyphs') if geo.contains(box,g['bbox'],geo.size([g])*.2)]
+        if not glyphs:
+            continue
+        with ctx.scope(glyphs):
+            found=mathematical_array_grid(ctx,glyphs)
+        if found:
+            left,right,cells=found
+            refs=[g['id'] for g in left[1]+(right[1] if right else [])]
+            rows=[[[g['id'] for g in cell] for cell in row] for row in cells]
+            if not any(q['delimiter_ids']==refs for q in candidates):
+                candidates.append(dict(delimiter_ids=refs,left_ids=[g['id'] for g in left[1]],
+                                       right_ids=[g['id'] for g in right[1]] if right else [],
+                                       left_symbol=left[0],
+                                       right_symbol=right[0] if right else None,
+                                       cells=rows,source='formula_proposal',bbox=box))
+    # Other candidate kinds can be prepared incrementally without making
+    # their absence a negative grammatical decision.
+    page['recognition_candidates'].setdefault('heading',[])
+    page['recognition_candidates'].setdefault('header',[])
+    page['recognition_candidates'].setdefault('footer',[])
     page['profile_signature']=profile_signature(params)
     page['geometry_profile']=1
     page.pop('_profiles_invalid',None)

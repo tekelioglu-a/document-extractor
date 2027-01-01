@@ -1,6 +1,8 @@
 # DEX grammar
 
-The following productions document the recursive-descent parser. The fenced blocks contain the grammar; the parser itself uses Python functions.
+The following productions document the recursive-descent parser. The fenced blocks contain the grammar; the parser itself uses Python functions. Ordered block alternatives are tried in the order shown, with transactional rollback and paragraph last as the default.
+
+`{condition}` is a non-consuming recognition predicate. It may inspect provisional physical profiles and competing candidates. It does not own physical objects, and missing candidate annotations must not veto recognition based on other evidence. A successful production still consumes its terminals/physical objects transactionally. The predicates describe required recognition evidence, not obligatory positive V4 classifications.
 
 ## Document
 
@@ -56,11 +58,11 @@ physical_page
 
 page
     : header?
-      separator?
+      horizontal_separator?
       region+
-      separator?
+      horizontal_separator?
       footnote_section?
-      separator?
+      horizontal_separator?
       footer?
     ;
 
@@ -81,12 +83,12 @@ column
     ;
 
 block
-    : heading
-    | paragraph
-    | table
+    : table
     | figure
+    | heading
     | list
-    | separator
+    | block_separator
+    | paragraph
     ;
 ```
 
@@ -94,17 +96,15 @@ block
 
 ```antlr
 heading
-    : heading_number? (text | line_break)+
+    : {heading_evidence} heading_number? (text | line_break)+
     ;
 
 paragraph
-    : text_content+
+    : text_content (line_break text_content)*
     ;
 
 text_content
-    : text
-    | mathml_expression
-    | line_break
+    : (text | mathml_expression)+
     ;
 
 mathml_expression
@@ -131,6 +131,8 @@ decorated_expression
     ;
 ```
 
+`mathml_element` is an external nonterminal: its syntax and child cardinalities follow W3C Presentation MathML (https://www.w3.org/TR/MathML3/chapter3.html), and are recognised in `src/parser_mathml.py`. This document does not duplicate the MathML standard. DEX-specific geometric evidence (fractions, radicals, fences, arrays and scripts) is supplied by physical preprocessing and contextual recognisers. Mathematical arrays use the physical table/cell alignment facilities; spanning or one-sided parentheses, square brackets and braces can enclose mathematical arrays. A truth table is treated as a table with logical content, not a separate syntactic production.
+
 MathML recognition is recursive within the current expression scope. A
 decorated expression may use another MathML expression as its base, including
 an accented variable or an `mrow` enclosed by paired delimiters. Protected
@@ -141,9 +143,11 @@ document-layout class. The delimiter pairs and accent symbols are defined in
 
 ## Tables
 
+The `{table_evidence}` predicate can use physical table profiles, aligned cells or rules; it must not rely exclusively on V4. Tables are tried before figures to preserve previous corrections. Truth tables are tables, while the same physical row/column evidence can support a mathematical `mtable` within MathML.
+
 ```antlr
 table
-    : table_title? table_row+ caption?
+    : {table_evidence} table_title? table_row+ caption?
     ;
 
 table_title
@@ -161,17 +165,21 @@ table_cell
 
 ## Figures
 
+The `{figure_evidence}` predicate may combine V4 proposals with native graphics. Figure evidence is not decisive when the same content qualifies as a table.
+
 The terminal image owns all recognised graphical content and associated text,
 including panel markers. It is rendered as a single PNG from the original
 scene, excluding the optional caption. The caption remains machine-readable.
 
 ```antlr
 figure
-    : image caption?
+    : {figure_evidence} image caption?
     ;
 ```
 
 ## Lists
+
+`alphanumeric` means a Unicode letter or digit (excluding underscore); `marker_closer` is `.` or `)`; `special_marker` comprises the configured bullet/symbol markers. Ordinary item markers are separated from subsequent text by whitespace. Recognition additionally requires a hanging continuation or another aligned marker for ambiguous non-bullet items; simple bullets provide positive evidence. These contextual conditions are precomputed where possible in line and paragraph profiles and checked transactionally by the parser.
 
 ```antlr
 list
@@ -179,18 +187,19 @@ list
     ;
 
 list_item
-    : item_marker block+
+    : {item_recognition_conditions} item_marker block+
     ;
 
 item_marker
     : bullet
-    | number
-    | letter+
-    | symbol+
+    | alphanumeric+ marker_closer
+    | special_marker+
     ;
 ```
 
 ## Footnotes
+
+The footnote recogniser also permits a bare number followed by whitespace, adjacent symbolic markers, and a displaced superscript number without an intervening space. Page/column context remains necessary; a lexical match alone does not constitute a footnote.
 
 ```antlr
 footnote_section
@@ -198,22 +207,28 @@ footnote_section
     ;
 
 footnote
-    : footnote_marker block+
+    : {footnote_recognition_conditions} footnote_marker block+
     ;
 
 footnote_marker
-    : number
-    | letter+
-    | symbol+
+    : bullet
+    | alphanumeric+ marker_closer
+    | special_marker+
+    | number
     ;
 ```
 
 ## Other
 
+`horizontal_separator()` is the single page-boundary production. The `boundary_evidence` terminal is an abstract physical clue provided by a vector rule or a significant vertical gap relative to ordinary local line and paragraph gaps. A gap consumes no object; an eligible physical rule can be owned by the page. `block_separator()` produces a separate block-level separator when it owns an eligible horizontal rule. Neither function treats spaces or tab characters as page separators.
+
 ```antlr
-separator
-    : horizontal_bar
-    | whitespace
+horizontal_separator
+    : boundary_evidence
+    ;
+
+block_separator
+    : horizontal_rule_evidence
     ;
 
 caption

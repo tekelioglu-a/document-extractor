@@ -625,3 +625,74 @@ def table_positions(plans,ruled):
             positions.append(dict(row=r+1,column=c+1,rowspan=R-r,colspan=C-c))
         yield positions
 
+
+
+def mathematical_array_grid(ctx,gs):
+    """Offer a bracketed table/grid using the shared table alignment test.
+
+    Accept matching, spanning or one-sided delimiters; return evidence only.
+    This makes no grammatical decision and consumes no physical object.
+    """
+    from importlib import import_module
+    from physical_profiles import glyph_value,row_runs
+    from parser_context import NoMatch
+    brackets=import_module('parser-bracket')
+    pairs=ctx.params['maths']['delimiter_pairs']
+    scale=geo.size(gs)
+    fences=[]
+    for g in gs:
+        if not brackets.is_delimiter(ctx,g):
+            continue
+        try:
+            token=brackets.delimiter(ctx,gs,g)
+        except NoMatch:
+            continue
+        if token[1][0] is not g:
+            continue
+        box=brackets.fence_bounds(token[1])
+        if box[3]-box[1]>=scale*1.8:
+            fences.append((token,box))
+    for left,lb in sorted((pair for pair in fences if pair[0][0] in pairs),key=lambda p:p[1][0]):
+        if any(g['bbox'][2]<lb[0] and g not in left[1] and not glyph_value(g).isspace() for g in gs):
+            continue
+        # Prefer a real matching closure; a single left brace may legally
+        # delimit cases or simultaneous equations without any closing glyph.
+        rights=[pair for pair in fences if pair[0][0]==pairs[left[0]] and
+                pair[1][0]>lb[2] and geo.overlap(lb,pair[1],1)>0]
+        for candidate in sorted(rights,key=lambda v:v[1][0])+[None]:
+            right,rb=candidate if candidate else (None,None)
+            if not candidate and rights:
+                continue
+            used=left[1]+(right[1] if right else [])
+            edge=rb[0] if rb else float('inf')
+            vertical=[min(lb[1],rb[1]),max(lb[3],rb[3])] if rb else [lb[1],lb[3]]
+            inside=[g for g in gs if g not in used and lb[2]<=g['bbox'][0] and g['bbox'][2]<=edge
+                    and g['bbox'][1]>=vertical[0]-scale*.3 and g['bbox'][3]<=vertical[1]+scale*.3]
+            rows=geo.baseline_rows(inside,ctx.params['geometry']['baseline_tolerance']) if inside else []
+            if len(rows)<2 or (min(lb[3]-lb[1],rb[3]-rb[1]) if rb else lb[3]-lb[1])<geo.size(inside)*2:
+                continue
+            cells=[row_runs(ctx,r) for r in rows]
+            if not cells[0] or not all(len(r)==len(cells[0]) and all(aligned(ctx,a,b) for a,b in zip(cells[0],r)) for r in cells[1:]):
+                continue
+            # A single-column, two-row stacked fraction enclosed by a fence
+            # is not a mathematical table. Its fraction rule owns the split.
+            if len(cells[0])==1:
+                from physical_profiles import fraction_operands,maths_rules
+                if any(all(fraction_operands(ctx,bar,inside,geo.size(inside)))
+                       for bar in maths_rules(ctx) if geo.contains(geo.bounds(inside),bar['bbox'],geo.size(inside))):
+                    continue
+            if min(g['bbox'][1] for g in gs)<vertical[0]-geo.size(inside):
+                continue
+            return left,right,cells
+    return None
+
+
+def truth_table_evidence(rows):
+    """Content evidence only: header labels followed by Boolean assignments."""
+    from physical_profiles import glyph_value
+    if len(rows)<3 or len(rows[0])<2 or any(len(row)!=len(rows[0]) for row in rows):
+        return False
+    values=[[''.join(glyph_value(g) for g in cell).strip() for cell in row] for row in rows]
+    booleans={'0','1','T','F','True','False','true','false','⊤','⊥'}
+    return (any(v not in booleans and any(ch.isalpha() for ch in v) for v in values[0])
+            and all(v in booleans for row in values[1:] for v in row))

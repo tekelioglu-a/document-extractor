@@ -124,7 +124,9 @@ def layout_tree(grammar, classes):
         if '|' in body and all(len(re.findall(r'[a-z_]+',part))==1 for part in body.split('|')):
             names.sort()
         for n in names:
-            if n in classes:
+            if n=='horizontal_separator' and 'separator' in classes:
+                yield 'separator'
+            elif n in classes:
                 yield n
             elif n not in trail:
                 yield from children(n,(*trail,name))

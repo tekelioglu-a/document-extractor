@@ -3,7 +3,7 @@
 **Purpose, operating manual and source-code reference**  
 Project: Local LLM — scientific document extraction  
 Repository: [tekelioglu-a/document-extractor](https://github.com/tekelioglu-a/document-extractor)  
-Date: 31 December 2026
+Date: 1 January 2027
 
 This manual describes DEX. Sections 2 and 3.1–3.2 specify current operation.
 Earlier milestone descriptions in Section 3 are historical.
@@ -129,6 +129,14 @@ is yet fully validated.
   association rates from semantic accuracy.
 
 ## 2. User interface and operating examples
+
+Version 0.3.9 preserves the existing reviewer interface and its configurable
+three-state Bold/Italic selectors. In Glyph Review, the source example itself
+and its navigation appear above the selectable examples and all-occurrences
+list. The Special Symbols palette includes en dash (–), em dash (—), bullet
+(•), and Latin Et (🙲). The structure palette still displays the familiar
+`separator` class even though the corresponding page grammar production is
+now named `horizontal_separator`.
 
 ### 2.1 Preparation and configuration
 
@@ -2372,3 +2380,58 @@ files are prepared transiently when a new layout is requested. Run
 `./dex run` on the original PDFs to persist the new fields in physical.json;
 no reinstall or new dependency is necessary. Existing page-layout.json and
 RAG outputs should be regenerated to use the new code.
+
+
+### 3.35 v0.3.9 — Approved grammar and parser separation
+
+The official `grammar.md` documents the approved ordered block trials:
+`table | figure | heading | list | block_separator | paragraph`.
+Paragraph is the last-resort production. The `horizontal_separator` production
+checks physical boundary clues supplied by rules or substantial vertical gaps;
+those gaps are not text spaces, and they consume no glyph. `block_separator`
+remains the emitting horizontal-rule production. A missing candidate annotation
+never prevents the parser from using native physical evidence.
+
+`parser.py` contains the 34 implemented document production functions, including
+`image` as a terminal. `parser_helpers.py` contains general helpers,
+`parser_layout.py` contains document-layout support, `parser_maths.py`
+contains mathematical geometry/evidence helpers, and `parser_mathml.py`
+implements Presentation MathML recognition. `page_layout.py` owns validation,
+layout publication and the CLI operation; old `parser` entry points are
+re-exported for existing callers. `parser_context.py` retains transaction,
+rollback and ownership mechanisms. Every top-level and nested `def` in
+`parser.py` has a corresponding document grammatical function. The external
+MathML syntax and child structure follow the W3C Presentation MathML
+specification, rather than being duplicated in the document grammar.
+
+Physical preprocessing now persists advisory `recognition_candidates` in
+`physical.json` for table, figure, item-marker, footnote-marker, separator and
+available mathematical-array evidence. The line profiles store marker
+spelling and consumed-character extent; paragraph profiles record first-line
+marker and hanging-continuation clues. The parser reuses matching line evidence
+and falls back to contextual recognition when no stored candidate exists.
+This makes candidates non-consuming predicates, not definitive classifications.
+Only successful grammatical productions claim physical occurrences.
+
+Shared table alignment supports mathematical arrays with matching or one-sided
+spanning parentheses, square brackets or curly brackets, including the
+already supported assembled delimiter parts. Truth-table evidence can select
+the ordinary TABLE production even when a spanning bracket is present. The
+matrix-plus-following-operand shortcut was removed so mathematical recognition
+continues across the full expression scope. The MathML validator checks the
+expected child counts and the order of multiscript operands, in addition to
+physical ID ownership.
+
+The v0.3.9 source tests include grammar/function correspondence, missing
+preprocessor->parser import edges, separator reviewer compatibility,
+mathematical arrays with trailing operands, one-sided brackets, bracketed
+truth tables, and advisory physical candidates. The cached seven-page
+`6424.pdf` verification retained the same numbers of semantic node types and
+all 37,180 unique owned object IDs. The complete JSON bytes differ;
+structural-count agreement is not byte-for-byte identity. The 80-test
+focused suite excluding the heavyweight CLI integration case passed; the
+full CLI integration run could not be certified in this test environment.
+The build introduces no new external runtime dependencies. Existing files
+must be regenerated with `./dex run` for persistent physical candidate
+annotations. Source extraction and review remain compatible with older
+physical files through on-demand profile preparation.
