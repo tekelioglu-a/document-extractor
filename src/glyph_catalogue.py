@@ -326,6 +326,11 @@ def catalogue_document(db, path, offsets=None, disabled=(), identity_path=None):
         existing = {r[0] for r in db.execute('SELECT id FROM document_glyphs')}
         with_preview = {r[0] for r in db.execute('SELECT id FROM document_glyphs WHERE preview IS NOT NULL')}
         labels={}
+        # Repeated occurrences of a font/gid/original character have exactly
+        # the same identity. Memoize the existing digest, not its inputs' meaning.
+        @lru_cache(maxsize=16384)
+        def glyph_key(scope,gid,original):
+            return digest([scope,gid,original])
         old={r['glyph']:dict(r) for r in db.execute('SELECT * FROM glyph_document_labels WHERE doc=?',(doc,))}
         for page in pages():
             nodes = {n['id']: n for n in walk(page['scene'])}
@@ -352,7 +357,7 @@ def catalogue_document(db, path, offsets=None, disabled=(), identity_path=None):
                     # Without a font resource or graphical link, do not equate
                     # ambiguous occurrences just because their IDs are equal.
                     scope = f'document {content} · occurrence {g["id"]}'
-                key = digest([scope, gid, original])
+                key = glyph_key(scope, gid, original)
                 if key not in existing:
                     sample = preview(u, nodes, svg_ids)
                     db.execute('INSERT INTO document_glyphs VALUES(?,?,?,?,?,?,?)',

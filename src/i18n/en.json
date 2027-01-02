@@ -247,5 +247,8 @@
   "Dark turquoise": "Dark turquoise",
   "Dark green": "Dark green",
   "Dark cobalt": "Dark cobalt",
-  "Dark lilac": "Dark lilac"
+  "Dark lilac": "Dark lilac",
+  "Indexing the selected document in the background…": "Indexing the selected document in the background…",
+  "Showing extracted page. Saved glyph corrections and counts will appear after indexing.": "Showing extracted page. Saved glyph corrections and counts will appear after indexing.",
+  "Glyph corrections become available after indexing.": "Glyph corrections become available after indexing."
 }

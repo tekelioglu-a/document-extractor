@@ -2989,3 +2989,67 @@ translations, export formats or Python Reviewer API are introduced by D/E.
 There is no new runtime dependency or user setting. The JSON tree is outside
 this stage. Benchmark results are sensitive to the document and browser;
 structural work counts are distinct from actual browser rendering timings.
+
+## Progressive document opening, extended zoom and native MathML (v0.4.4)
+
+Document Review now opens first. This permits reading the first physical sheet
+without waiting for the complete glyph catalogue. The selected review mode
+is retained when switching files after startup. Glyph Review is always
+available through the existing vertical mode bar, but its catalogue cannot
+be populated until the document's stable glyph identities have been indexed.
+
+The Reviewer uses a lightweight, read-only path for initial browsing. For
+current compact physical JSON it scans physical-sheet byte boundaries without
+decoding every sheet; legacy JSON uses the existing reader. It reads only
+the requested physical sheet and derives logical-page labels from the saved,
+revision-verified layout using the same logical-view function as indexed
+navigation. Up to eight offset snapshots are retained by full file identity.
+The layout's existing physical revision hash still requires reading the file,
+and the semantic layout is parsed as a whole; provisional loading is not a
+promise of constant first-page latency for arbitrarily large files.
+
+The initial scene uses the extracted physical labels and the saved semantic
+layout. It is explicitly marked provisional while the existing full-document
+catalogue request runs in the background. The sticky indexing notice no longer
+hides the toolbar or mode/zoom bar. While this request holds the catalogue
+lock, read-only page browsing, region location, zoom, file selection and
+configuration endpoints remain usable. Glyph selections requiring stable
+identities, unresolved-glyph counts, line corrections, glyph catalogue editing
+and entire/exported JSON requests become available when indexing completes.
+Saved glyph overrides are not guessed during provisional browsing.
+
+When indexing finishes, the active logical view upgrades automatically to
+authoritative page labels, corrections and navigation. The current page,
+focus and scroll position are retained where possible. The JSON branch state
+is kept if the active sheet and saved layout are unchanged. If the user is
+navigating during completion, the newest requested view wins. Provisional and
+indexed cache entries are separate, invalidated on transition, and late
+requests cannot update another selected document. Physical and semantic
+layout identities must agree between provisional navigation and page responses.
+Neighbour prefetch now requests up to two sheets ahead and one behind, within
+the existing six-sheet cache. The full catalogue remains serialized through
+the original shared database lock; no partial index is published. The same
+glyph identity digest is memoized per indexing run for repeated occurrences
+(maximum 16,384 cached keys); its inputs and resulting IDs are unchanged.
+
+The zoom slider retains positions 25, 133 and 241, with the existing minimum
+31.25% and midpoint 166.25%. The upper half now increases linearly to 753.125%
+at its maximum (2.5 times the previous 301.25% maximum). Zoom changes still
+update the existing SVG viewport and dimensions without reconstruction.
+
+The JSON content tree now uses the actual serialized Presentation MathML in
+mathml_expression.mathml, parsed as XML and inserted into the MathML namespace.
+Safe root attributes (including display), operators, spacing, fractions,
+scripts, roots, matrices and operand order are preserved; browser-native
+MathML rendering and installed mathematical fonts determine appearance. An
+allowlist prevents scripts, foreign markup, event handlers, external links,
+styles and external entities from entering the document. Valid formulas are
+cached as detached parsed roots and cloned for every preview. Older records
+without safe serialized MathML fall back to the existing semantic
+presentation tree. Truth-table cells use the same expression rendering path.
+The Original PDF switch still controls the left scene only; the right tree
+continues to show semantic content, and Raw JSON still exposes the data.
+No external equation service, network access, or new runtime dependency is
+required. Native visual fidelity depends on the browser's support for MathML
+Core and on the available maths fonts; it is not pixel-identical across all
+browsers or third-party equation editors.

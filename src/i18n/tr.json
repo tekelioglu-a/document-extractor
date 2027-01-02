@@ -247,5 +247,8 @@
   "Dark turquoise": "Koyu turkuaz",
   "Dark green": "Koyu yeşil",
   "Dark cobalt": "Koyu kobalt",
-  "Dark lilac": "Koyu leylak"
+  "Dark lilac": "Koyu leylak",
+  "Indexing the selected document in the background…": "Seçili belge arka planda indeksleniyor…",
+  "Showing extracted page. Saved glyph corrections and counts will appear after indexing.": "Çıkarılan sayfa gösteriliyor. Kaydedilmiş glif düzeltmeleri ve sayıları indeksleme tamamlanınca gösterilecek.",
+  "Glyph corrections become available after indexing.": "Glif düzeltmeleri indeksleme tamamlanınca kullanılabilir."
 }

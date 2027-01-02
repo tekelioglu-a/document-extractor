@@ -247,5 +247,8 @@
   "Dark turquoise": "Turquoise foncé",
   "Dark green": "Vert foncé",
   "Dark cobalt": "Cobalt foncé",
-  "Dark lilac": "Lilas foncé"
+  "Dark lilac": "Lilas foncé",
+  "Indexing the selected document in the background…": "Indexation du document sélectionné en arrière-plan…",
+  "Showing extracted page. Saved glyph corrections and counts will appear after indexing.": "Page extraite affichée. Les corrections et les nombres de glyphes apparaîtront après l’indexation.",
+  "Glyph corrections become available after indexing.": "Les corrections de glyphes seront disponibles après l’indexation."
 }

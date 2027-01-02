@@ -33,7 +33,6 @@ h1{font-size:20px;margin:0}h2{font-size:18px;margin:12px 0}
 #reviewWorkspace{display:grid;grid-template-columns:44px minmax(0,1fr);align-items:start;min-height:calc(100dvh - var(--review-header-height,54px))}
 #modeZoomBar{position:sticky;top:var(--review-header-height,54px);height:calc(100dvh - var(--review-header-height,54px));box-sizing:border-box;background:#fff;border-right:1px solid #cbd5e1;display:flex;flex-direction:column;align-items:center;gap:8px;padding:8px 4px;overflow-y:auto}
 #reviewContent{min-width:0}
-body:has(#indexNotice:not([hidden])) #modeZoomBar{visibility:hidden;pointer-events:none}
 main{display:grid;grid-template-columns:minmax(0,1.18fr) minmax(0,1fr);gap:20px;padding:20px;align-items:start}
 .panel{background:white;border:1px solid #d5dce5;border-radius:8px;padding:16px;min-width:0}
 input,select,button{font:inherit;padding:8px;border:1px solid #a7b5c6;border-radius:5px;background:white;color:inherit}
@@ -87,6 +86,8 @@ details{margin:10px 0}pre{white-space:pre-wrap;overflow-wrap:anywhere}
 #ragTree .jsonChildren>.jsonNode:last-child>:first-child::before{top:-2px;height:calc(2px + .775em);border:solid #526176;border-width:0 0 1px 1px}
 #documentLinks{overflow-wrap:anywhere}#documentLinks button{padding:2px 6px;margin:3px}
 #ragTree .jsonLabel{font-weight:bold}#ragTree .jsonPreview{display:block;margin:3px 0 7px 1em;overflow-wrap:anywhere;font-weight:normal}
+#ragTree math{font-family:math,"STIX Two Math","Cambria Math","Latin Modern Math",serif;font-weight:normal;overflow-wrap:normal}
+#ragTree math[display="block"]{margin-block:.25em}
 #ragTree button{padding:2px 6px;margin-left:6px;font-size:12px}
 #ragTree .lineEditor{display:block;width:100%;box-sizing:border-box;min-height:5em;font:inherit;padding:6px;resize:vertical}
 #ragTree .lineGroup{box-shadow:inset 0 -1px #d5dce5}
@@ -98,8 +99,7 @@ details{margin:10px 0}pre{white-space:pre-wrap;overflow-wrap:anywhere}
 #documentMode{gap:5px;padding:8px}#documentMode .panel{padding:8px}
 #documentMode .toolbar{margin:3px 0;gap:10px}
 .navline{flex-wrap:nowrap;white-space:nowrap;overflow-x:auto}header:has(#indexNotice:not([hidden])){background:#fff1ba}
-header:has(#indexNotice:not([hidden]))>:not(#indexNotice){display:none}
-#indexNotice{flex:1 0 100%;box-sizing:border-box;color:#704d00;text-align:center;font-size:20px;font-weight:bold;padding:10px 0}
+#indexNotice{flex:1 0 100%;box-sizing:border-box;color:#704d00;text-align:center;font-size:14px;font-weight:bold;padding:3px 0}
 .toolbar-separator{width:3px;height:26px;background:#606060;margin:0 8px;flex-shrink:0}
 .navline a{color:#175eaa}.navline a[aria-disabled=true]{color:#737373;text-decoration:none;cursor:default}
 #docError:empty{display:none}#docError{margin:3px 0}#docPage{padding:3px}
@@ -123,10 +123,10 @@ header:has(#indexNotice:not([hidden]))>:not(#indexNotice){display:none}
      browser file input. Toolbar actions remain attached to the existing
      review modes, so a language or mode change does not reload the page. -->
 <header><h1>DEX</h1><span id="currentFile" class="muted"></span><input type="hidden" id="docSelect" value="">
-<nav class="toolbar" aria-label="Review toolbar" data-i18n-aria-label="Review toolbar"><button type="button" id="openFile" class="toolIcon" data-tooltip="Open document" data-i18n-data-tooltip="Open document" aria-label="Open document" data-i18n-aria-label="Open document" aria-haspopup="dialog"><svg viewBox="0 0 40 40" aria-hidden="true" focusable="false"><path d="M3 9h13l4 4h17v20H3z" fill="#f4d27e" stroke="#8a6726" stroke-width="2" stroke-linejoin="round"/><path d="M3 33l5-16h30l-5 16z" fill="#e6b953" stroke="#8a6726" stroke-width="2" stroke-linejoin="round"/></svg></button><button type="button" id="saveAll" class="toolIcon" data-tooltip="Save and approve" data-i18n-data-tooltip="Save and approve" aria-label="Save and approve" data-i18n-aria-label="Save and approve" disabled><svg viewBox="0 0 40 40" aria-hidden="true" focusable="false"><path d="M4 3H26L33 10V35H4ZM10 3V15H26V3M10 35V21H26V35" stroke="currentColor" stroke-width="2" stroke-linejoin="round" fill="none"/><circle cx="29" cy="29" r="10" fill="#27834D"/><path d="M24 29L28 33L34 25" stroke="white" stroke-width="2.5" stroke-linejoin="round" fill="none"/></svg></button><button type="button" id="undoBatch" class="toolIcon" data-tooltip="Undo batch" data-i18n-data-tooltip="Undo batch" aria-label="Undo batch" data-i18n-aria-label="Undo batch" disabled><svg viewBox="0 0 24 24" aria-hidden="true" focusable="false" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 7v6h6"/><path d="M21 17a9 9 0 0 0-9-9 9 9 0 0 0-6 2.3L3 13"/></svg></button><label id="originalControl" hidden><input type="checkbox" id="originalOutlines"><span data-i18n="Original PDF">Original PDF</span></label>
-<div id="docControls" hidden><div id="docNavigation">
+<nav class="toolbar" aria-label="Review toolbar" data-i18n-aria-label="Review toolbar"><button type="button" id="openFile" class="toolIcon" data-tooltip="Open document" data-i18n-data-tooltip="Open document" aria-label="Open document" data-i18n-aria-label="Open document" aria-haspopup="dialog"><svg viewBox="0 0 40 40" aria-hidden="true" focusable="false"><path d="M3 9h13l4 4h17v20H3z" fill="#f4d27e" stroke="#8a6726" stroke-width="2" stroke-linejoin="round"/><path d="M3 33l5-16h30l-5 16z" fill="#e6b953" stroke="#8a6726" stroke-width="2" stroke-linejoin="round"/></svg></button><button type="button" id="saveAll" class="toolIcon" hidden data-tooltip="Save and approve" data-i18n-data-tooltip="Save and approve" aria-label="Save and approve" data-i18n-aria-label="Save and approve" disabled><svg viewBox="0 0 40 40" aria-hidden="true" focusable="false"><path d="M4 3H26L33 10V35H4ZM10 3V15H26V3M10 35V21H26V35" stroke="currentColor" stroke-width="2" stroke-linejoin="round" fill="none"/><circle cx="29" cy="29" r="10" fill="#27834D"/><path d="M24 29L28 33L34 25" stroke="white" stroke-width="2.5" stroke-linejoin="round" fill="none"/></svg></button><button type="button" id="undoBatch" class="toolIcon" hidden data-tooltip="Undo batch" data-i18n-data-tooltip="Undo batch" aria-label="Undo batch" data-i18n-aria-label="Undo batch" disabled><svg viewBox="0 0 24 24" aria-hidden="true" focusable="false" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 7v6h6"/><path d="M21 17a9 9 0 0 0-9-9 9 9 0 0 0-6 2.3L3 13"/></svg></button><label id="originalControl"><input type="checkbox" id="originalOutlines"><span data-i18n="Original PDF">Original PDF</span></label>
+<div id="docControls"><div id="docNavigation">
 <div class="docGroup"><span class="toolbar-separator" aria-hidden="true"></span><label for="docPage" data-i18n="Pages:">Pages:</label><button type="button" id="docPrev" class="toolIcon" data-tooltip="Previous Page" data-i18n-data-tooltip="Previous Page" aria-label="Previous Page" data-i18n-aria-label="Previous Page" disabled><svg viewBox="0 0 40 40" aria-hidden="true" focusable="false"><path d="M24 9L13 20l11 11" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" fill="none"/></svg></button><input id="docPage" type="text" aria-label="Logical page number" data-i18n-aria-label="Logical page number" autocomplete="off" size="5" disabled><button type="button" id="docGo" disabled data-i18n="Go">Go</button><button type="button" id="docNext" class="toolIcon" data-tooltip="Next Page" data-i18n-data-tooltip="Next Page" aria-label="Next Page" data-i18n-aria-label="Next Page" disabled><svg viewBox="0 0 40 40" aria-hidden="true" focusable="false"><path d="M16 9l11 11-11 11" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" fill="none"/></svg></button></div>
-<div class="docGroup"><span class="toolbar-separator" aria-hidden="true"></span><span data-i18n="Glyphs:">Glyphs:</span><button type="button" id="glyphFirst" class="toolIcon" data-tooltip="First unresolved glyph" data-i18n-data-tooltip="First unresolved glyph" aria-label="First unresolved glyph" data-i18n-aria-label="First unresolved glyph" disabled><svg viewBox="0 0 40 40" aria-hidden="true" focusable="false"><path d="M24 9L13 20l11 11 M35 9L24 20l11 11" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" fill="none"/></svg></button><button type="button" id="glyphPrev" class="toolIcon" data-tooltip="Previous Glyph" data-i18n-data-tooltip="Previous Glyph" aria-label="Previous Glyph" data-i18n-aria-label="Previous Glyph" disabled><svg viewBox="0 0 40 40" aria-hidden="true" focusable="false"><path d="M24 9L13 20l11 11" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" fill="none"/></svg></button><span id="glyphCount" aria-live="polite">0 / 0</span><button type="button" id="glyphNext" class="toolIcon" data-tooltip="Next Glyph" data-i18n-data-tooltip="Next Glyph" aria-label="Next Glyph" data-i18n-aria-label="Next Glyph" disabled><svg viewBox="0 0 40 40" aria-hidden="true" focusable="false"><path d="M16 9l11 11-11 11" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" fill="none"/></svg></button><button type="button" id="glyphLast" class="toolIcon" data-tooltip="Last unresolved glyph" data-i18n-data-tooltip="Last unresolved glyph" aria-label="Last unresolved glyph" data-i18n-aria-label="Last unresolved glyph" disabled><svg viewBox="0 0 40 40" aria-hidden="true" focusable="false"><path d="M16 9l11 11-11 11 M5 9l11 11L5 31" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" fill="none"/></svg></button></div></div></div><div id="glyphControls">
+<div class="docGroup"><span class="toolbar-separator" aria-hidden="true"></span><span data-i18n="Glyphs:">Glyphs:</span><button type="button" id="glyphFirst" class="toolIcon" data-tooltip="First unresolved glyph" data-i18n-data-tooltip="First unresolved glyph" aria-label="First unresolved glyph" data-i18n-aria-label="First unresolved glyph" disabled><svg viewBox="0 0 40 40" aria-hidden="true" focusable="false"><path d="M24 9L13 20l11 11 M35 9L24 20l11 11" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" fill="none"/></svg></button><button type="button" id="glyphPrev" class="toolIcon" data-tooltip="Previous Glyph" data-i18n-data-tooltip="Previous Glyph" aria-label="Previous Glyph" data-i18n-aria-label="Previous Glyph" disabled><svg viewBox="0 0 40 40" aria-hidden="true" focusable="false"><path d="M24 9L13 20l11 11" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" fill="none"/></svg></button><span id="glyphCount" aria-live="polite">0 / 0</span><button type="button" id="glyphNext" class="toolIcon" data-tooltip="Next Glyph" data-i18n-data-tooltip="Next Glyph" aria-label="Next Glyph" data-i18n-aria-label="Next Glyph" disabled><svg viewBox="0 0 40 40" aria-hidden="true" focusable="false"><path d="M16 9l11 11-11 11" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" fill="none"/></svg></button><button type="button" id="glyphLast" class="toolIcon" data-tooltip="Last unresolved glyph" data-i18n-data-tooltip="Last unresolved glyph" aria-label="Last unresolved glyph" data-i18n-aria-label="Last unresolved glyph" disabled><svg viewBox="0 0 40 40" aria-hidden="true" focusable="false"><path d="M16 9l11 11-11 11 M5 9l11 11L5 31" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" fill="none"/></svg></button></div></div></div><div id="glyphControls" hidden>
 <input id="search" placeholder="Exact Unicode character" data-i18n-placeholder="Exact Unicode character" aria-label="Search" data-i18n-aria-label="Search">
 <select id="searchMode" aria-label="Search mode" data-i18n-aria-label="Search mode"><option value="exact" data-i18n="Exact character">Exact character</option><option value="general" data-i18n="Name, font, ID, status">Name, font, ID, status</option></select>
 <span class="statusPicker"><select id="filter" aria-label="Filter status" data-i18n-aria-label="Filter status"><option value="" data-i18n="All glyphs">All glyphs</option><option value="Unidentified" data-i18n="Unidentified">Unidentified</option><option value="From document" data-i18n="From Document">From Document</option><option value="Reference outline" data-i18n="Dictionary">Dictionary</option><option value="Tesseract" data-i18n="Tesseract">Tesseract</option><option value="GLM-OCR" data-i18n="GLM-OCR">GLM-OCR</option><option value="Human verified" data-i18n="Manually Verified">Manually Verified</option></select><button id="statusHelp" type="button" title="Explain glyph statuses" data-i18n-title="Explain glyph statuses" aria-label="Explain glyph statuses" data-i18n-aria-label="Explain glyph statuses" aria-haspopup="dialog">?</button></span>
@@ -143,7 +143,7 @@ header:has(#indexNotice:not([hidden]))>:not(#indexNotice){display:none}
 <p class="muted" id="batchHint" hidden></p><p id="batchMessage" role="status"></p><p id="batchRefreshReminder" hidden data-i18n="Don&#x27;t forget to run ./dex refresh after you have finished!">Don't forget to run ./dex refresh after you have finished!</p>
 </div></nav>
 <div id="languageControl"><button type="button" id="languageButton" class="toolIcon" data-tooltip="Language" data-i18n-data-tooltip="Language" aria-label="Language" data-i18n-aria-label="Language" aria-haspopup="menu" aria-expanded="false"><svg viewBox="0 0 40 40" aria-hidden="true" focusable="false"><path d="M3 9h21M13 4v5M8 9c0 9 6 14 15 18M21 9c-1 10-7 15-17 19M22 35l8-20 8 20M25 28h10" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round"/></svg></button><div id="languageMenu" hidden></div></div>
-<span id="indexNotice" role="status" hidden data-i18n="Please wait. Indexing the selected document…">Please wait. Indexing the selected document…</span></header>
+<span id="indexNotice" role="status" hidden data-i18n="Indexing the selected document in the background…">Indexing the selected document in the background…</span></header>
 <!-- The server directory is informational, not an editable filesystem path.
      Only registered revision IDs can be selected; pending selection stays
      separate from the currently reviewed document until confirmation. -->
@@ -157,7 +157,7 @@ header:has(#indexNotice:not([hidden]))>:not(#indexNotice){display:none}
 <tbody id="fileRows"></tbody></table></div>
 <div class="fileActions"><button type="button" id="fileCancel" data-i18n="Cancel">Cancel</button><button type="button" id="fileOK" class="primary" disabled data-i18n="OK">OK</button></div>
 </dialog><div id="toolbarTip" role="tooltip" hidden></div>
-<div id="reviewWorkspace"><nav id="modeZoomBar" aria-label="Review toolbar" data-i18n-aria-label="Review toolbar"><button type="button" id="documentModeButton" class="toolIcon" data-tooltip="Document Review" data-i18n-data-tooltip="Document Review" aria-label="Document Review" data-i18n-aria-label="Document Review" aria-pressed="false"><svg viewBox="0 0 40 40" aria-hidden="true" focusable="false"><path d="M7 3h17l9 9v14M7 3v34h17M24 3v9h9M13 17h12M13 23h6" stroke="currentColor" stroke-width="2" stroke-linejoin="round" fill="none"/><circle cx="27" cy="27" r="8" fill="none" stroke="currentColor" stroke-width="2"/><path d="m33 33 5 5" stroke="currentColor" stroke-width="2.5"/></svg></button><button type="button" id="glyphModeButton" class="toolIcon" data-tooltip="Glyph Review" data-i18n-data-tooltip="Glyph Review" aria-label="Glyph Review" data-i18n-aria-label="Glyph Review" aria-pressed="true"><svg viewBox="0 0 40 40" aria-hidden="true" focusable="false"><text x="16" y="23" font-family="serif" font-size="25" text-anchor="middle" fill="currentColor">A</text><circle cx="25" cy="25" r="9" stroke="currentColor" stroke-width="2" fill="none"/><path d="M31 32L38 39" stroke="currentColor" stroke-width="2.5"/></svg></button><input type="range" min="25" max="241" value="133" id="docZoom" aria-label="Zoom" data-i18n-aria-label="Zoom" title="Zoom" data-i18n-title="Zoom" hidden></nav><div id="reviewContent"><main id="documentMode" hidden>
+<div id="reviewWorkspace"><nav id="modeZoomBar" aria-label="Review toolbar" data-i18n-aria-label="Review toolbar"><button type="button" id="documentModeButton" class="toolIcon" data-tooltip="Document Review" data-i18n-data-tooltip="Document Review" aria-label="Document Review" data-i18n-aria-label="Document Review" aria-pressed="true"><svg viewBox="0 0 40 40" aria-hidden="true" focusable="false"><path d="M7 3h17l9 9v14M7 3v34h17M24 3v9h9M13 17h12M13 23h6" stroke="currentColor" stroke-width="2" stroke-linejoin="round" fill="none"/><circle cx="27" cy="27" r="8" fill="none" stroke="currentColor" stroke-width="2"/><path d="m33 33 5 5" stroke="currentColor" stroke-width="2.5"/></svg></button><button type="button" id="glyphModeButton" class="toolIcon" data-tooltip="Glyph Review" data-i18n-data-tooltip="Glyph Review" aria-label="Glyph Review" data-i18n-aria-label="Glyph Review" aria-pressed="false"><svg viewBox="0 0 40 40" aria-hidden="true" focusable="false"><text x="16" y="23" font-family="serif" font-size="25" text-anchor="middle" fill="currentColor">A</text><circle cx="25" cy="25" r="9" stroke="currentColor" stroke-width="2" fill="none"/><path d="M31 32L38 39" stroke="currentColor" stroke-width="2.5"/></svg></button><input type="range" min="25" max="241" value="133" id="docZoom" aria-label="Zoom" data-i18n-aria-label="Zoom" title="Zoom" data-i18n-title="Zoom"></nav><div id="reviewContent"><main id="documentMode">
 <section class="panel">
 <p id="layoutWarning" role="alert" style="color:#a00;font-weight:bold" hidden></p>
 <p id="docStats" class="muted"></p>
@@ -166,10 +166,10 @@ header:has(#indexNotice:not([hidden]))>:not(#indexNotice){display:none}
 <div id="layoutOptions" hidden><label><input type="checkbox" id="layoutAll"><span data-i18n="All">All</span></label><hr><div id="layoutClasses"></div></div></div>
 <span id="layoutStatus" class="details" role="status"></span>
 <details id="linkDetails"><summary><span data-i18n="Hyperlinks">Hyperlinks</span> <span id="linkCount"></span></summary><div id="documentLinks"></div></details>
-<h2 data-i18n="Document content">Document content</h2><div class="toolbar"><button id="ragPage" data-i18n="Current page">Current page</button><button id="ragCollapse" disabled data-i18n="Collapse all">Collapse all</button><button id="ragFull" data-i18n="Entire JSON">Entire JSON</button><button id="ragExport" data-i18n="Exported RAG JSON">Exported RAG JSON</button><label><input type="checkbox" id="ragRaw"><span data-i18n="Raw JSON">Raw JSON</span></label><button type="button" id="lineUndo" class="toolIcon" data-tooltip="Undo line correction" data-i18n-data-tooltip="Undo line correction" aria-label="Undo line correction" data-i18n-aria-label="Undo line correction" disabled hidden><svg viewBox="0 0 24 24" aria-hidden="true" focusable="false" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 7v6h6"/><path d="M21 17a9 9 0 0 0-9-9 9 9 0 0 0-6 2.3L3 13"/></svg></button></div><p id="lineMessage" class="details" role="status"></p>
+<h2 data-i18n="Document content">Document content</h2><div class="toolbar"><button id="ragPage" data-i18n="Current page">Current page</button><button id="ragCollapse" disabled data-i18n="Collapse all">Collapse all</button><button id="ragFull" disabled data-i18n="Entire JSON">Entire JSON</button><button id="ragExport" disabled data-i18n="Exported RAG JSON">Exported RAG JSON</button><label><input type="checkbox" id="ragRaw"><span data-i18n="Raw JSON">Raw JSON</span></label><button type="button" id="lineUndo" class="toolIcon" data-tooltip="Undo line correction" data-i18n-data-tooltip="Undo line correction" aria-label="Undo line correction" data-i18n-aria-label="Undo line correction" disabled><svg viewBox="0 0 24 24" aria-hidden="true" focusable="false" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 7v6h6"/><path d="M21 17a9 9 0 0 0-9-9 9 9 0 0 0-6 2.3L3 13"/></svg></button></div><p id="lineMessage" class="details" role="status"></p>
 <div id="ragTreeFrame"><div id="ragTree"></div><div id="ragSticky" hidden></div></div><details id="physicalDetails"><summary data-i18n="Physical properties">Physical properties</summary><div id="docEdit"></div><pre id="docInfo"></pre></details></section>
 </main>
-<main id="glyphMode">
+<main id="glyphMode" hidden>
 <section class="panel">
 <h2 data-i18n="Catalogue">Catalogue</h2>
 <div class="catalogue-table"><table>
@@ -350,8 +350,9 @@ function invalidateReviewCache(){
  ++pageCacheGeneration;
  pageCache.clear();pendingPages.clear();
 }
-function cachedPage(doc,page){
- const key=doc+':'+page, entry=pageCache.get(key);
+function pageKey(doc,page,provisional=false){return (provisional?'browse:':'')+doc+':'+page}
+function cachedPage(doc,page,provisional=false){
+ const key=pageKey(doc,page,provisional), entry=pageCache.get(key);
  if(!entry)return null;
  pageCache.delete(key);
  if(Date.now()-entry.time>PAGE_CACHE_TTL_MS)return null;
@@ -366,9 +367,11 @@ function prefetchNeighbour(doc,request){
   const sheet=currentView()?.page;
   const numbers=[...new Set(navigation.views.map(v=>v.page))];
   const index=numbers.indexOf(sheet);
-  for(const number of [numbers[index+1],numbers[index-1]]){
-   if(number===undefined||request!==documentRequest||doc!==$('docSelect').value)return;
-   if(!pageCache.has(doc+':'+number))try{await loadPage(doc,number)}catch{return}
+  const provisional=!!navigation.provisional;
+  for(const number of [numbers[index+1],numbers[index-1],numbers[index+2]]){
+   if(request!==documentRequest||doc!==$('docSelect').value)return;
+   if(number===undefined)continue;
+   if(!cachedPage(doc,number,provisional))try{await loadPage(doc,number,provisional)}catch{return}
   }
  },180);
 }
@@ -379,13 +382,13 @@ function prefetchNeighbour(doc,request){
  * @param page Physical sheet number or page data for this operation.
  * @return Promise resolving to the registered sheet payload.
  */
-function loadPage(doc, page) {
- const value=cachedPage(doc,page);
+function loadPage(doc, page, provisional=false) {
+ const value=cachedPage(doc,page,provisional);
  if(value)return Promise.resolve(value);
- const key=doc+':'+page;
+ const key=pageKey(doc,page,provisional);
  if(!pendingPages.has(key)){
   const generation=pageCacheGeneration;
-  const request=api('page',{doc,page}).then(result=>{
+  const request=api(provisional?'browse-page':'page',{doc,page}).then(result=>{
    if(generation===pageCacheGeneration){
     pageCache.delete(key);
     pageCache.set(key,{value:result,time:Date.now()});
@@ -813,7 +816,7 @@ $('openFile').onclick=()=>openFileDialog();
 $('fileCancel').onclick=()=>$('fileDialog').close();
 $('fileOK').onclick=confirmFile;
 for(const b of document.querySelectorAll('[data-file-sort]'))b.onclick=()=>{fileSort=b.dataset.fileSort;paintFiles()};
-const documentIndexes=new Map();
+const documentIndexes=new Map(),readyIndexes=new Set(),backgroundIndexes=new Set();
 /**
  * @brief Share a pending indexing request instead of starting duplicate work.
  * @details Work within the selected document and review state; semantic changes require an explicit review action.
@@ -823,12 +826,28 @@ const documentIndexes=new Map();
 async function ensureIndex(doc){
  const notice=$('indexNotice');
  if(!documentIndexes.has(doc)){
-  const request=api('select',{doc}).catch(e=>{documentIndexes.delete(doc);throw e});
+  const request=api('select',{doc}).then(result=>{readyIndexes.add(doc);return result})
+    .catch(e=>{documentIndexes.delete(doc);readyIndexes.delete(doc);throw e});
   documentIndexes.set(doc,request);
  }
- notice.hidden=false;
+ if(doc===$('docSelect').value)notice.hidden=readyIndexes.has(doc);
  try{await documentIndexes.get(doc)}
  finally{if(doc===$('docSelect').value)notice.hidden=true}
+}
+// Keep the authoritative catalogue request in flight while page browsing
+// continues independently. Completion upgrades only the active document.
+function startBackgroundIndex(doc){
+ if(doc===$('docSelect').value)$('indexNotice').hidden=readyIndexes.has(doc);
+ if(backgroundIndexes.has(doc))return;
+ backgroundIndexes.add(doc);
+ ensureIndex(doc).then(()=>upgradeDocument(doc)).catch(e=>{
+  if(doc===$('docSelect').value&&!$('documentMode').hidden)msg('docError',e.message,true);
+ }).finally(()=>backgroundIndexes.delete(doc));
+}
+function upgradeDocument(doc){
+ if(doc!==$('docSelect').value||$('documentMode').hidden||documentLoading||
+    !navigation?.provisional||!readyIndexes.has(doc))return;
+ navigateDocument(viewNumber,focusGlyph,true,true,true);
 }
 /**
  * @brief Reload the selected glyph inventory and reset document-specific selection state.
@@ -944,7 +963,7 @@ $('exampleNext').onclick=()=>{exampleStart+=3;showExamples()};
 
 // Document review: the physical JSON scene supplies placement and non-text
 // graphics. Unicode mode uses current dictionary decisions as a live preview.
-let documentData=null, documentRequest=0, navigation=null, viewNumber=1, focusGlyph=null, returnState=null;
+let documentData=null, documentRequest=0, documentLoading=false, navigation=null, viewNumber=1, focusGlyph=null, returnState=null;
 /**
  * @brief Return the current logical page view.
  * @details Work within the selected document and review state; semantic changes require an explicit review action.
@@ -995,6 +1014,7 @@ function documentValue(g){
  * @return No semantic result; updates the applicable UI or rendering state.
  */
 function editOccurrence(g){
+ if(documentData?.provisional){selectOccurrence(g);setUi($('docError'),'Glyph corrections become available after indexing.');return}
  const id=documentData.identities[g.id];
  if(!id){inspectDocument({glyph:g,error:'No dictionary identity for this occurrence'});return}
  selectOccurrence(g);
@@ -1172,20 +1192,45 @@ function treeBranch(prefix,index,count){
  return [prefix+(last?'└─ ':'├─ '),prefix+(last?'   ':'│  ')];
 }
 let ragRequest=0,ragFullData=null,ragFullDoc=null,ragValue=null,ragSheet=null,openAfterEdit=new Set(),lineBusy=false;
-const mathTags=new Set('mi mn mo mtext mspace mrow msub msup msubsup mmultiscripts mprescripts none mover munder munderover mfrac msqrt mroot mtable mtr mtd'.split(' '));
-const mathAttributes=new Set('stretchy largeop movablelimits fence separator mathvariant columnalign rowalign columnlines rowlines rowspan columnspan width minsize'.split(' '));
-/**
- * @brief Build a namespaced MathML element from the semantic node, including approved span attributes.
- * @details Work within the selected document and review state; semantic changes require an explicit review action.
- * @param n Current scene or semantic JSON node.
- * @return MathML DOM element representing the given semantic node.
- */
+const mathNS='http://www.w3.org/1998/Math/MathML';
+const mathTags=new Set('mi mn mo mtext mspace mrow msub msup msubsup mmultiscripts mprescripts none mover munder munderover mfrac msqrt mroot mtable mtr mtd mstyle mphantom mpadded menclose merror mfenced'.split(' '));
+const mathAttributes=new Set('stretchy largeop movablelimits fence separator mathvariant columnalign rowalign columnlines rowlines rowspan columnspan width minsize maxsize display displaystyle scriptlevel mathsize mathcolor mathbackground accent accentunder lspace rspace form linethickness height depth align columnspacing rowspacing frame framespacing equalrows equalcolumns bevelled dir notation open close separators voffset alttext'.split(' '));
+// Legacy saved trees may have no serialized expression. Reconstruct only
+// the presentation elements and non-executable attributes in that case.
 function mathPreview(n){
- const e=document.createElementNS('http://www.w3.org/1998/Math/MathML',mathTags.has(n.type)?n.type:'mrow');
+ const e=document.createElementNS(mathNS,mathTags.has(n.type)?n.type:'mrow');
  if(n.value!=null)e.textContent=String(n.value);
- for(const [k,v] of Object.entries(n.attributes||{}))if(mathAttributes.has(k))e.setAttribute(k,String(v));
+ for(const [k,v] of Object.entries(n.attributes||{}))if(mathAttributes.has(k)&&!/url\s*\(/i.test(String(v)))e.setAttribute(k,String(v));
  for(const c of n.children||[])e.append(mathPreview(c));
  return e;
+}
+// The emitted MathML is the authority, including its root attributes,
+// whitespace and operand order. Never insert arbitrary XML/HTML into the DOM.
+const parsedMath=new WeakMap();
+function mathExpression(n){
+ const previous=parsedMath.get(n);
+ if(previous?.source===n.mathml&&previous?.root)return document.importNode(previous.root,true);
+ if(typeof n.mathml==='string'&&n.mathml.trim()&&!/<!DOCTYPE|<!ENTITY/i.test(n.mathml)){
+  try{
+   const parsed=new DOMParser().parseFromString(n.mathml,'application/xml');
+   const root=parsed.documentElement;
+   function safe(e,top=false){
+    if(e.namespaceURI!==mathNS||!(top?e.localName==='math':mathTags.has(e.localName)))return false;
+    for(const a of e.attributes){
+     if(a.namespaceURI==='http://www.w3.org/2000/xmlns/')continue;
+     if(a.namespaceURI!==null||!mathAttributes.has(a.localName)||/url\s*\(/i.test(a.value))return false;
+    }
+    return [...e.childNodes].every(c=>c.nodeType===3||c.nodeType===4||c.nodeType===8||
+      (c.nodeType===1&&safe(c)));
+   }
+   if(safe(root,true)){
+    parsedMath.set(n,{source:n.mathml,root});return document.importNode(root,true);
+   }
+  }catch(e){}
+ }
+ const math=document.createElementNS(mathNS,'math');
+ for(const c of n.children||[])math.append(mathPreview(c));
+ return math;
 }
 /**
  * @brief Render a logical table's semantic cells and optional fences as a MathML preview.
@@ -1216,7 +1261,13 @@ function previewTruthTable(host,n){
     * @param q Semantic child node.
     * @return No semantic result; updates the applicable UI or rendering state.
     */
-   function cell(q){if(q.type==='mathml_expression'){for(const x of q.children)group.append(mathPreview(x))}
+   function cell(q){if(q.type==='mathml_expression'){
+    const formula=mathExpression(q),embedded=make('mrow');
+    for(const a of formula.attributes||[])if(mathAttributes.has(a.localName)&&a.localName!=='display')embedded.setAttribute(a.localName,a.value);
+    if(formula.getAttribute?.('display')==='block'&&!formula.hasAttribute?.('displaystyle'))embedded.setAttribute('displaystyle','true');
+    for(const x of [...formula.children])embedded.append(x);
+    group.append(embedded);
+   }
     else if(q.value!=null){const m=make('mtext');m.textContent=String(q.value);group.append(m)}
     else for(const x of q.children||[])cell(x)}
    cell(c);td.append(group);tr.append(td);
@@ -1238,9 +1289,7 @@ function previewTruthTable(host,n){
 function previewContent(host,n){
  if(n.type==='table'&&n.table_kind==='truth_table')previewTruthTable(host,n);
  else if(n.type==='mathml_expression'){
-  const math=document.createElementNS('http://www.w3.org/1998/Math/MathML','math');
-  for(const c of n.children||[])math.append(mathPreview(c));
-  host.append(math);
+  host.append(mathExpression(n));
  }else if(n.type==='url'){
   const action=linkAction({kind_name:'uri',destination:{uri:n.href}});
   if(action){
@@ -1339,7 +1388,7 @@ function lineBounds(line){
  * @return No semantic result; updates the applicable UI or rendering state.
  */
 async function lineAction(action,sheet=null,logical=null,line=null,value=null,parent=null){
- if(lineBusy)return false;
+ if(lineBusy||documentData?.provisional)return false;
  lineBusy=true;
  const doc=$('docSelect').value;
  try{
@@ -1447,6 +1496,7 @@ function lineBranch(parent,line,i,sheet,logical){
    input.focus();
   });
   const del=reviewButton('Delete',()=>{if(confirm(t('Delete this line from the RAG output?')))return lineAction('delete',sheet,logical,line,null,parent)});
+  for(const b of [edit,del]){b.dataset.indexRequired='true';b.disabled=!!documentData?.provisional}
   summary.append(edit,del);
  }
  summary.append(preview);element.append(editor);
@@ -1506,12 +1556,21 @@ function renderRag(){
  * @details Work within the selected document and review state; semantic changes require an explicit review action.
  * @return No semantic result; updates the applicable UI or rendering state.
  */
+function updateLineStatus(){
+ $('lineUndo').disabled=!!documentData?.provisional||!documentData?.line_review?.undo;
+ const conflicts=documentData?.line_review?.conflicts||0;
+ setUi($('lineMessage'),conflicts?'{count} unmatched correction(s) retained in database.':'',{count:conflicts});$('lineMessage').classList.toggle('error',!!conflicts);
+}
+function updateDocumentAvailability(){
+ const provisional=!!documentData?.provisional;
+ for(const id of ['ragFull','ragExport'])$(id).disabled=provisional;
+ for(const b of $('ragTree').querySelectorAll('[data-index-required]'))b.disabled=provisional;
+ updateLineStatus();
+}
 function showRagPage(){
  ++ragRequest;
  const sheet=documentData?.layout,pg=sheet?.children.find(c=>c.number===currentView()?.logical);
- $('lineUndo').disabled=!documentData?.line_review?.undo;
- const conflicts=documentData?.line_review?.conflicts||0;
- setUi($('lineMessage'),conflicts?'{count} unmatched correction(s) retained in database.':'',{count:conflicts});$('lineMessage').classList.toggle('error',!!conflicts);
+ updateLineStatus();
  ragValue=pg||null;ragSheet=sheet?.number??null;renderRag();
 }
 $('ragPage').onclick=showRagPage;
@@ -1621,12 +1680,16 @@ function renderDocument(){
 }
 /** Update the viewBox and dimensions without reconstructing the authoritative SVG.
  * Rebuild the hyperlink list only when the logical view actually changes. */
+function zoomScale(position){
+ // Keep the previous min and midpoint; use the upper half for 2.5× more maximum magnification.
+ return position<=133?position*1.25/100:1.6625+(position-133)*(7.53125-1.6625)/108;
+}
 function updateDocumentViewport(links=false){
  if(!documentData||!currentView())return;
  const svg=$('paper').querySelector('svg');if(!svg)return;
  const p=documentData.page;
  const [x,y,X,Y]=currentView().bbox||[0,0,p.width,p.height];
- const zoom=Number($('docZoom').value)*1.25/100;
+ const zoom=zoomScale(Number($('docZoom').value));
  const view=[x,y,X-x,Y-y].join(' ');
  if(svg.getAttribute('viewBox')!==view)svg.setAttribute('viewBox',view);
  svg.setAttribute('width',(X-x)*zoom);
@@ -1640,7 +1703,7 @@ function updateDocumentFocus(){
  svg?.querySelector('#selectedGlyph')?.remove();
  const g=focusGlyph?p.glyphs.find(g=>g.id===focusGlyph):null;
  if(g)selectOccurrence(g);
- else inspectDocument({source:d.source,page:currentView().label,physical_page:p.number,rotation:p.rotation,glyphs:currentView().total,
+ else inspectDocument({source:d.source,page:currentView().label,physical_page:p.number,rotation:p.rotation,glyphs:navigation.provisional?null:currentView().total,
   physical_glyphs:p.glyphs.length,physical_operations:p.operations.length,
   physical_associated:p.glyphs.filter(g=>g.association==='matched').length});
 }
@@ -1669,6 +1732,12 @@ function updateNavigation(){
  const prev=rows.findLast(before),next=rows.find(after);
  navLink('docPrev',p>1?()=>navigateDocument(p-1):null);
  navLink('docNext',p<navigation.views.length?()=>navigateDocument(p+1):null);
+ if(navigation.provisional){
+  for(const id of ['glyphFirst','glyphLast','glyphPrev','glyphNext'])navLink(id,null);
+  $('glyphCount').textContent='—';
+  setUi($('docStats'),'Showing extracted page. Saved glyph corrections and counts will appear after indexing.');
+  return;
+ }
  navLink('glyphFirst',rows.length?()=>jumpGlyph(rows[0]):null);
  navLink('glyphLast',rows.length?()=>jumpGlyph(rows.at(-1)):null);
  navLink('glyphPrev',prev?()=>jumpGlyph(prev):null);
@@ -1687,33 +1756,41 @@ function updateNavigation(){
  * @param keepJson Whether to retain the current JSON selection.
  * @return No semantic result; updates the applicable UI or rendering state.
  */
-async function navigateDocument(number,occurrence=null,refreshNav=false,keepJson=false){
+async function navigateDocument(number,occurrence=null,refreshNav=false,keepJson=false,upgrade=false){
  const stamp=++documentRequest, doc=$('docSelect').value;if(!doc)return;
+ documentLoading=true;
+ const left=$('paper').scrollLeft,top=$('paper').scrollTop;
+ const previousData=documentData,previousView=currentView();
  setUi($('docError'),'Loading page…');$('docPage').disabled=$('docGo').disabled=true;
  for(const id of ['docPrev','docNext','glyphFirst','glyphPrev','glyphNext','glyphLast'])navLink(id,null);
  try{
-  await ensureIndex(doc);
-  if(stamp!==documentRequest||doc!==$('docSelect').value)return;
-  const reload=refreshNav||navigation?.doc!==doc;
+  const ready=readyIndexes.has(doc),reload=refreshNav||navigation?.doc!==doc||Boolean(navigation?.provisional&&ready);
   if(reload){ragFullData=null;ragFullDoc=null;invalidateReviewCache()}
-  const nav=reload?await api('unresolved',{doc}):navigation;
-  if(stamp!==documentRequest)return;
-  const target=nav.views[number-1];
+  const nav=reload?await api(ready?'unresolved':'browse-navigation',{doc}):navigation;
+  if(stamp!==documentRequest||doc!==$('docSelect').value)return;
+  const target=upgrade&&previousView?nav.views.find(v=>v.label===previousView.label)||nav.views[number-1]:nav.views[number-1];
   if(!target)throw Error('Page outside document');
   const sameSheet=!reload&&documentData?.page.number===target.page&&!!$('paper').querySelector('svg');
-  const d=sameSheet?documentData:await loadPage(doc,target.page);
-  if(stamp!==documentRequest)return;
+  const d=sameSheet?documentData:await loadPage(doc,target.page,!!nav.provisional);
+  if(stamp!==documentRequest||doc!==$('docSelect').value)return;
+  if(nav.provisional&&nav.revision!==d.revision)throw Error('Physical JSON or semantic layout changed during access');
+  const preserveJson=keepJson&&(!upgrade||previousData?.page.number===d.page.number&&JSON.stringify(previousData.layout)===JSON.stringify(d.layout))&&!!ragValue;
   documentData=d;navigation={...nav,doc};
-  setUi($('layoutWarning'),nav.layout_warning||'');$('layoutWarning').hidden=!nav.layout_warning;viewNumber=number;focusGlyph=occurrence;
+  setUi($('layoutWarning'),nav.layout_warning||'');$('layoutWarning').hidden=!nav.layout_warning;viewNumber=nav.views.indexOf(target)+1;focusGlyph=occurrence;
   $('docPage').value=target.label;$('docPage').disabled=$('docGo').disabled=false;
   setUi($('docError'),'');
   if(sameSheet){updateDocumentViewport(true);updateDocumentFocus()}
   else renderDocument();
-  updateNavigation();if(!keepJson)showRagPage();
-  $('paper').scrollTop=0;$('paper').scrollLeft=0;
-  if(occurrence){const g=d.page.glyphs.find(g=>g.id===occurrence);if(g)selectOccurrence(g,true)}
+  updateNavigation();if(!preserveJson)showRagPage();updateDocumentAvailability();
+  $('paper').scrollTop=upgrade?top:0;$('paper').scrollLeft=upgrade?left:0;
+  if(occurrence){const g=d.page.glyphs.find(g=>g.id===occurrence);if(g)selectOccurrence(g,!upgrade)}
   prefetchNeighbour(doc,stamp);
+  // No catalogue or whole-document glyph scan is on the first-page path.
+  if(nav.provisional)startBackgroundIndex(doc);
  }catch(e){if(stamp===documentRequest){msg('docError',e.message,true);if(navigation&&documentData){$('docPage').disabled=$('docGo').disabled=false;updateNavigation()}}}
+ finally{
+  if(stamp===documentRequest){documentLoading=false;if(!upgrade)upgradeDocument(doc)}
+ }
 }
 /**
  * @brief Navigate Document Review to the selected glyph occurrence.
@@ -1753,7 +1830,8 @@ async function returnDocument(){
 $('documentModeButton').onclick=returnDocument;
 $('docSelect').onchange=()=>{
  returnState=null;
- ++documentRequest;++ragRequest;invalidateReviewCache();documentData=null;navigation=null;ragValue=null;ragSheet=null;ragFullData=null;ragFullDoc=null;
+ ++documentRequest;++ragRequest;documentLoading=false;invalidateReviewCache();documentData=null;navigation=null;ragValue=null;ragSheet=null;ragFullData=null;ragFullDoc=null;
+ $('ragFull').disabled=$('ragExport').disabled=true;
  for(const id of ['paper','ragTree','docStats','glyphCount','documentLinks','linkCount','docInfo','docEdit']){const e=$(id);delete e.dataset.i18n;textBindings.delete(e);e.replaceChildren()}
  $('docPage').value='';$('docPage').disabled=$('docGo').disabled=true;$('ragSticky').hidden=true;setUi($('docError'),'');$('indexNotice').hidden=true;
  for(const id of ['docPrev','docNext','glyphFirst','glyphPrev','glyphNext','glyphLast'])navLink(id,null);
@@ -1875,7 +1953,8 @@ api('unicode-names',{chars:[...new Set(paletteButtons.flatMap(([,c])=>[...c]))].
  .then(names=>{for(const [b,c] of paletteButtons)b.title=paletteTooltip(c,names)})
  .catch(e=>setUi($('batchMessage'),'Unicode names unavailable: {detail}',{detail:e.message}));
 window.addEventListener('beforeunload',e=>{if(drafts.size){e.preventDefault();e.returnValue=''}});
-initializeLanguage().finally(()=>refresh().catch(e=>msg('batchMessage',e.message,true)));
+mode(false);
+initializeLanguage().finally(()=>{if($('glyphMode').hidden)openDocument();else refresh().catch(e=>msg('batchMessage',e.message,true))});
 </script>
 </body>
 </html>

@@ -247,5 +247,8 @@
   "Dark turquoise": "Turquesa oscuro",
   "Dark green": "Verde oscuro",
   "Dark cobalt": "Cobalto oscuro",
-  "Dark lilac": "Lila oscuro"
+  "Dark lilac": "Lila oscuro",
+  "Indexing the selected document in the background…": "Indexando el documento seleccionado en segundo plano…",
+  "Showing extracted page. Saved glyph corrections and counts will appear after indexing.": "Se muestra la página extraída. Las correcciones y los recuentos de glifos aparecerán tras la indexación.",
+  "Glyph corrections become available after indexing.": "Las correcciones de glifos estarán disponibles tras la indexación."
 }

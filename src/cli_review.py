@@ -43,16 +43,18 @@ def _layout_snapshot(path, source, size, stamp, physical_identity, layout_identi
     return data,sheets
 
 
+def file_identity(file):
+    try:
+        st=file.stat()
+        return (st.st_dev,st.st_ino,st.st_size,st.st_mtime_ns,st.st_ctime_ns)
+    except FileNotFoundError:
+        return None
+
+
 def layout_snapshot(record):
     path=Path(record['path'])
-    def identity(file):
-        try:
-            st=file.stat()
-            return (st.st_dev,st.st_ino,st.st_size,st.st_mtime_ns,st.st_ctime_ns)
-        except FileNotFoundError:
-            return None
     return _layout_snapshot(str(path),record['source'],record['size'],record['stamp'],
-                            identity(path),identity(path.with_name('page-layout.json')))
+                            file_identity(path),file_identity(path.with_name('page-layout.json')))
 
 
 def layout_data(record):
@@ -164,20 +166,15 @@ def layout_sheets(document):
 # @param db Open SQLite connection for the current catalogue operation.
 # @param document Selected document or registered document record.
 # @return Logical page views and glyph navigation data for the selected document.
-def review_navigation(db, document):
-    """One viewport per logical page, without changing physical occurrence IDs."""
-    sheets=layout_sheets(document)
+def logical_views(numbers, sheets, include_owners=False):
+    """Use the same logical page labels for provisional and indexed navigation."""
     views=[]; owners={}; first={}
-    ## @brief Walk the semantic tree to find referenced physical occurrences.
-    # @details Keep reviewer actions tied to the selected document and its current physical revision.
-    # @param node Current semantic or scene node to traverse.
-    # @return Yields the matching records in traversal order; does not return a materialized collection.
     def occurrences(node):
         yield from node.get('objects',[])
         yield from node.get('unassigned_glyphs',[])
         for child in node['children']:
             yield from occurrences(child)
-    for number,_,_ in catalogue.page_index(db,document):
+    for number in numbers:
         sheet=sheets.get(number)
         first[number]=len(views)
         pages=sheet['children'] if sheet else [None]
@@ -192,10 +189,68 @@ def review_navigation(db, document):
                     row=int(box[1]>=(sheet['bbox'][1]+sheet['bbox'][3])/2) if rows==2 else 0
                     slot=row*columns+col
                 label+='-'+chr(ord('a')+slot)
-            if len(pages)>1:
+            if include_owners and len(pages)>1:
                 owners.update(((number,g),len(views)) for g in occurrences(page))
             views.append(dict(page=number,label=label,bbox=box,logical=page['number'] if page else None,
                               total=0,unresolved=0,unique_unknown=0))
+    return views,owners,first
+
+
+LAYOUT_WARNING='Semantic layout missing or outdated. Run ./dex refresh to repair the layout before reviewing logical pages.'
+
+
+@lru_cache(maxsize=8)
+def browse_snapshot(path, identity):
+    """Index only byte boundaries of compact physical sheets, without parsing
+    each page or deriving glyph identities. Legacy layouts use the common
+    full JSON offset reader. Keep no page contents in this cache."""
+    path=Path(path)
+    if file_identity(path)!=identity or identity is None:
+        raise ValueError('Physical JSON changed during access')
+    header,offsets=physical_header(path,offsets_only=True)
+    if header.get('format')!='dex-physical' or not offsets:
+        raise ValueError('No physical pages available')
+    if file_identity(path)!=identity:
+        raise ValueError('Physical JSON changed during access')
+    record=dict(path=str(path),source=header['source'],size=identity[2],stamp=identity[3])
+    return record,tuple(offsets)
+
+
+def browse_navigation(path):
+    identity=file_identity(path)
+    layout_path=path.with_name('page-layout.json')
+    layout_identity=file_identity(layout_path)
+    record,offsets=browse_snapshot(str(path),identity)
+    sheets=layout_sheets(record)
+    views,_,_=logical_views((number for number,_,_ in offsets),sheets)
+    for view in views:
+        view.update(total=None,unresolved=None,unique_unknown=None)
+    if file_identity(path)!=identity or file_identity(layout_path)!=layout_identity:
+        raise ValueError('Physical JSON or semantic layout changed during access')
+    return dict(views=views,occurrences=[],distinct=None,provisional=True,revision=str((identity,layout_identity)),
+                layout_warning=None if sheets else LAYOUT_WARNING)
+
+
+def browse_page(path,number):
+    identity=file_identity(path)
+    layout_path=path.with_name('page-layout.json')
+    layout_identity=file_identity(layout_path)
+    record,offsets=browse_snapshot(str(path),identity)
+    if not 1<=number<=len(offsets):
+        raise ValueError('Page outside document')
+    data,sheets=layout_snapshot(record)
+    page=read_page(record,offsets[number-1])
+    if file_identity(path)!=identity or file_identity(layout_path)!=layout_identity:
+        raise ValueError('Physical JSON or semantic layout changed during access')
+    return dict(source=record['source'],count=len(offsets),page=page,
+                identities={},labels={},layout=sheets.get(number),provisional=True,revision=str((identity,layout_identity)),
+                line_review=dict(undo=False,conflicts=len(data.get('line_review_conflicts',[]))))
+
+
+def review_navigation(db, document):
+    """One viewport per logical page, without changing physical occurrence IDs."""
+    sheets=layout_sheets(document)
+    views,owners,first=logical_views((number for number,_,_ in catalogue.page_index(db,document)),sheets,True)
     unknown=[[] for _ in views]
     # The parser owns the split; use its occurrence memberships, not a second
     # geometry heuristic. Sheet-only records stay reachable on the first view.
@@ -213,7 +268,7 @@ def review_navigation(db, document):
         v['unique_unknown']=len({r['glyph'] for r in rows})
     rows=[r for bucket in unknown for r in bucket]
     return dict(views=views,occurrences=rows,distinct=len({r['glyph'] for r in rows}),
-                layout_warning=None if sheets else 'Semantic layout missing or outdated. Run ./dex refresh to repair the layout before reviewing logical pages.')
+                layout_warning=None if sheets else LAYOUT_WARNING)
 
 
 ## @brief Extract documented productions from Markdown's ANTLR code fences.
@@ -279,6 +334,7 @@ def review(directory, output, config_path=None, document=None):
     catalogue.prepare_reference(catalogue.database_path(directory,create=True))
     db=catalogue.memory_index()
     request_lock=Lock()
+    paths_lock=Lock()
     token=secrets.token_urlsafe(24)
     config_path=Path(config_path or Path(__file__).resolve().parent.parent/'dex.conf')
     config_lock=Lock()
@@ -419,11 +475,12 @@ def review(directory, output, config_path=None, document=None):
                 if not post and url.path in ('/api/documents','/api/file-selector'):
                     # Rediscover newly published runs, preserving the existing
                     # selected-document restriction and serialized index access.
-                    with request_lock:
+                    with paths_lock:
                         paths.update({p.relative_to(root).as_posix():p
                                       for p in catalogue.physical_paths(root,document)
                                       if p.resolve().is_relative_to(root)})
-                        listing=document_listing(root,paths)
+                        allowed=paths.copy()
+                    listing=document_listing(root,allowed)
                     self.reply(listing['documents'] if url.path=='/api/documents' else listing);return
                 if not post and url.path=='/api/i18n':
                     self.reply(translations);return
@@ -432,6 +489,27 @@ def review(directory, output, config_path=None, document=None):
                     if len(chars)>1024:
                         raise ValueError('Too many Unicode characters')
                     self.reply({c:unicode_name(c) for c in chars});return
+                if not post and url.path in ('/api/browse-navigation','/api/browse-page'):
+                    with paths_lock:
+                        path=paths.get(q['doc'])
+                    if path is None or not path.resolve().is_relative_to(root):
+                        raise ValueError('Unknown document in this output')
+                    result=browse_navigation(path) if url.path=='/api/browse-navigation' else browse_page(path,int(q['page']))
+                    self.reply(result);return
+                if post:
+                    if self.headers.get('X-Glyph-Session')!=token:
+                        self.reply({'error':'Invalid session'},403);return
+                    size=int(self.headers.get('Content-Length','0'))
+                    if not 0<size<=2_000_000:
+                        raise ValueError('Invalid request size')
+                    body=json.loads(self.rfile.read(size))
+                # Configuration does not depend on the glyph catalogue. Its
+                # own lock permits read/zoom/style interactions during indexing.
+                preference_handlers={'/api/layout-preferences':preferences,
+                                     '/api/pane-width':pane_width,'/api/language':language}
+                if url.path in preference_handlers:
+                    handler=preference_handlers[url.path]
+                    self.reply(handler(body) if post else handler());return
                 with request_lock, db:
                     ## @brief Resolve and register the document selected by the review client.
                     # @details Keep reviewer actions tied to the selected document and its current
@@ -439,8 +517,9 @@ def review(directory, output, config_path=None, document=None):
                     # @param doc Input document handle or selected registered document identifier.
                     # @return Selected registered document row or a lookup exception.
                     def selected_document(doc):
-                        if doc in paths:
-                            path=paths[doc]
+                        with paths_lock:
+                            path=paths.get(doc)
+                        if path is not None:
                             if not path.resolve().is_relative_to(root):
                                 raise ValueError('Unknown document in this output')
                             row=db.execute('SELECT * FROM glyph_documents WHERE path=?',(str(path),)).fetchone()
@@ -454,17 +533,8 @@ def review(directory, output, config_path=None, document=None):
                         check_document(row)
                         return row
                     if post:
-                        if self.headers.get('X-Glyph-Session')!=token:
-                            self.reply({'error':'Invalid session'},403);return
-                        size=int(self.headers.get('Content-Length','0'))
-                        if not 0<size<=2_000_000:
-                            raise ValueError('Invalid request size')
-                        body=json.loads(self.rfile.read(size))
                         if url.path=='/api/save': result=catalogue.mutate(db,selected_document(body['doc']),body['entries'])
                         elif url.path=='/api/undo': result=catalogue.undo(db,selected_document(body['doc']),body)
-                        elif url.path=='/api/layout-preferences': result=preferences(body)
-                        elif url.path=='/api/pane-width': result=pane_width(body)
-                        elif url.path=='/api/language': result=language(body)
                         elif url.path=='/api/line-review':
                             row=selected_document(body['doc'])
                             db.execute('BEGIN IMMEDIATE')
@@ -474,12 +544,6 @@ def review(directory, output, config_path=None, document=None):
                             result=line_review.save(db,row,data,body)
                             _layout_snapshot.cache_clear()
                         else: raise ValueError('Unknown action')
-                    elif url.path == '/api/layout-preferences':
-                        result=preferences()
-                    elif url.path == '/api/pane-width':
-                        result=pane_width()
-                    elif url.path == '/api/language':
-                        result=language()
                     elif url.path == '/api/select':
                         row=selected_document(q['doc'])
                         result=dict(id=row['id'],source=row['source'])

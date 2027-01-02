@@ -441,8 +441,15 @@ def write_document(path, header, pages, encoder=None):
 # @param offsets Sequence of offsets locating physical page records.
 # @param visit Optional callback invoked for each streamed physical page record.
 # @return Tuple of the computed values in the order established by the implementation.
-def physical_header(path, offsets=None, visit=None):
-    """Read compact writer output page by page, with legacy JSON fallback."""
+def physical_header(path, offsets=None, visit=None, *, offsets_only=False):
+    """Read compact writer output page by page, with legacy JSON fallback.
+
+    Review-only offsets_only skips decoding individual compact sheets; the
+    writer emits them in physical order. read_page subsequently verifies the
+    decoded sheet number. Normal extraction/indexing retains full validation.
+    """
+    if offsets_only and visit is not None:
+        raise ValueError('A visitor requires decoded physical sheets')
     with Path(path).open('rb') as stream:
         first=stream.readline()
         if first.endswith(b',"pages":[\n'):
@@ -457,10 +464,15 @@ def physical_header(path, offsets=None, visit=None):
                         break
                     if not payload:
                         raise ValueError('Incomplete physical JSON')
-                    page=json.loads(payload)
-                    offsets.append((page['number'],start,len(payload)))
-                    if visit is not None:
-                        visit(page)
+                    if offsets_only:
+                        if not payload.startswith(b'{') or not payload.endswith(b'}'):
+                            raise ValueError('Invalid compact physical sheet')
+                        offsets.append((len(offsets)+1,start,len(payload)))
+                    else:
+                        page=json.loads(payload)
+                        offsets.append((page['number'],start,len(payload)))
+                        if visit is not None:
+                            visit(page)
             return header,offsets
     data=read_document(path)
     if visit is not None and offsets is None:
