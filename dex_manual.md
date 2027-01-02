@@ -2916,3 +2916,26 @@ The interactive Chromium test and end-to-end CLI subprocesses additionally
 require a supported browser/network environment and complete local Python
 runtime dependencies. This change does not add a neural model, a dependency,
 a new Reviewer control, or modify grammar productions below `page`.
+
+## Reviewer performance: incremental zoom and revision-aware caching (v0.4.2)
+
+Stage B updates the existing SVG viewport and dimensions on zoom without rebuilding its physical
+scene. Moving among logical pages within the same physical PDF sheet changes the SVG viewBox
+and associated links/inspector without reconstructing the original scene. Switching between
+Original PDF and recognised character representations continues to rebuild the SVG because the
+representation changes. Document navigation retains glyph highlights, physical coordinate
+associations, overlays and all existing reviewer controls.
+
+Stage C retains up to six completed physical-sheet responses in a bounded LRU client cache.
+Entries expire after 30 seconds, and pending requests are deduplicated. Explicit document
+selection and navigation refresh, glyph save/undo and semantic line corrections invalidate both
+completed and in-flight entries. Adjacent physical sheets can be prefetched without blocking
+the current view; prefetching is cancelled logically when the active navigation changes. A
+logical page never owns an independent duplicate physical-sheet cache entry.
+
+The Python Reviewer memoises up to four parsed semantic layouts. Its keys include the physical
+registration, inode, size and modification/change timestamps of both physical.json and
+page-layout.json, so an externally refreshed or replaced layout does not reuse a stale tree.
+Semantic line updates operate on a private deep copy before atomic publication and explicitly
+clear the layout cache. The renderer, grammar, catalogue and revision validation remain the
+only authorities for their respective data. Browser profiling requires local browser access.

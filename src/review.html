@@ -338,8 +338,37 @@ for(const button of document.querySelectorAll('[data-tooltip]')){
  button.addEventListener('focus',()=>toolbarTooltip(button));
  for(const event of ['pointerleave','blur','click'])button.addEventListener(event,()=>$('toolbarTip').hidden=true);
 }
-// Share page requests between all viewers, including simultaneous contexts.
-const pendingPages = new Map();
+// Keep only a bounded number of completed physical sheets. Explicit edits and
+// document refreshes invalidate both completed and in-flight responses.
+const pendingPages = new Map(), pageCache = new Map();
+const PAGE_CACHE_LIMIT = 6, PAGE_CACHE_TTL_MS = 30000;
+let pageCacheGeneration = 0;
+function invalidateReviewCache(){
+ ++pageCacheGeneration;
+ pageCache.clear();pendingPages.clear();
+}
+function cachedPage(doc,page){
+ const key=doc+':'+page, entry=pageCache.get(key);
+ if(!entry)return null;
+ pageCache.delete(key);
+ if(Date.now()-entry.time>PAGE_CACHE_TTL_MS)return null;
+ pageCache.set(key,entry);
+ return entry.value;
+}
+// Fetch the next physical sheet while the user reads this one; never prefetch
+// multiple logical views of the same sheet, and never outlive a document change.
+function prefetchNeighbour(doc,request){
+ setTimeout(async()=>{
+  if(request!==documentRequest||doc!==$('docSelect').value||!navigation)return;
+  const sheet=currentView()?.page;
+  const numbers=[...new Set(navigation.views.map(v=>v.page))];
+  const index=numbers.indexOf(sheet);
+  for(const number of [numbers[index+1],numbers[index-1]]){
+   if(number===undefined||request!==documentRequest||doc!==$('docSelect').value)return;
+   if(!pageCache.has(doc+':'+number))try{await loadPage(doc,number)}catch{return}
+  }
+ },180);
+}
 /**
  * @brief Fetch a physical sheet for the selected document and page number.
  * @details Work within the selected document and review state; semantic changes require an explicit review action.
@@ -348,8 +377,21 @@ const pendingPages = new Map();
  * @return Promise resolving to the registered sheet payload.
  */
 function loadPage(doc, page) {
+ const value=cachedPage(doc,page);
+ if(value)return Promise.resolve(value);
  const key=doc+':'+page;
- if(!pendingPages.has(key))pendingPages.set(key,api('page',{doc,page}).finally(()=>pendingPages.delete(key)));
+ if(!pendingPages.has(key)){
+  const generation=pageCacheGeneration;
+  const request=api('page',{doc,page}).then(result=>{
+   if(generation===pageCacheGeneration){
+    pageCache.delete(key);
+    pageCache.set(key,{value:result,time:Date.now()});
+    while(pageCache.size>PAGE_CACHE_LIMIT)pageCache.delete(pageCache.keys().next().value);
+   }
+   return result;
+  }).finally(()=>{if(pendingPages.get(key)===request)pendingPages.delete(key)});
+  pendingPages.set(key,request);
+ }
  return pendingPages.get(key);
 }
 /**
@@ -1205,6 +1247,7 @@ async function lineAction(action,sheet=null,logical=null,line=null,value=null,pa
  const doc=$('docSelect').value;
  try{
   const result=await api('line-review',{}, {doc,action,sheet,line,value});
+  invalidateReviewCache();
   if(doc!==$('docSelect').value)return true;
   openAfterEdit=new Set(parent?sourceIds(parent):[]);
   ragFullData=null;ragFullDoc=null;
@@ -1476,13 +1519,29 @@ function renderDocument(){
  },$('originalOutlines').checked?null:{value:documentValue,select:editOccurrence,ambiguous});
  renderLayoutBackgrounds(svg,d.layout,layoutPrefs);
  msg('layoutStatus',d.layout?'Page layout available; run refresh after glyph corrections':'No current page layout; run dex page-layout');
- // The original scene and all glyph coordinates stay in physical-sheet space.
- const [x,y,X,Y]=currentView().bbox||[0,0,p.width,p.height],zoom=Number($('docZoom').value)*1.25/100;
- svg.setAttribute('viewBox',[x,y,X-x,Y-y].join(' '));
+ updateDocumentViewport(true);
+ updateDocumentFocus();
+}
+/** Update the viewBox and dimensions without reconstructing the authoritative SVG.
+ * Rebuild the hyperlink list only when the logical view actually changes. */
+function updateDocumentViewport(links=false){
+ if(!documentData||!currentView())return;
+ const svg=$('paper').querySelector('svg');if(!svg)return;
+ const p=documentData.page;
+ const [x,y,X,Y]=currentView().bbox||[0,0,p.width,p.height];
+ const zoom=Number($('docZoom').value)*1.25/100;
+ const view=[x,y,X-x,Y-y].join(' ');
+ if(svg.getAttribute('viewBox')!==view)svg.setAttribute('viewBox',view);
  svg.setAttribute('width',(X-x)*zoom);
  svg.setAttribute('height',(Y-y)*zoom);
- renderLinks(p,[x,y,X,Y]);
- const g=glyphById.get(focusGlyph);
+ if(links)renderLinks(p,[x,y,X,Y]);
+}
+/** Update the highlighted glyph and inspector after a same-sheet viewport change. */
+function updateDocumentFocus(){
+ if(!documentData)return;
+ const d=documentData,p=d.page,svg=$('paper').querySelector('svg');
+ svg?.querySelector('#selectedGlyph')?.remove();
+ const g=focusGlyph?p.glyphs.find(g=>g.id===focusGlyph):null;
  if(g)selectOccurrence(g);
  else inspectDocument({source:d.source,page:currentView().label,physical_page:p.number,rotation:p.rotation,glyphs:currentView().total,
   physical_glyphs:p.glyphs.length,physical_operations:p.operations.length,
@@ -1538,19 +1597,25 @@ async function navigateDocument(number,occurrence=null,refreshNav=false,keepJson
  try{
   await ensureIndex(doc);
   if(stamp!==documentRequest||doc!==$('docSelect').value)return;
-  const reload=refreshNav||navigation?.doc!==doc;if(reload){ragFullData=null;ragFullDoc=null}
+  const reload=refreshNav||navigation?.doc!==doc;
+  if(reload){ragFullData=null;ragFullDoc=null;invalidateReviewCache()}
   const nav=reload?await api('unresolved',{doc}):navigation;
   if(stamp!==documentRequest)return;
   const target=nav.views[number-1];
   if(!target)throw Error('Page outside document');
-  const d=!reload&&documentData?.page.number===target.page?documentData:await loadPage(doc,target.page);
+  const sameSheet=!reload&&documentData?.page.number===target.page&&!!$('paper').querySelector('svg');
+  const d=sameSheet?documentData:await loadPage(doc,target.page);
   if(stamp!==documentRequest)return;
   documentData=d;navigation={...nav,doc};
   setUi($('layoutWarning'),nav.layout_warning||'');$('layoutWarning').hidden=!nav.layout_warning;viewNumber=number;focusGlyph=occurrence;
   $('docPage').value=target.label;$('docPage').disabled=$('docGo').disabled=false;
-  setUi($('docError'),'');renderDocument();updateNavigation();if(!keepJson)showRagPage();
+  setUi($('docError'),'');
+  if(sameSheet){updateDocumentViewport(true);updateDocumentFocus()}
+  else renderDocument();
+  updateNavigation();if(!keepJson)showRagPage();
   $('paper').scrollTop=0;$('paper').scrollLeft=0;
   if(occurrence){const g=d.page.glyphs.find(g=>g.id===occurrence);if(g)selectOccurrence(g,true)}
+  prefetchNeighbour(doc,stamp);
  }catch(e){if(stamp===documentRequest){msg('docError',e.message,true);if(navigation&&documentData){$('docPage').disabled=$('docGo').disabled=false;updateNavigation()}}}
 }
 /**
@@ -1591,7 +1656,7 @@ async function returnDocument(){
 $('documentModeButton').onclick=returnDocument;
 $('docSelect').onchange=()=>{
  returnState=null;
- ++documentRequest;++ragRequest;documentData=null;navigation=null;ragValue=null;ragSheet=null;ragFullData=null;ragFullDoc=null;
+ ++documentRequest;++ragRequest;invalidateReviewCache();documentData=null;navigation=null;ragValue=null;ragSheet=null;ragFullData=null;ragFullDoc=null;
  for(const id of ['paper','ragTree','docStats','glyphCount','documentLinks','linkCount','docInfo','docEdit']){const e=$(id);delete e.dataset.i18n;textBindings.delete(e);e.replaceChildren()}
  $('docPage').value='';$('docPage').disabled=$('docGo').disabled=true;$('ragSticky').hidden=true;setUi($('docError'),'');$('indexNotice').hidden=true;
  for(const id of ['docPrev','docNext','glyphFirst','glyphPrev','glyphNext','glyphLast'])navLink(id,null);
@@ -1609,7 +1674,12 @@ function goPage(){
 }
 $('docGo').onclick=goPage;
 $('docPage').onkeydown=e=>{if(e.key==='Enter'){e.preventDefault();goPage()}};
-$('docZoom').oninput=$('originalOutlines').onchange=renderDocument;
+// Slider frames modify only the existing SVG dimensions and viewport.
+let zoomFrame=0;
+$('docZoom').oninput=()=>{
+ if(!zoomFrame)zoomFrame=requestAnimationFrame(()=>{zoomFrame=0;updateDocumentViewport()});
+};
+$('originalOutlines').onchange=renderDocument;
 // Save only document-local overrides. Refresh updates dependent outputs.
 /**
  * @brief Submit explicit glyph correction entries or a batch undo request.
@@ -1622,6 +1692,7 @@ async function save(entries=null,undo=null){
  if(busy||catalogueDoc!==$('docSelect').value)return;busy=true;$('openFile').disabled=true;actions();
  try{
   const doc=catalogueDoc,result=undo?await api('undo',{},{...undo,doc}):await api('save',{},{entries,doc});
+  invalidateReviewCache();
   if(entries)for(const e of entries){checked.delete(e.id);drafts.delete(e.id)}
   else{checked.clear();drafts.clear()}
   setUi($('batchMessage'),undo?'{count} glyph(s) restored.':'{count} glyph(s) saved.',{count:result.count});$('batchMessage').classList.remove('error');$('batchRefreshReminder').hidden=false;await refresh();

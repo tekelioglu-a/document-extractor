@@ -13,7 +13,9 @@ No old recognition code, OCR, formula parsing or automatic regeneration is used.
 import json
 import re
 from threading import Lock
-from emitter import atomic_json, read_layout as layout_data, layout_digest
+from functools import lru_cache
+from copy import deepcopy
+from emitter import atomic_json, read_layout as read_layout_uncached, layout_digest
 import secrets
 import sqlite3
 import unicodedata
@@ -28,6 +30,33 @@ import line_review
 
 # All dictionary access uses the common catalogue.
 packed = catalogue.packed
+
+
+## @brief Cache immutable-on-read semantic layouts under complete file identities.
+# @details The physical registration stamp and both file inode/change timestamps
+#   prevent reuse across external refreshes, replacements and line edits.
+@lru_cache(maxsize=4)
+def _layout_snapshot(path, source, size, stamp, physical_identity, layout_identity):
+    data=read_layout_uncached(dict(path=path,source=source,size=size,stamp=stamp))
+    sheets={p['number']:p for p in data.get('document',{}).get('children',[])
+            if p.get('type')=='physical_page'}
+    return data,sheets
+
+
+def layout_snapshot(record):
+    path=Path(record['path'])
+    def identity(file):
+        try:
+            st=file.stat()
+            return (st.st_dev,st.st_ino,st.st_size,st.st_mtime_ns,st.st_ctime_ns)
+        except FileNotFoundError:
+            return None
+    return _layout_snapshot(str(path),record['source'],record['size'],record['stamp'],
+                            identity(path),identity(path.with_name('page-layout.json')))
+
+
+def layout_data(record):
+    return layout_snapshot(record)[0]
 
 
 ## @brief Load independent UTF-8 interface catalogues, English first.
@@ -127,7 +156,7 @@ def registered_page(db, document, number):
 # @param document Selected document or registered document record.
 # @return Mapping of the resulting fields.
 def layout_sheets(document):
-    return {p['number']:p for p in layout_data(document).get('document',{}).get('children',[]) if p.get('type')=='physical_page'}
+    return layout_snapshot(document)[1]
 
 
 ## @brief One viewport per logical page, without changing physical occurrence IDs.
@@ -439,10 +468,11 @@ def review(directory, output, config_path=None, document=None):
                         elif url.path=='/api/line-review':
                             row=selected_document(body['doc'])
                             db.execute('BEGIN IMMEDIATE')
-                            data=layout_data(row)
+                            data=deepcopy(layout_data(row))
                             if not data:
                                 raise ValueError('No current page-layout.json; run dex page-layout')
                             result=line_review.save(db,row,data,body)
+                            _layout_snapshot.cache_clear()
                         else: raise ValueError('Unknown action')
                     elif url.path == '/api/layout-preferences':
                         result=preferences()
