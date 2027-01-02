@@ -7,31 +7,65 @@ tables, formulae and captions are not merged just because their boxes touch.
 from geometry import gap, overlap, transform_box
 
 
+## @brief Measure the area of a rectangle.
+# @details Reconcile geometric evidence before semantic ownership is assigned.
+# @param b Second input object, bounding box or scalar for the comparison.
+# @return Nonnegative rectangle area in squared page units.
 def area(b):
     return max(0,b[2]-b[0])*max(0,b[3]-b[1])
 
 
+## @brief Measure the common area of two physical regions.
+# @details Reconcile geometric evidence before semantic ownership is assigned.
+# @param a First input object, bounding box or scalar for the comparison.
+# @param b Second input object, bounding box or scalar for the comparison.
+# @return Intersection area of the two regions.
 def intersection(a,b):
     return overlap(a,b,0)*overlap(a,b,1)
 
 
+## @brief Measure the fraction of one region covered by another.
+# @details Reconcile geometric evidence before semantic ownership is assigned.
+# @param a First input object, bounding box or scalar for the comparison.
+# @param b Second input object, bounding box or scalar for the comparison.
+# @return Fraction of one physical region covered by another.
 def coverage(a,b):
     return intersection(a,b)/max(area(a),1e-9)
 
 
+## @brief Find the bounding envelope of related regions.
+# @details Reconcile geometric evidence before semantic ownership is assigned.
+# @param boxes Rectangles in the displayed coordinates for the geometric operation.
+# @return List of resulting values in the order established by the implementation.
 def envelope(boxes):
     return [min(b[0] for b in boxes),min(b[1] for b in boxes),
             max(b[2] for b in boxes),max(b[3] for b in boxes)]
 
 
+## @brief Test whether an object's centre is inside a region.
+# @details Reconcile geometric evidence before semantic ownership is assigned.
+# @param b Second input object, bounding box or scalar for the comparison.
+# @param region Candidate physical region bounds or record.
+# @return Boolean result of the stated condition.
 def centre_in(b,region):
     return region[0]<=(b[0]+b[2])/2<=region[2] and region[1]<=(b[1]+b[3])/2<=region[3]
 
 
+## @brief Map a detector label to its applicable layout family.
+# @details Reconcile geometric evidence before semantic ownership is assigned.
+# @param label Detector class or effective recognition label.
+# @return Normalized detector layout class.
 def family(label):
     return 'formula' if label in ('inline_formula','display_formula') else 'figure' if label in ('image','chart') else label
 
 
+## @brief Recover a composite whose shorter panel is above the caption gap.
+# @details Reconcile geometric evidence before semantic ownership is assigned.
+# @param proposals Detector layout candidates that remain non-owning until accepted.
+# @param graphics Available drawing paths and image objects.
+# @param page Physical page record containing original objects and displayed geometry.
+# @param params Central recognition parameters shared by physical and grammatical stages.
+# @return Tuple of the computed values in the order established by the implementation.
 def join_captioned_panels(proposals,graphics,page,params):
     """Recover a composite whose shorter panel is above the caption gap.
 
@@ -47,9 +81,18 @@ def join_captioned_panels(proposals,graphics,page,params):
           and max((coverage(q['bbox'],v['bbox']) for v in visuals),default=0)<p['caption_max_internal_overlap']]
     obstacles=[q['bbox'] for q in proposals if q['label'] in
                ('table','text','paragraph_title','doc_title','header','footer','footnote','reference_content')]
+    ## @brief Compare candidate bounds for a contained or subordinate region.
+    # @details Reconcile geometric evidence before semantic ownership is assigned.
+    # @param b Second input object, bounding box or scalar for the comparison.
+    # @param c Other candidate object or rectangle used in the local comparison.
+    # @return Boolean result of the stated condition.
     def under(b,c):
         return (b[3]<=c[1]+p['caption_above_tolerance']*h and
                 overlap(b,c,0)>=p['caption_horizontal_overlap']*(b[2]-b[0]))
+    ## @brief Derive a geometric alignment anchor for the candidate rectangle.
+    # @details Reconcile geometric evidence before semantic ownership is assigned.
+    # @param b Second input object, bounding box or scalar for the comparison.
+    # @return Alignment coordinate derived from the local box geometry.
     def anchor(b):
         found=[c for c in caps if under(b,c['bbox']) and
                c['bbox'][1]-b[3]<=p['caption_max_gap']*h]
@@ -108,6 +151,11 @@ def join_captioned_panels(proposals,graphics,page,params):
     return [q for q in proposals if id(q) not in removed],entities
 
 
+## @brief Reconcile competing layout proposals before emitting physical evidence.
+# @details Reconcile geometric evidence before semantic ownership is assigned.
+# @param page Physical page record containing original objects and displayed geometry.
+# @param params Central recognition parameters shared by physical and grammatical stages.
+# @return Tuple of the computed values in the order established by the implementation.
 def consolidate(page,params):
     raw=page['layout_proposals']
     transform=page['rotation_matrix']
@@ -180,6 +228,10 @@ def consolidate(page,params):
             not any(set(q['native_ids'])<=set(c['native_ids']) for c in composites)]
 
 
+## @brief Join overlapping panels or panels sharing one external V4 caption.
+# @details Reconcile geometric evidence before semantic ownership is assigned.
+# @param ctx Current physical or parser context; restrict all lookups to its inherited scope.
+# @return Candidate figure rectangles for the current physical page.
 def figure_proposals(ctx):
     """Join overlapping panels or panels sharing one external V4 caption."""
     from physical_profiles import layout_boxes, list_flat, profiles_current
@@ -192,6 +244,10 @@ def figure_proposals(ctx):
     w,h=ctx.page['width'],ctx.page['height']
     caps=[c for c in layout_boxes(ctx,'figure_title') if c[2]-c[0]>=p['caption_min_page_width']*w
           and max((coverage(c,b) for b in raw),default=0)<p['caption_max_internal_overlap']]
+    ## @brief Derive a geometric alignment anchor for the candidate rectangle.
+    # @details Reconcile geometric evidence before semantic ownership is assigned.
+    # @param b Second input object, bounding box or scalar for the comparison.
+    # @return Alignment coordinate derived from the local box geometry.
     def anchor(b):
         found=[(max(0,c[1]-b[3]),i) for i,c in enumerate(caps)
                if -p['caption_above_tolerance']*h<=c[1]-b[3]<=p['caption_max_gap']*h and
@@ -215,3 +271,68 @@ def figure_proposals(ctx):
     ctx._figure_proposals=out
     return out
 
+
+
+## @brief Identify bounded figure membership when labels precede native graphics.
+# @details A detector can enclose an entire vector diagram while the first
+#   native stroke begins below its first label. Native vertical intersection
+#   alone then loses that label. Require positive native support, complete
+#   internal label evidence and no competing layout or caption evidence.
+#   Publish original IDs only; the grammatical figure owns them later.
+# @param ctx Current physical context in displayed sheet coordinates.
+# @param boxes Reconciled figure rectangles.
+# @return Non-owning figure candidates, with explicit membership where supported.
+def figure_membership(ctx,boxes):
+    import geometry as geo
+    from physical_profiles import layout_boxes, visible_ink, caption_start, row_runs
+    p=ctx.params['layout_detector']
+    result=[]
+    graphics=[g for g in ctx.available('paths')+ctx.available('images') if visible_ink(g)]
+    reserved=set(ctx.page.get('shared_table_rule_ids',[]))
+    reserved.update(k for q in ctx.page.get('table_profiles',[]) for k in q['rule_ids'])
+    glyphs=ctx.available('glyphs')
+    obstacles=layout_boxes(ctx,'text','paragraph_title','doc_title','header','footer',
+                           'footnote','reference_content','table','display_formula','inline_formula')
+    captions=layout_boxes(ctx,'figure_title')
+    for b in boxes:
+        candidate=dict(bbox=b,evidence='native_or_v4')
+        result.append(candidate)
+        # Competing semantic regions, a shared caption, or adjacent panels
+        # require the existing more general figure/caption negotiation.
+        if any(intersection(b,o)>0 for o in boxes if o is not b):
+            continue
+        if any(intersection(b,o)>0 and max(coverage(b,o),coverage(o,b))>=p['native_graphic_coverage']
+               for o in obstacles+captions):
+            continue
+        if any(-p['caption_above_tolerance']*ctx.page['height']<=c[1]-b[3]<=p['caption_max_gap']*ctx.page['height']
+               and overlap(b,c,0)>=p['caption_horizontal_overlap']*min(b[2]-b[0],c[2]-c[0])
+               for c in captions):
+            continue
+        native=[g for g in graphics if centre_in(g['bbox'],b) and
+                (coverage(g['bbox'],b)>=p['native_graphic_coverage'] or area(g['bbox'])==0)]
+        if len(native)<2 or any(g['kind']!='paths' or g['id'] in reserved for g in native):
+            continue
+        members=[g for g in glyphs if centre_in(g['bbox'],b)]
+        if not members:
+            continue
+        # A detached label is a visible glyph above the entire native ink
+        # band, not a mathematical script or a glyph intersecting a stroke.
+        top=min(g['bbox'][1] for g in native)
+        if not any(visible_ink(g) and g['bbox'][3]<top for g in members):
+            continue
+        # Do not capture text with a competing detector classification, even
+        # if the competing rectangle is much larger than this visual.
+        if any(centre_in(g['bbox'],o) for g in members if visible_ink(g) for o in obstacles+captions):
+            continue
+        # A native caption marker may exist even if V4 missed the caption.
+        # Use the existing lexical predicate on nearby baseline bands; the
+        # existing caption-aware figure path retains responsibility for it.
+        near=[g for g in glyphs if b[3]<=g['bbox'][1]<=b[3]+p['caption_max_gap']*ctx.page['height']]
+        bands=geo.baseline_rows(near,ctx.params['geometry']['baseline_tolerance'])
+        if any(caption_start(ctx,run) and overlap(geo.bounds(run),b,0)>0
+               for r in bands for run in [sorted(r,key=lambda g:g['bbox'][0]),*row_runs(ctx,r)]):
+            continue
+        candidate.update(evidence='detached_figure_labels',
+                         graphic_ids=[g['id'] for g in native],
+                         glyph_ids=[g['id'] for g in members])
+    return result

@@ -11,11 +11,24 @@ from emitter import atomic_json, elapsed, read_layout, layout_digest
 from pdf2json import check_document, read_page
 
 import glyph_catalogue as catalogue
+## @brief Project the existing tree, using physical pages only for link annotations.
+# @details Export already recognized semantics; do not perform a second recognition pass.
+# @param layout Semantic page-layout dictionary associated with the physical revision.
+# @param pages Iterable of physical sheet records.
+# @param render Optional image renderer used during semantic export.
+# @return RAG dictionary preserving semantic document hierarchy and hyperlinks.
 def project_document(layout,pages,render=None):
     """Project the existing tree, using physical pages only for link annotations."""
     source=layout['source']
     root=layout['document']
     sheets=[n for n in root['children'] if n['type']=='physical_page']
+    ## @brief Project a semantic node into the RAG schema, omitting physical internals but retaining
+    #   meaning and links.
+    # @details Export already recognized semantics; do not perform a second recognition pass.
+    # @param n Current tree node or local record under examination.
+    # @param sheet Physical sheet or its semantic node for the current operation.
+    # @param anchors Mapping of physical occurrence anchors to hyperlinks or alignment positions.
+    # @return Projected semantic node with only the RAG fields and recursively projected children.
     def project(n,sheet=None,anchors=None):
         kind=n['type']
         result={k:n[k] for k in ('type','value','key','number','attributes','mathml',
@@ -89,6 +102,10 @@ def project_document(layout,pages,render=None):
     return dict(format='dex-rag',version='0.2',source=source,layout_sha256=digest,document=document)
 
 
+## @brief Resolve the RAG artifact using the original PDF stem inside the selected output revision.
+# @details Export already recognized semantics; do not perform a second recognition pass.
+# @param record Registered document, glyph or dependency record for this operation.
+# @return Path of the RAG JSON associated with the registered output revision.
 def rag_path(record):
     stem=Path(record['source']).stem
     return Path(record['path']).parent/(stem+'.rag')/(stem+'.json')
@@ -96,6 +113,12 @@ def rag_path(record):
 
 class Images:
     """Render independent PNGs from the authoritative physical SVG scene."""
+    ## @brief Initialize one RAG figure-asset directory and a lazy physical scene renderer.
+    # @details Export already recognized semantics; do not perform a second recognition pass.
+    # @param self Current instance and its local state.
+    # @param directory Directory containing the selected project data or catalogue.
+    # @param stem Original source filename without its extension.
+    # @return None; effects are applied to the explicitly provided state or destination.
     def __init__(self,directory,stem):
         self.folder=directory/(stem+'.images')
         self.folder.mkdir()
@@ -103,17 +126,32 @@ class Images:
         self.scene=None
         self.pdf=None
 
+    ## @brief Reset the figure renderer to the current physical page before cropping its scene.
+    # @details Export already recognized semantics; do not perform a second recognition pass.
+    # @param self Current instance and its local state.
+    # @param physical Physical JSON record or document header supplied by the caller.
+    # @return None; effects are applied to the explicitly provided state or destination.
     def sheet(self,physical):
         if self.pdf is not None:
             self.pdf.close()
         self.pdf=None
         self.scene=physical['scene']
 
+    ## @brief Render an individual figure from its authoritative physical scene and return the asset
+    #   reference.
+    # @details Export already recognized semantics; do not perform a second recognition pass.
+    # @param self Current instance and its local state.
+    # @param n Current tree node or local record under examination.
+    # @return Image asset reference relative to the RAG package.
     def __call__(self,n):
         self.figure+=1
         name=f'figure_{self.figure:03}'
         crop=n['scene_crop']
         if self.pdf is None:
+            ## @brief Convert scene tree records back to XML for rendering.
+            # @details Export already recognized semantics; do not perform a second recognition pass.
+            # @param n Current tree node or local record under examination.
+            # @return XML element reconstructed from the source scene record.
             def xml(n):
                 e=ET.Element(n['tag'],n['attributes'])
                 e.text=n.get('text')
@@ -139,11 +177,20 @@ class Images:
         page.get_pixmap(matrix=pdf.Matrix(3,3),clip=clip,alpha=False).save(path)
         return dict(file=self.folder.name+'/'+path.name)
 
+    ## @brief Release the renderer's cached PDF handle.
+    # @details Export already recognized semantics; do not perform a second recognition pass.
+    # @param self Current instance and its local state.
+    # @return None; effects are applied to the explicitly provided state or destination.
     def close(self):
         if self.pdf is not None:
             self.pdf.close()
 
 
+## @brief Export a registered document's reviewed semantic tree and associated image assets.
+# @details Export already recognized semantics; do not perform a second recognition pass.
+# @param db Open SQLite connection for the current catalogue operation.
+# @param record Registered document, glyph or dependency record for this operation.
+# @return Whether the source lacked hyperlink annotations.
 def write_rag(db,record):
     check_document(record)
     layout=read_layout(record)
@@ -154,6 +201,9 @@ def write_rag(db,record):
         layout.get('line_corrections_sha256')!=catalogue.line_digest(corrections)):
         raise ValueError('Layout does not include current corrections; run dex refresh')
     old_links=False
+    ## @brief Yield physical pages lazily so callers need not build a second full document in memory.
+    # @details Export already recognized semantics; do not perform a second recognition pass.
+    # @return Yields the matching records in traversal order; does not return a materialized collection.
     def pages():
         nonlocal old_links
         for offset in catalogue.page_index(db,record):
@@ -184,6 +234,12 @@ def write_rag(db,record):
     return old_links
 
 
+## @brief Export existing registered documents without OCR or PDF access.
+# @details Export already recognized semantics; do not perform a second recognition pass.
+# @param source Input document, source path or source metadata identifier.
+# @param output Output destination for the requested operation.
+# @param glyph_directory Directory containing the shared glyph reference catalogue.
+# @return CLI exit status of the RAG export.
 def rag(source,output,glyph_directory):
     """Export existing registered documents without OCR or PDF access."""
     failures=processed=0

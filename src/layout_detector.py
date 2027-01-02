@@ -17,6 +17,9 @@ from toolchain import V4_FILES
 MODEL_FILES = tuple(V4_FILES)
 
 
+## @brief Resolve the configured layout interpreter and model installation.
+# @details Detector predictions are physical proposals, not final grammatical decisions.
+# @return Tuple of the computed values in the order established by the implementation.
 def installation():
     python=ROOT / '.layout_venv/bin/python'
     legacy=ROOT / '.layout-venv/bin/python'
@@ -30,6 +33,11 @@ def installation():
             Path(os.environ.get('DEX_LAYOUT_MODEL_DIR', model)))
 
 
+## @brief Run the layout detector for the requested PDF pages and return its proposals.
+# @details Detector predictions are physical proposals, not final grammatical decisions.
+# @param path File path or physical path record for the current operation.
+# @param count Number of pages, glyphs or results expected by the caller.
+# @return Per-page layout detector proposals.
 def detect(path, count):
     python, model = installation()
     if not python.is_file() or not all((model/name).is_file() for name in MODEL_FILES):
@@ -51,6 +59,12 @@ def detect(path, count):
     return pages
 
 
+## @brief Run model inference in the isolated layout environment and serialize the proposals.
+# @details Detector predictions are physical proposals, not final grammatical decisions.
+# @param path File path or physical path record for the current operation.
+# @param model_dir Directory containing the layout detector model files.
+# @param output Output destination for the requested operation.
+# @return None; effects are applied to the explicitly provided state or destination.
 def infer(path, model_dir, output):
     # Rendering and inference parameters match the selected benchmark.
     for name in ('OMP_NUM_THREADS', 'MKL_NUM_THREADS', 'OPENBLAS_NUM_THREADS'):

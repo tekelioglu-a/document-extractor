@@ -12,6 +12,11 @@ from geometry import load_parameters
 
 
 
+## @brief Validate the Presentation MathML subset emitted by DEX.
+# @details Validate the recognized structure and physical ownership before publishing the semantic
+#   layout.
+# @param n Current tree node or local record under examination.
+# @return None; effects are applied to the explicitly provided state or destination.
 def validate_mathml_children(n):
     """Validate the Presentation MathML subset emitted by DEX.
 
@@ -19,6 +24,13 @@ def validate_mathml_children(n):
     ownership is separately checked against the physical objects.
     """
     kind=n['type']; children=[c['type'] for c in n['children']]
+    # MathML uses rowspan and columnspan (not HTML's colspan). Reject
+    # malformed spans before publishing, rather than relying on browser repair.
+    for key in ('rowspan','columnspan'):
+        if key in n.get('attributes',{}):
+            value=n['attributes'][key]
+            if kind!='mtd' or not isinstance(value,str) or not re.fullmatch(r'[1-9][0-9]*',value):
+                raise ValueError('Invalid MathML cell span: '+key)
     exact={'mfrac':2,'mroot':2,'msub':2,'msup':2,'msubsup':3,
            'munder':2,'mover':2,'munderover':3,'mathml_expression':1}
     leaves={'mi','mn','mo','mtext','mspace','mprescripts','none'}
@@ -36,6 +48,11 @@ def validate_mathml_children(n):
         raise ValueError('Invalid mathematical expression root: '+children[0])
 
 
+## @brief Check leaf ownership, including explicit unassigned physical objects.
+# @details Validate the recognized structure and physical ownership before publishing the semantic
+#   layout.
+# @param root Root or anchor record within the current scope.
+# @return None; effects are applied to the explicitly provided state or destination.
 def validate(root):
     """Check leaf ownership, including explicit unassigned physical objects."""
     blocks=r'(?:heading|paragraph|table|figure|list|separator)'
@@ -54,6 +71,14 @@ def validate(root):
                      'table':r'(?:table_title )?table_row(?: table_row)*(?: caption)?',
                      'table_row':r'table_cell(?: table_cell)*',
                      'table_title':r'paragraph(?: paragraph)*'}
+    ## @brief Traverse the current tree recursively while preserving traversal order.
+    # @details Validate the recognized structure and physical ownership before publishing the semantic
+    #   layout.
+    # @param n Current tree node or local record under examination.
+    # @param seen Set of already emitted physical IDs; duplicates are rejected.
+    # @param parent Parent element or context used for inherited constraints.
+    # @param in_maths Whether the current validation node is within a MathML expression.
+    # @return None; effects are applied to the explicitly provided state or destination.
     def walk(n,seen,parent=None,in_maths=False):
         in_maths=in_maths or n['type']=='mathml_expression'
         if n['type']=='url' and (parent!='text' or n['children'] or not n.get('objects') or
@@ -107,6 +132,13 @@ def validate(root):
 
 
 
+## @brief Parse exactly one registered physical revision and publish its sidecar.
+# @details Validate the recognized structure and physical ownership before publishing the semantic
+#   layout.
+# @param record Registered document, glyph or dependency record for this operation.
+# @param params Central recognition parameters shared by physical and grammatical stages.
+# @param db Open SQLite connection for the current catalogue operation.
+# @return None; effects are applied to the explicitly provided state or destination.
 def write_layout(record,params,db=None):
     """Parse exactly one registered physical revision and publish its sidecar."""
     from pdf2json import physical_header,read_page,check_document
@@ -120,6 +152,12 @@ def write_layout(record,params,db=None):
         raise ValueError('Document corrections require a document index')
     overrides=catalogue.occurrence_overrides(db,record,changes) if changes else {}
     class Pages:
+        ## @brief Iterate the stored values in their existing order.
+        # @details Validate the recognized structure and physical ownership before publishing the
+        #   semantic layout.
+        # @param self Current instance and its local state.
+        # @return Yields the matching records in traversal order; does not return a materialized
+        #   collection.
         def __iter__(self):
             for offset in offsets:
                 page=read_page(record,offset)
@@ -129,6 +167,11 @@ def write_layout(record,params,db=None):
                 from physical_profiles import prepare_page
                 prepare_page(page,params)
                 yield page
+        ## @brief Report whether the current container contains data.
+        # @details Validate the recognized structure and physical ownership before publishing the
+        #   semantic layout.
+        # @param self Current instance and its local state.
+        # @return Whether the current iterable has physical pages.
         def __bool__(self):
             return bool(offsets)
     physical['pages']=Pages()
@@ -153,6 +196,14 @@ def write_layout(record,params,db=None):
 
 
 
+## @brief Read catalogued physical JSON without re-extraction; write atomically.
+# @details Validate the recognized structure and physical ownership before publishing the semantic
+#   layout.
+# @param source Input document, source path or source metadata identifier.
+# @param output Output destination for the requested operation.
+# @param glyph_directory Directory containing the shared glyph reference catalogue.
+# @param require_v4 Require saved detector evidence instead of silently accepting an absent layout proposal.
+# @return Command exit status for layout generation.
 def page_layout(source,output,glyph_directory,require_v4=False):
     """Read catalogued physical JSON without re-extraction; write atomically."""
     import glyph_catalogue as catalogue

@@ -13,6 +13,12 @@ from table_profiles import table_rules
 from parser_helpers import scoped, display_bounds, page_number_value
 from parser_maths import matrix_parts,neural_math
 from parser_mathml import mathematical_rule
+## @brief Isolated outer text band, separator, evidence, recurrence keys.
+# @details Use physical evidence to assist the document grammar, without absorbing unrelated neighbouring
+#   content.
+# @param ctx Current physical or parser context; restrict all lookups to its inherited scope.
+# @param top Whether to inspect the top margin rather than the bottom margin.
+# @return Tuple of the computed values in the order established by the implementation.
 def margin_observation(ctx,top):
     """Isolated outer text band, separator, evidence, recurrence keys.
 
@@ -81,6 +87,12 @@ def margin_observation(ctx,top):
 
 
 
+## @brief Obtain the candidate header or footer from positive page-margin evidence.
+# @details Use physical evidence to assist the document grammar, without absorbing unrelated neighbouring
+#   content.
+# @param ctx Current physical or parser context; restrict all lookups to its inherited scope.
+# @param top Whether to inspect the top margin rather than the bottom margin.
+# @return Tuple of the computed values in the order established by the implementation.
 def margin_candidate(ctx,top):
     items,rules,strong,keys=margin_observation(ctx,top)
     reserved={k for q in ctx.page.get('table_profiles',[]) if q['rows'] for k in q['glyph_ids']}
@@ -93,6 +105,14 @@ def margin_candidate(ctx,top):
 
 
 
+## @brief Claim a confirmed margin band and invoke its text production.
+# @details Use physical evidence to assist the document grammar, without absorbing unrelated neighbouring
+#   content.
+# @param ctx Current physical or parser context; restrict all lookups to its inherited scope.
+# @param name Name or identifier used for the requested lookup.
+# @param items Physical records in the current inherited scope.
+# @param parse_text Callback for recognizing scoped text.
+# @return Recognized semantic header or footer node.
 def claim_margin(ctx,name,items,parse_text):
     if not items:
         return None
@@ -110,6 +130,12 @@ def claim_margin(ctx,name,items,parse_text):
 
 
 
+## @brief Look ahead for a column-local note section, without ownership.
+# @details Use physical evidence to assist the document grammar, without absorbing unrelated neighbouring
+#   content.
+# @param ctx Current physical or parser context; restrict all lookups to its inherited scope.
+# @param body Body-region recognition context.
+# @return Tuple of the computed values in the order established by the implementation.
 def footnote_candidate(ctx,body):
     """Look ahead for a column-local note section, without ownership."""
     runs=page_runs(ctx,body)
@@ -160,6 +186,14 @@ def footnote_candidate(ctx,body):
 
 
 
+## @brief Validate a physical plan in the leading grammar scope, then own it.
+# @details Use physical evidence to assist the document grammar, without absorbing unrelated neighbouring
+#   content.
+# @param ctx Current physical or parser context; restrict all lookups to its inherited scope.
+# @param rows Ordered physical rows, preserving the caller's grouping and order.
+# @param parse_row Callback for recognizing a semantic table row.
+# @param parse_caption Callback for recognizing the shared caption.
+# @return Semantic table from the verified physical cell plan, or None when no plan fits.
 def profiled_table(ctx,rows,parse_row=None,parse_caption=None):
     """Validate a physical plan in the leading grammar scope, then own it."""
     if parse_row is None:
@@ -209,12 +243,24 @@ def profiled_table(ctx,rows,parse_row=None,parse_caption=None):
                     selected=cap
                     break
         cap_node=table_caption(ctx,following, q['bbox'],selected,parse_caption)
+        from table_profiles import truth_table_evidence
+        grid=[[[ctx.objects[k] for k in c['glyph_ids']] for c in r] for r in q['rows']]
+        truth=truth_table_evidence(grid)
         return node('table',[*out,cap_node],items=[ctx.objects[k] for k in q['rule_ids']],
-                    bbox=q['bbox'],table_profile_id=q['id'])
+                    bbox=q['bbox'],table_profile_id=q['id'],**({'table_kind':'truth_table'} if truth else {}))
     return None
 
 
 
+## @brief Select adjacent table caption evidence; use the shared production.
+# @details Use physical evidence to assist the document grammar, without absorbing unrelated neighbouring
+#   content.
+# @param ctx Current physical or parser context; restrict all lookups to its inherited scope.
+# @param following Next positive physical gap used to evaluate a boundary.
+# @param box Bounding rectangle in the current displayed coordinate system.
+# @param selected Caller-selected object or region in the current scope.
+# @param parse_caption Callback for recognizing the shared caption.
+# @return Recognized shared caption node or no caption.
 def table_caption(ctx,following,box,selected=(),parse_caption=None):
     """Select adjacent table caption evidence; use the shared production."""
     selected=[*selected]
@@ -228,13 +274,28 @@ def table_caption(ctx,following,box,selected=(),parse_caption=None):
 
 
 
+## @brief Suppress nested figure crops, retaining every physical occurrence.
+# @details Use physical evidence to assist the document grammar, without absorbing unrelated neighbouring
+#   content.
+# @param children Ordered child nodes or child elements.
+# @return List of resulting values in the order established by the implementation.
 def coalesce_contained_figures(children):
     """Suppress nested figure crops, retaining every physical occurrence."""
     figures=[f for f in children if f['type']=='figure']
     removed=set()
+    ## @brief Measure the area of a rectangle.
+    # @details Use physical evidence to assist the document grammar, without absorbing unrelated
+    #   neighbouring content.
+    # @param f Figure record whose bounds are measured.
+    # @return Nonnegative rectangle area in squared page units.
     def area(f):
         x,y,X,Y=f['bbox']
         return (X-x)*(Y-y)
+    ## @brief Collect physical ownership IDs from a semantic subtree.
+    # @details Use physical evidence to assist the document grammar, without absorbing unrelated
+    #   neighbouring content.
+    # @param n Current tree node or local record under examination.
+    # @return Physical IDs owned by the semantic subtree.
     def owned(n):
         return n.get('objects',[])+list_flat([owned(c) for c in n['children']])
     for outer in sorted(figures,key=area,reverse=True):
@@ -251,6 +312,17 @@ def coalesce_contained_figures(children):
 
 
 
+## @brief Disjoint side-by-side V4 panels must not become one native band.
+# @details Use physical evidence to assist the document grammar, without absorbing unrelated neighbouring
+#   content.
+# @param ctx Current physical or parser context; restrict all lookups to its inherited scope.
+# @param rows Ordered physical rows, preserving the caller's grouping and order.
+# @param visuals Original scene elements used as displayed physical evidence.
+# @param graphics Available drawing paths and image objects.
+# @param margin Margin extent or tolerance in displayed page units.
+# @param parse_image Callback recognizing the image child of a figure in its inherited scope.
+# @param parse_caption Callback for recognizing the shared caption.
+# @return Leading figure and remaining unrelated recognition evidence.
 def separate_guided_figure(ctx,rows,visuals,graphics,margin,parse_image,parse_caption):
     """Disjoint side-by-side V4 panels must not become one native band."""
     for b in sorted(visuals,key=lambda b:(b[1],b[0])):
@@ -282,6 +354,14 @@ def separate_guided_figure(ctx,rows,visuals,graphics,margin,parse_image,parse_ca
 
 
 
+## @brief Find the continuation lines belonging to a marked list or note item.
+# @details Use physical evidence to assist the document grammar, without absorbing unrelated neighbouring
+#   content.
+# @param ctx Current physical or parser context; restrict all lookups to its inherited scope.
+# @param rows Ordered physical rows, preserving the caller's grouping and order.
+# @param normal Estimated normal line spacing of the surrounding text.
+# @param footnote Whether the marker belongs to the footnote grammar.
+# @return Rows belonging to the current list item or footnote.
 def item_rows(ctx,rows,normal,footnote=False):
     if not rows or not marker_match(ctx,rows[0],footnote):
         raise NoMatch()
@@ -301,6 +381,13 @@ def item_rows(ctx,rows,normal,footnote=False):
 
 
 
+## @brief Own a physically fenced truth table as the document TABLE production.
+# @details Use physical evidence to assist the document grammar, without absorbing unrelated neighbouring
+#   content.
+# @param ctx Current physical or parser context; restrict all lookups to its inherited scope.
+# @param parse_row Callback for recognizing a semantic table row.
+# @param first_row Leading physical row that the candidate must own.
+# @return Semantic truth-table node with delimiter information, or None if not qualified.
 def bracketed_truth_table(ctx,parse_row,first_row=None):
     """Own a physically fenced truth table as the document TABLE production."""
     from table_profiles import truth_table_evidence,array_grid_rules

@@ -20,6 +20,10 @@ AGREEMENT_CONFIDENCE=45
 HIGH_CONFIDENCE=85
 
 
+## @brief Fingerprint a glyph image for stable recognition-attempt identity.
+# @details Retain evidence identities so retries and acceptance decisions are reproducible.
+# @param image Image evidence to inspect or process.
+# @return Tuple of the computed values in the order established by the implementation.
 def signature(image):
     from PIL import Image, ImageOps
     ink=ImageOps.invert(image.convert('L')).point(lambda p: 255 if p>=128 else 0)
@@ -37,6 +41,13 @@ def signature(image):
 
 
 
+## @brief Directly recover a single stencil mask. MuPDF's SVG renderer may paint a masked rectangle
+#   solid; never use that as glyph evidence. Compare orientation with the original rendered ink, without
+#   inventing it.
+# @details Retain evidence identities so retries and acceptance decisions are reproducible.
+# @param preview Glyph preview or image supplied for recognition.
+# @param source_image Rendered source image from which the glyph crop is obtained.
+# @return Isolated raster image derived from the input glyph or scene.
 def bitmap_image(preview,source_image):
     """Directly recover a single stencil mask. MuPDF's SVG renderer may
     paint a masked rectangle solid; never use that as glyph evidence.
@@ -70,6 +81,10 @@ def bitmap_image(preview,source_image):
         if abs(b)+abs(c)>1e-8 or a==0 or d==0:
             return None
         candidates=[ink,ImageOps.flip(ink),ImageOps.mirror(ink),ImageOps.mirror(ImageOps.flip(ink))]
+        ## @brief Assess the image geometry for representative glyph cropping.
+        # @details Retain evidence identities so retries and acceptance decisions are reproducible.
+        # @param im Image object under examination.
+        # @return Distance or ranking score for selecting a representative occurrence.
         def distance(im):
             sig=signature(im)
             if not sig:
@@ -85,6 +100,14 @@ def bitmap_image(preview,source_image):
         return None
 
 
+## @brief Render only the linked SVG definition, using the actual placement. Unsupported/masked SVG
+#   rendering falls back to the original PDF crop.
+# @details Retain evidence identities so retries and acceptance decisions are reproducible.
+# @param preview Glyph preview or image supplied for recognition.
+# @param use Native SVG glyph use record associated with a physical occurrence.
+# @param box Bounding rectangle in the current displayed coordinate system.
+# @param source_image Rendered source image from which the glyph crop is obtained.
+# @return Encoded isolated glyph crop, or no usable crop.
 def isolated_image(preview,use,box,source_image=None):
     """Render only the linked SVG definition, using the actual placement.
     Unsupported/masked SVG rendering falls back to the original PDF crop.
@@ -94,6 +117,10 @@ def isolated_image(preview,use,box,source_image=None):
         return None
     if any(n['tag'].endswith('}mask') for root in preview['definitions'] for n in root.get('children',[])):
         return bitmap_image(preview,source_image) if source_image is not None else None
+    ## @brief Build the renderable representation of a scene element.
+    # @details Retain evidence identities so retries and acceptance decisions are reproducible.
+    # @param n Current tree node or local record under examination.
+    # @return Renderable XML representation of the input scene element.
     def element(n):
         e=ET.Element(n['tag'],n['attributes'])
         e.text=n.get('text')
@@ -125,6 +152,14 @@ def isolated_image(preview,use,box,source_image=None):
     return None
 
 
+## @brief Prioritize useful glyph occurrences so OCR sees representative context.
+# @details Retain evidence identities so retries and acceptance decisions are reproducible.
+# @param catalogue The active glyph catalogue module or records.
+# @param db Open SQLite connection for the current catalogue operation.
+# @param document Selected document or registered document record.
+# @param reader Function or object used to read the physical page data.
+# @param pending Unresolved glyph identities eligible for recognition.
+# @return Representative occurrences ordered for the recognition attempt.
 def rank_occurrences(catalogue,db,document,reader,pending):
     groups=defaultdict(list)
     offsets=catalogue.page_index(db,document)
@@ -169,6 +204,13 @@ def rank_occurrences(catalogue,db,document,reader,pending):
     return groups
 
 
+## @brief Check agreement among recognition evidence before accepting a candidate label.
+# @details Retain evidence identities so retries and acceptance decisions are reproducible.
+# @param evidence Physical or recognition observations used to justify the candidate.
+# @param context Contextual OCR evidence for the same physical target.
+# @param prior Earlier evidence or label considered by the acceptance check.
+# @param math Whether mathematical context is present.
+# @return Accepted label when the supplied evidence agrees, otherwise no accepted result.
 def agreed(evidence,context,prior,math=False):
     v=evidence['value'];confidence=evidence['confidence']
     if not v:
@@ -194,6 +236,17 @@ def agreed(evidence,context,prior,math=False):
     return None
 
 
+## @brief Perform recognition using the currently enabled evidence sources and acceptance conditions.
+# @details Retain evidence identities so retries and acceptance decisions are reproducible.
+# @param catalogue The active glyph catalogue module or records.
+# @param db Open SQLite connection for the current catalogue operation.
+# @param document Selected document or registered document record.
+# @param source Input document, source path or source metadata identifier.
+# @param ocr Configured OCR client for the current recognition run.
+# @param languages Configured OCR language selection.
+# @param tesseract Whether the Tesseract recognizer is enabled, or its supplied client.
+# @param diagnostics Whether detailed recognition diagnostics are enabled.
+# @return Recognition statistics and evidence for the pending glyph identities.
 def recognise(catalogue,db,document,source,ocr,languages,tesseract,diagnostics):
     tess=TesseractOCR(languages) if tesseract else None
     corrected=catalogue.read_corrections(document)['glyphs']
@@ -220,6 +273,10 @@ def recognise(catalogue,db,document,source,ocr,languages,tesseract,diagnostics):
     reasons['no_eligible_ink']+=len(set(pending.values())-groups.keys())
     with ExitStack() as stack:
         original=stack.enter_context(pdf.open(source))
+        ## @brief Load the requested physical page and its occurrence geometry.
+        # @details Retain evidence identities so retries and acceptance decisions are reproducible.
+        # @param offset Byte position or coordinate offset in the current record.
+        # @return Tuple of the computed values in the order established by the implementation.
         @lru_cache(maxsize=3)
         def page_data(offset):
             page=reader.read_page(document,offset)
@@ -227,9 +284,18 @@ def recognise(catalogue,db,document,source,ocr,languages,tesseract,diagnostics):
             svg_ids={n['attributes']['id']:n for n in nodes.values() if n['attributes'].get('id')}
             uses={u['glyph_id_ref']:u for u in page['glyph_uses'] if u.get('glyph_id_ref')}
             return page,nodes,svg_ids,uses
+        ## @brief Prepare the displayed source page for contextual OCR.
+        # @details Retain evidence identities so retries and acceptance decisions are reproducible.
+        # @param number Physical or logical page number as defined by the caller.
+        # @return Rendered or prepared source image for the requested physical page.
         @lru_cache(maxsize=3)
         def display(number):
             return original[number-1].get_displaylist()
+        ## @brief Build or recognize a contextual crop to reduce isolated-character ambiguity.
+        # @details Retain evidence identities so retries and acceptance decisions are reproducible.
+        # @param number Physical or logical page number as defined by the caller.
+        # @param box Bounding rectangle in the current displayed coordinate system.
+        # @return Tuple of the computed values in the order established by the implementation.
         @lru_cache(maxsize=512)
         def context(number,box):
             crop=pdf.Rect(box)&original[number-1].rect
@@ -239,9 +305,19 @@ def recognise(catalogue,db,document,source,ocr,languages,tesseract,diagnostics):
             cp=display(number).get_pixmap(matrix=pdf.Matrix(zoom,zoom),clip=crop,colorspace=pdf.csRGB)
             chars=tess.context(cp.tobytes('png'),cp.width,cp.height)
             return zoom,cp.x,cp.y,chars
+        ## @brief Obtain recognition evidence for a single cropped glyph.
+        # @details Retain evidence identities so retries and acceptance decisions are reproducible.
+        # @param png Encoded PNG crop of the relevant glyph or region.
+        # @return Single-glyph recognition label or evidence if available.
         @lru_cache(maxsize=512)
         def single(png):
             return tess.single_evidence(png)
+        ## @brief Store the validated recognition attempt under its evidence identity.
+        # @details Retain evidence identities so retries and acceptance decisions are reproducible.
+        # @param key Stable field or record identifier.
+        # @param value Input value to inspect, normalize, serialize or store.
+        # @param status Recognition or document revision status.
+        # @return None; effects are applied to the explicitly provided state or destination.
         def save(key,value,status):
             with db:
                 db.execute('UPDATE glyph_document_labels SET char=?,status=? WHERE doc=? AND glyph=? AND char IS NULL',

@@ -1,6 +1,14 @@
 // The same passive SVG reconstruction is used by both review modes. Prefix local definition IDs when several scenes share one page;
 // this prevents a thumbnail from accidentally referring to another glyph.
 const allowed = new Set('svg defs g path use image clipPath mask rect circle ellipse line polyline polygon linearGradient radialGradient stop pattern symbol text tspan'.split(' '));
+/**
+ * @brief Reconstruct the authoritative SVG page scene, preserving physical object associations.
+ * @details Keep rendered objects tied to the original physical IDs and displayed coordinates.
+ * @param n Current scene or semantic JSON node.
+ * @param inspect Callback inspecting scene elements.
+ * @param prefix Inherited tree or SVG identifier prefix.
+ * @return SVG element reconstructed from the scene tree.
+ */
 function buildScene(n, inspect = null, prefix = "") {
     const tag = n.tag.split('}').pop();
     if (!allowed.has(tag)) return document.createElementNS(ns, 'g');
@@ -33,6 +41,15 @@ function buildScene(n, inspect = null, prefix = "") {
 
 // Both review modes build a page from the same authoritative scene.
 let sceneSerial = 0;
+/**
+ * @brief Replace the host contents with the rendered scene and optional recognition overlay.
+ * @details Keep rendered objects tied to the original physical IDs and displayed coordinates.
+ * @param host DOM container in which the result is displayed.
+ * @param page Physical sheet number or page data for this operation.
+ * @param inspect Callback inspecting scene elements.
+ * @param recognition Optional effective glyph recognition information.
+ * @return No semantic result; updates the applicable UI or rendering state.
+ */
 function renderPage(host, page, inspect = null, recognition = null) {
     const prefix='page'+(++sceneSerial)+'-';
     const svg = buildScene(page.scene, inspect, prefix);
@@ -40,6 +57,13 @@ function renderPage(host, page, inspect = null, recognition = null) {
     if (recognition) recognisedScene(svg,page,recognition);
     return svg;
 }
+/**
+ * @brief Create a namespaced SVG node with the supplied attributes.
+ * @details Keep rendered objects tied to the original physical IDs and displayed coordinates.
+ * @param tag DOM element tag name.
+ * @param attrs Element attributes.
+ * @return Created namespaced SVG element.
+ */
 function svgNode(tag, attrs = {}) {
     const e = document.createElementNS(ns, tag);
     for (const [k,v] of Object.entries(attrs)) e.setAttribute(k,v);
@@ -47,6 +71,14 @@ function svgNode(tag, attrs = {}) {
 }
 // Extraction owns original ink measurements. Old or unmeasured glyphs
 // retain native trace geometry in displayed coordinates.
+/**
+ * @brief Obtain displayed glyph bounds in the scene coordinate system.
+ * @details Keep rendered objects tied to the original physical IDs and displayed coordinates.
+ * @param svg Active SVG scene.
+ * @param page Physical sheet number or page data for this operation.
+ * @param glyph Whether to enter Glyph Review, or the physical glyph record where applicable.
+ * @return Physical bounding rectangle in SVG coordinates.
+ */
 function glyphBounds(svg, page, glyph) {
     if (glyph.ink_bbox) return glyph.ink_bbox;
     const [x,y,X,Y]=glyph.bbox,m=new DOMMatrix(page.rotation_matrix);
@@ -54,6 +86,14 @@ function glyphBounds(svg, page, glyph) {
     return [Math.min(...pts.map(p=>p.x)),Math.min(...pts.map(p=>p.y)),
             Math.max(...pts.map(p=>p.x)),Math.max(...pts.map(p=>p.y))];
 }
+/**
+ * @brief Draw a bounding rectangle highlighting an original physical region.
+ * @details Keep rendered objects tied to the original physical IDs and displayed coordinates.
+ * @param svg Active SVG scene.
+ * @param bounds Displayed physical bounding rectangle.
+ * @param colour Highlight stroke colour.
+ * @return No semantic result; updates the applicable UI or rendering state.
+ */
 function markBounds(svg, bounds, colour='#ce2424') {
     const [x,y,X,Y]=bounds;
     const r=svgNode('rect',{x:x-1,y:y-1,width:Math.max(X-x+2,2),height:Math.max(Y-y+2,2),
@@ -64,11 +104,26 @@ function markBounds(svg, bounds, colour='#ce2424') {
 
 // A live decision is an explicit preview of the dictionary; otherwise read
 // the saved Unicode from physical JSON. Never read SVG data-text as identity.
+/**
+ * @brief Determine the effective Unicode label without changing the original glyph geometry.
+ * @details Keep rendered objects tied to the original physical IDs and displayed coordinates.
+ * @param g Physical glyph record.
+ * @param label Displayed label or effective glyph label.
+ * @return Effective glyph label.
+ */
 function effectiveGlyph(g, label) {
     return {char: label ? label.char : g.unicode,
         bold: label?.bold ?? g.label?.bold ?? Boolean(g.flags & 16),
         italic: label?.italic ?? g.label?.italic ?? Boolean(g.flags & 2)};
 }
+/**
+ * @brief Draw a corrected character at the intended physical glyph location.
+ * @details Keep rendered objects tied to the original physical IDs and displayed coordinates.
+ * @param g Physical glyph record.
+ * @param value Input Unicode, semantic value or preference.
+ * @param size Font or rendering scale.
+ * @return No semantic result; updates the applicable UI or rendering state.
+ */
 function unicodeInk(g, value, size=1) {
     const family = g.flags & 8 ? 'monospace' : g.flags & 4 ? 'serif' : 'sans-serif';
     const name=(g.font||'').replace(/^[A-Z]{6}\+/,'').replace(/[^\p{L}\p{N} ._-]/gu,'');
@@ -85,6 +140,15 @@ function unicodeInk(g, value, size=1) {
 // Legacy JSON without measurements falls back to SVG bounds.
 // Type 3 fonts can have arbitrary design units and y-down transforms, so
 // nominal trace size and baseline alone are insufficient for their ink.
+/**
+ * @brief Overlay effective glyph corrections while keeping original scene objects available.
+ * @details Keep rendered objects tied to the original physical IDs and displayed coordinates.
+ * @param svg Active SVG scene.
+ * @param page Physical sheet number or page data for this operation.
+ * @param select Value used for the stated operation.
+ * @param options Callbacks for effective value, selection and ambiguity.
+ * @return No semantic result; updates the applicable UI or rendering state.
+ */
 function recognisedScene(svg,page,{value,select,ambiguous}) {
     const glyphs=new Map(page.glyphs.map(g=>[g.id,g]));
     const nodes=new Map([...svg.querySelectorAll('[data-scene-id]')].map(e=>[e.getAttribute('data-scene-id'),e]));
@@ -157,6 +221,13 @@ const layoutPatterns={
     crosses:['M2 2l5 5 M7 2L2 7']
 };
 let layoutPatternSerial=0;
+/**
+ * @brief Build a reusable SVG fill for the selected layout pattern and colour.
+ * @details Keep rendered objects tied to the original physical IDs and displayed coordinates.
+ * @param defs SVG definitions container for reusable fills.
+ * @param pref Selected overlay preference.
+ * @return SVG fill reference for the requested style.
+ */
 function layoutFill(defs,pref){
     const opacity=(pref.opacity??60)/100;
     // Blend against white, keeping the hierarchy opaque so children replace
@@ -172,12 +243,26 @@ function layoutFill(defs,pref){
     defs.append(tile);
     return 'url(#'+id+')';
 }
+/**
+ * @brief Render a visual example of the overlay preference.
+ * @details Keep rendered objects tied to the original physical IDs and displayed coordinates.
+ * @param pref Selected overlay preference.
+ * @return No semantic result; updates the applicable UI or rendering state.
+ */
 function layoutSwatch(pref){
     const svg=svgNode('svg',{viewBox:'0 0 48 30',width:48,height:30,'aria-hidden':'true'});
     const defs=svgNode('defs');
     svg.append(defs,svgNode('rect',{width:48,height:30,fill:layoutFill(defs,pref)}));
     return svg;
 }
+/**
+ * @brief Draw semantic layout overlays in the current page coordinates.
+ * @details Keep rendered objects tied to the original physical IDs and displayed coordinates.
+ * @param svg Active SVG scene.
+ * @param layout Semantic document layout used for overlay rendering.
+ * @param preferences Map of class-specific layout styles.
+ * @return No semantic result; updates the applicable UI or rendering state.
+ */
 function renderLayoutBackgrounds(svg, layout, preferences) {
     svg.querySelector('[data-layout-backgrounds]')?.remove();
     if (!layout) return;
@@ -185,6 +270,12 @@ function renderLayoutBackgrounds(svg, layout, preferences) {
     layer.style.mixBlendMode='multiply';
     const defs=svgNode('defs'),fills=new Map();
     layer.append(defs);
+    /**
+     * @brief Traverse semantic layout nodes and add only the enabled region overlays.
+     * @details Keep rendered objects tied to the original physical IDs and displayed coordinates.
+     * @param n Current scene or semantic JSON node.
+     * @return No semantic result; updates the applicable UI or rendering state.
+     */
     function visit(n) {
         const pref=preferences[n.type];
         if(pref?.enabled && n.bbox) {

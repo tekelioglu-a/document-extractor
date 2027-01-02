@@ -28,15 +28,29 @@ OS_TOOLS={'python3':('python3','--version'),'pdftops':('poppler-utils','-v'),
 OLLAMA_MODEL='glm-ocr'
 
 
+## @brief Execute a dependency command, preserving the caller's subprocess options.
+# @details Use the interpreter and local installation paths selected by the project.
+# @param args Arguments supplied to the command or callable.
+# @param kwargs Additional keyword options passed to the underlying function.
+# @return Completed subprocess result for the supplied command.
 def run(args,**kwargs):
     return subprocess.run([str(a) for a in args],capture_output=True,text=True,timeout=kwargs.pop('timeout',30),**kwargs)
 
 
+## @brief Execute a required command and propagate failed setup operations.
+# @details Use the interpreter and local installation paths selected by the project.
+# @param args Arguments supplied to the command or callable.
+# @return None; effects are applied to the explicitly provided state or destination.
 def checked(args):
     print('+',shlex.join(map(str,args)),flush=True)
     subprocess.run([str(a) for a in args],check=True)
 
 
+## @brief Verify the downloaded model or package against the expected digest.
+# @details Use the interpreter and local installation paths selected by the project.
+# @param path File path or physical path record for the current operation.
+# @param name Name or identifier used for the requested lookup.
+# @return Boolean result of the stated condition.
 def digest_ok(path,name):
     try:
         with (path/name).open('rb') as f:
@@ -45,6 +59,11 @@ def digest_ok(path,name):
         return False
 
 
+## @brief Inspect installed versions against the required Python package specification.
+# @details Use the interpreter and local installation paths selected by the project.
+# @param python Path of the intended Python interpreter.
+# @param spec Dependency specification to check or install.
+# @return Installed dependency version results for the specified interpreter.
 def python_packages(python,spec):
     if not python.is_file():
         return {n:(False,'environment missing') for n in spec}
@@ -66,11 +85,20 @@ print(json.dumps(result))"""
     return {n:(False,'environment probe failed') for n in spec}
 
 
+## @brief Ensure the intended local Python environment exists.
+# @details Use the interpreter and local installation paths selected by the project.
+# @param path File path or physical path record for the current operation.
+# @return None; effects are applied to the explicitly provided state or destination.
 def ensure_python(path):
     if not path.is_file():
         checked([SYSTEM_PYTHON,'-E','-s','-m','venv',path.parent.parent])
 
 
+## @brief Install the required Python packages in the specified interpreter.
+# @details Use the interpreter and local installation paths selected by the project.
+# @param python Path of the intended Python interpreter.
+# @param spec Dependency specification to check or install.
+# @return None; effects are applied to the explicitly provided state or destination.
 def install_packages(python,spec):
     ensure_python(python)
     missing=python_packages(python,spec)
@@ -79,6 +107,9 @@ def install_packages(python,spec):
         checked([python,'-E','-s','-m','pip','--isolated','install',*packages])
 
 
+## @brief Prepare the isolated layout environment and its required model weights.
+# @details Use the interpreter and local installation paths selected by the project.
+# @return None; effects are applied to the explicitly provided state or destination.
 def setup_layout():
     from layout_detector import installation
     python,_=installation()

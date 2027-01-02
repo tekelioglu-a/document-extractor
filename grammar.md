@@ -138,7 +138,16 @@ decorated_expression
 
 `url_candidate` is a complete lexical candidate recognised in physical preprocessing under RFC 3986 (https://www.rfc-editor.org/rfc/rfc3986). It references original glyphs, with the destination supplied by printed text, DOI resolution or a PDF URI annotation. Its internal physical line breaks are not grammatical line breaks. The parser accepts it only as a whole within its inherited scope.
 
-`mathml_element` is an external nonterminal: its syntax and child cardinalities follow W3C Presentation MathML (https://www.w3.org/TR/MathML3/chapter3.html), and are recognised in `src/parser_mathml.py`. This document does not duplicate the MathML standard. DEX-specific geometric evidence (fractions, radicals, fences, arrays and scripts) is supplied by physical preprocessing and contextual recognisers. Mathematical arrays use the physical table/cell alignment facilities; paired round, square and curly brackets, single absolute-value bars and double norm bars can enclose mathematical arrays. One-sided curly braces group equations or piecewise rows; a vertical vector is a one-column array. Horizontal vectors remain ordinary mathematical expressions. Nested arrays and cell-local scripts, fractions and radicals use the same recursive MathML productions. A truth table is treated as a table with logical content, not a separate syntactic production. Physical candidate cell IDs are evidence, not semantic nodes; the enclosing production verifies scope and owns them transactionally. Explicit empty cells emit empty mtd elements, and separating rules may become rowlines or columnlines.
+`mathml_element` is an external nonterminal: its syntax and child cardinalities follow W3C Presentation MathML (https://www.w3.org/TR/MathML3/chapter3.html), and are recognised in `src/parser_mathml.py`. This document does not duplicate the MathML standard. DEX-specific geometric evidence (fractions, radicals, fences, arrays and scripts) is supplied by physical preprocessing and contextual recognisers. Mathematical arrays use the physical table/cell alignment facilities; paired round, square and curly brackets, single absolute-value bars and double norm bars can enclose mathematical arrays. One-sided curly braces group equations or piecewise rows; a vertical vector is a one-column array. Horizontal vectors remain ordinary mathematical expressions. Nested arrays and cell-local scripts, fractions and radicals use the same recursive MathML productions. A truth table is treated as a table with logical content, not a separate syntactic production. Physical candidate cell IDs are evidence, not semantic nodes; the enclosing production verifies scope and owns them transactionally. Explicit empty cells emit empty mtd elements, and separating rules may become rowlines or columnlines. Repeated compact relations on separate physical baselines may form a one-column equation array even when there is no delimiter or detector proposal. A side annotation spanning aligned rows is stored as a physical anchor and extent; full-height side annotations use a stretchy operator beside a nested data mtable in the same math row; other spans use positive rowspan or columnspan and covered positions emit no additional cells. Physical whitespace emits positive-width mspace and Roman connectives in mathematical cells emit mtext. Ordinary unbracketed truth tables and bracketed truth tables use the same semantic table production.
+
+Within a scoped display-formula candidate, two or more compact complete
+relations on distinct physical baselines may also form a one-column
+mathematical array without aligned relation operators. If a proposed
+multicolumn grid fails the compact-cell check, complete equation rows can
+be recovered from their original baseline membership, provided no explicit
+cell spans would be lost. This is physical recognition evidence, not a new
+grammar production; native discovery still requires aligned relations.
+Cell-local scripts remain attached to their own equation.
 
 MathML recognition is recursive within the current expression scope. A
 decorated expression may use another MathML expression as its base, including
@@ -173,6 +182,15 @@ table_cell
 ## Figures
 
 The `{figure_evidence}` predicate may combine V4 proposals with native graphics. Figure evidence is not decisive when the same content qualifies as a table.
+
+For an isolated, uncaptioned vector figure, physical evidence may also
+identify detached leading labels inside a detector rectangle, above the
+first native stroke. A non-owning candidate records complete glyph and
+graphic membership. The parser accepts it only within the inherited scope,
+at its leading row, with all IDs still available; pending member graphics
+must not be claimed before that row. Table, formula, prose and caption
+evidence veto this specialised candidate. The existing figure/caption
+productions and their ordering are unchanged.
 
 The terminal image owns all recognised graphical content and associated text,
 including panel markers. It is rendered as a single PNG from the original

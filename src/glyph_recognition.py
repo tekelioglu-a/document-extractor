@@ -21,6 +21,11 @@ CREATE TABLE IF NOT EXISTS reference_outline_faces(
 """
 
 
+## @brief Reconstruct exact integer font-unit commands from serialized SVG.
+# @details Recognition is advisory; acceptance and persistent decisions remain with the caller.
+# @param path File path or physical path record for the current operation.
+# @param scale Local font-size or geometric normalization scale.
+# @return Normalized vector outline suitable for dictionary matching.
 def canonical_outline(path,scale=1):
     """Reconstruct exact integer font-unit commands from serialized SVG.
 
@@ -52,10 +57,18 @@ def canonical_outline(path,scale=1):
         return None
 
 
+## @brief Calculate a stable digest for the supplied identity or outline.
+# @details Recognition is advisory; acceptance and persistent decisions remain with the caller.
+# @param outline Native outline command sequence for the glyph.
+# @return Stable digest of the supplied identity value.
 def digest(outline):
     return hashlib.sha256(outline.encode()).hexdigest()
 
 
+## @brief Incremental derived index; original font inventory is preserved.
+# @details Recognition is advisory; acceptance and persistent decisions remain with the caller.
+# @param db Open SQLite connection for the current catalogue operation.
+# @return None; effects are applied to the explicitly provided state or destination.
 def index_reference(db):
     """Incremental derived index; original font inventory is preserved."""
     db.executescript(REFERENCE_INDEX)
@@ -75,11 +88,21 @@ def index_reference(db):
 
 
 class ReferenceMatcher:
+    ## @brief Initialize the recognizer from the supplied catalogue or OCR language configuration.
+    # @details Recognition is advisory; acceptance and persistent decisions remain with the caller.
+    # @param self Current instance and its local state.
+    # @param db Open SQLite connection for the current catalogue operation.
+    # @return None; effects are applied to the explicitly provided state or destination.
     def __init__(self,db):
         self.db=db
         index_reference(db)
         self.units=[r[0] for r in db.execute('SELECT DISTINCT units FROM reference_outline_index')]
 
+    ## @brief Match a normalized vector outline against eligible reference outlines.
+    # @details Recognition is advisory; acceptance and persistent decisions remain with the caller.
+    # @param self Current instance and its local state.
+    # @param path File path or physical path record for the current operation.
+    # @return Reference dictionary label when the vector evidence is sufficient, otherwise no match.
     @lru_cache(maxsize=4096)
     def match_path(self,path):
         matches=set()
@@ -95,6 +118,14 @@ class ReferenceMatcher:
                 return c
         return None
 
+    ## @brief Search the dictionary using font outline identity and units, not raster similarity.
+    # @details Recognition is advisory; acceptance and persistent decisions remain with the caller.
+    # @param self Current instance and its local state.
+    # @param path File path or physical path record for the current operation.
+    # @param units Font outline units per em, used for normalization.
+    # @param fingerprint Optional stable font program identity.
+    # @param gid Native glyph index within the font.
+    # @return Reference outline match result.
     def match_font_outline(self,path,units,fingerprint=None,gid=None):
         outline=canonical_outline(path)
         if outline is None:
@@ -119,6 +150,11 @@ class ReferenceMatcher:
                 return c
         return None
 
+    ## @brief Recover a label from the supplied preview when supported by the recognition path.
+    # @details Recognition is advisory; acceptance and persistent decisions remain with the caller.
+    # @param self Current instance and its local state.
+    # @param preview Glyph preview or image supplied for recognition.
+    # @return Preview-based match result or no match.
     def match_preview(self,preview):
         roots=preview.get('definitions',[])
         if len(roots)!=1:
@@ -129,6 +165,14 @@ class ReferenceMatcher:
         return None
 
 
+## @brief Exact vector matching; embedded font outlines avoid renderer hinting.
+# @details Recognition is advisory; acceptance and persistent decisions remain with the caller.
+# @param catalogue The active glyph catalogue module or records.
+# @param db Open SQLite connection for the current catalogue operation.
+# @param document Selected document or registered document record.
+# @param database Path of the persistent glyph reference database.
+# @param stats Mutable recognition statistics and diagnostic counters.
+# @return Reference match evidence or no accepted match.
 def reference_recognition(catalogue,db,document,database,stats=None):
     """Exact vector matching; embedded font outlines avoid renderer hinting."""
 
@@ -207,6 +251,10 @@ def reference_recognition(catalogue,db,document,database,stats=None):
         return len(values)
 
 
+## @brief Only plausible visible glyph strings; multi-letter answers need corroboration.
+# @details Recognition is advisory; acceptance and persistent decisions remain with the caller.
+# @param value Input value to inspect, normalize, serialize or store.
+# @return Unicode label or unresolved result from OCR output.
 def glyph_text(value):
     """Only plausible visible glyph strings; multi-letter answers need corroboration."""
     if not isinstance(value,str) or not 1<=len(value)<=8:
@@ -222,6 +270,11 @@ def glyph_text(value):
 
 class TesseractOCR:
     """Return raw candidates separately from decisions, with contextual geometry."""
+    ## @brief Initialize the recognizer from the supplied catalogue or OCR language configuration.
+    # @details Recognition is advisory; acceptance and persistent decisions remain with the caller.
+    # @param self Current instance and its local state.
+    # @param languages Configured OCR language selection.
+    # @return None; effects are applied to the explicitly provided state or destination.
     def __init__(self,languages='eng'):
         self.languages=languages
         self.available=False
@@ -237,6 +290,13 @@ class TesseractOCR:
         else:
             self.last_error='tesseract not installed'
 
+    ## @brief Invoke the configured Tesseract OCR command with its intended segmentation mode.
+    # @details Recognition is advisory; acceptance and persistent decisions remain with the caller.
+    # @param self Current instance and its local state.
+    # @param png Encoded PNG crop of the relevant glyph or region.
+    # @param psm Tesseract page segmentation mode.
+    # @param config Configuration record or path for the operation.
+    # @return Output of the configured OCR invocation.
     def call(self,png,psm,config):
         if not self.available:
             return ''
@@ -254,6 +314,11 @@ class TesseractOCR:
         finally:
             self.seconds+=time.monotonic()-start
 
+    ## @brief Collect the single-glyph OCR evidence used by acceptance checks.
+    # @details Recognition is advisory; acceptance and persistent decisions remain with the caller.
+    # @param self Current instance and its local state.
+    # @param png Encoded PNG crop of the relevant glyph or region.
+    # @return Single-glyph OCR evidence used in the acceptance stage.
     def single_evidence(self,png):
         raw=self.call(png,10,'tsv')
         words=[]
@@ -270,10 +335,22 @@ class TesseractOCR:
         return dict(raw=text,value=glyph_text(text),confidence=min((c for _,c in words),default=0),
                     error=self.last_error)
 
+    ## @brief Obtain recognition evidence for a single cropped glyph.
+    # @details Recognition is advisory; acceptance and persistent decisions remain with the caller.
+    # @param self Current instance and its local state.
+    # @param png Encoded PNG crop of the relevant glyph or region.
+    # @return Single-glyph recognition label or evidence if available.
     def single(self,png):
         evidence=self.single_evidence(png)
         return evidence['value'] if evidence['confidence']>=85 else None
 
+    ## @brief Build or recognize a contextual crop to reduce isolated-character ambiguity.
+    # @details Recognition is advisory; acceptance and persistent decisions remain with the caller.
+    # @param self Current instance and its local state.
+    # @param png Encoded PNG crop of the relevant glyph or region.
+    # @param width Width in the coordinate units used by this function.
+    # @param height Height in the coordinate units used by this function.
+    # @return Contextual OCR results for the supplied crop.
     def context(self,png,width,height):
         out=[]
         for line in self.call(png,7,'makebox').splitlines():
@@ -290,6 +367,11 @@ class TesseractOCR:
         return out
 
 
+## @brief Associate an OCR character with a physical glyph region using the observed geometry.
+# @details Recognition is advisory; acceptance and persistent decisions remain with the caller.
+# @param box Bounding rectangle in the current displayed coordinate system.
+# @param characters OCR character observations with their associated geometry.
+# @return Character evidence associated with the target physical glyph.
 def contextual_character(box,characters):
     from layout_entities import coverage,centre_in,envelope
     candidates=[(c,b) for c,b in characters if centre_in(box,b) and coverage(box,b)>=.55 and coverage(b,box)>=.45]

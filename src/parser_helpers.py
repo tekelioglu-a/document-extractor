@@ -10,6 +10,11 @@ from physical_profiles import block_rows
 
 
 
+## @brief Find the first physical line within the current scope.
+# @details Keep non-production utilities separate from the grammar and preserve inherited physical
+#   scopes.
+# @param ctx Current physical or parser context; restrict all lookups to its inherited scope.
+# @return Leading visible physical row of the current scope.
 def first_row(ctx):
     rows=block_rows(ctx,ctx.available('glyphs'))
     if not rows:
@@ -18,24 +23,50 @@ def first_row(ctx):
 
 
 
+## @brief Execute the supplied production with only its permitted physical items visible.
+# @details Keep non-production utilities separate from the grammar and preserve inherited physical
+#   scopes.
+# @param ctx Current physical or parser context; restrict all lookups to its inherited scope.
+# @param items Physical records in the current inherited scope.
+# @param fn Callable to execute using the current context.
+# @return Value returned by the supplied production under the restricted scope.
 def scoped(ctx, items, fn):
     with ctx.scope(items):
         return attempt(ctx,fn)
 
 
 
+## @brief Consume and represent one physical glyph using its effective label.
+# @details Keep non-production utilities separate from the grammar and preserve inherited physical
+#   scopes.
+# @param ctx Current physical or parser context; restrict all lookups to its inherited scope.
+# @param g Physical glyph or object to inspect.
+# @param kind Requested record, object or grammatical node type.
+# @return Semantic node for the consumed physical glyph.
 def glyph_node(ctx,g,kind='glyph'):
     terminal(ctx,g)
     return node(kind,items=[g],value=glyph_value(g))
 
 
 
+## @brief Verify exact occurrence ownership of a completed PAGE production.
+# @details Keep non-production utilities separate from the grammar and preserve inherited physical
+#   scopes.
+# @param ctx Current physical or parser context; restrict all lookups to its inherited scope.
+# @param p Point, parameters or local profile supplied by the caller.
+# @param physical_number Physical sheet number.
+# @return Completed logical page node including unassigned objects.
 def finish_page(ctx,p,physical_number):
     """Verify exact occurrence ownership of a completed PAGE production."""
     p['physical_number']=physical_number
     p['unassigned']=[g['id'] for g in ctx.available()]
     p['physical_object_count']=len(ctx.objects)
     p['unassigned_glyphs']=[g['id'] for g in ctx.available('glyphs')]
+    ## @brief Collect emitted physical IDs for ownership inspection.
+    # @details Keep non-production utilities separate from the grammar and preserve inherited physical
+    #   scopes.
+    # @param n Current tree node or local record under examination.
+    # @return Physical IDs referenced by the semantic subtree.
     def emitted(n):
         return set(n.get('objects',[])).union(*(emitted(c) for c in n['children']))
     if emitted(p)!=ctx.consumed:
@@ -44,6 +75,11 @@ def finish_page(ctx,p,physical_number):
 
 
 
+## @brief Map alternate source metadata keys to canonical semantic fields.
+# @details Keep non-production utilities separate from the grammar and preserve inherited physical
+#   scopes.
+# @param key Stable field or record identifier.
+# @return Canonical grammar metadata field name.
 def metadata_field(key):
     name=key.lower().replace(' ','_')
     return {'authors':'author','institutions':'institution','publishers':'publisher',
@@ -52,17 +88,34 @@ def metadata_field(key):
 
 
 
+## @brief Identify a possible printed page number rather than arbitrary prose.
+# @details Keep non-production utilities separate from the grammar and preserve inherited physical
+#   scopes.
+# @param value Input value to inspect, normalize, serialize or store.
+# @return Recognized page number or None if the value is not a page number.
 def page_number_value(value):
     return bool(re.fullmatch(r'(?:page\s+)?(?:\d+|[ivxlcdm]+)',value,re.I))
 
 
 
+## @brief Calculate the displayed union of the supplied physical objects.
+# @details Keep non-production utilities separate from the grammar and preserve inherited physical
+#   scopes.
+# @param ctx Current physical or parser context; restrict all lookups to its inherited scope.
+# @param items Physical records in the current inherited scope.
+# @return List of resulting values in the order established by the implementation.
 def display_bounds(ctx,items):
     b=geo.bounds(items)
     return [max(0,b[0]),max(0,b[1]),min(ctx.page['width'],b[2]),min(ctx.page['height'],b[3])]
 
 
 
+## @brief Probe a grammatical rule without retaining its speculative ownership.
+# @details Keep non-production utilities separate from the grammar and preserve inherited physical
+#   scopes.
+# @param ctx Current physical or parser context; restrict all lookups to its inherited scope.
+# @param fn Callable to execute using the current context.
+# @return Boolean result of the stated condition.
 def optional_probe(ctx,fn):
     mark=ctx.checkpoint(); boundaries=ctx.boundaries.copy()
     try:
@@ -72,12 +125,23 @@ def optional_probe(ctx,fn):
 
 
 
+## @brief Recognize the next ordinary glyph when no specialised production accepts it.
+# @details Keep non-production utilities separate from the grammar and preserve inherited physical
+#   scopes.
+# @param ctx Current physical or parser context; restrict all lookups to its inherited scope.
+# @return Semantic node for the next ordinary glyph.
 def ordinary_glyph(ctx):
     gs=ctx.available('glyphs')
     return glyph_node(ctx,gs[0] if len(gs)==1 else first_row(ctx)[0])
 
 
 
+## @brief Translate one logical page subtree into its original sheet coordinates.
+# @details Keep non-production utilities separate from the grammar and preserve inherited physical
+#   scopes.
+# @param n Current tree node or local record under examination.
+# @param offset Byte position or coordinate offset in the current record.
+# @return None; effects are applied to the explicitly provided state or destination.
 def translate_page_node(n,offset):
     """Translate one logical page subtree into its original sheet coordinates."""
     if 'bbox' in n:
@@ -88,20 +152,44 @@ def translate_page_node(n,offset):
         translate_page_node(child,offset)
 
 
+## @brief Extract the requested metadata subfield as a sequence.
+# @details Keep non-production utilities separate from the grammar and preserve inherited physical
+#   scopes.
+# @param value Input value to inspect, normalize, serialize or store.
+# @param key Stable field or record identifier.
+# @return Sequence of values for the requested metadata key.
 def metadata_values(value,key):
     items=value.get(key,[])
     return items if isinstance(items,builtins.list) else [items] if items else []
 
 
+## @brief Compare typography evidence for possible figure labels or captions.
+# @details Keep non-production utilities separate from the grammar and preserve inherited physical
+#   scopes.
+# @param a First input object, bounding box or scalar for the comparison.
+# @param q Other local physical object or candidate profile.
+# @param params Central recognition parameters shared by physical and grammatical stages.
+# @return Boolean result of the stated condition.
 def figure_same_style(a,q,params):
     return (row_font(a)==row_font(q) and geo.relative_difference(geo.size(a),geo.size(q))
             <params['paragraph']['minimum_relative_font_size_difference'])
 
 
+## @brief Test whether the supplied bounds fall inside a recognized maths subtree.
+# @details Keep non-production utilities separate from the grammar and preserve inherited physical
+#   scopes.
+# @param n Current tree node or local record under examination.
+# @param b Second input object, bounding box or scalar for the comparison.
+# @return Boolean result of the stated condition.
 def inside_maths(n,b):
     return ('bbox' in n and geo.contains(n['bbox'],b) and
             (n['type']=='mathml_expression' or any(inside_maths(c,b) for c in n['children'])))
 
+## @brief Index committed physical proposals, not URL syntax.
+# @details Keep non-production utilities separate from the grammar and preserve inherited physical
+#   scopes.
+# @param ctx Current physical or parser context; restrict all lookups to its inherited scope.
+# @return Complete physical URI candidates contained in this grammar scope.
 def url_candidates(ctx):
     """Index committed physical proposals, not URL syntax."""
     if not hasattr(ctx,'_url_index'):
@@ -112,6 +200,15 @@ def url_candidates(ctx):
     return ctx._url_index
 
 
+## @brief Emit scoped line content; a complete URL may absorb internal line breaks.
+# @details Keep non-production utilities separate from the grammar and preserve inherited physical
+#   scopes.
+# @param ctx Current physical or parser context; restrict all lookups to its inherited scope.
+# @param rows Ordered physical rows, preserving the caller's grouping and order.
+# @param paths Eligible drawing paths or physical source paths for the operation.
+# @param parse_plain Callback recognizing ordinary text in the local line scope.
+# @param parse_url Callback consuming a complete physical URI candidate.
+# @return Recognized semantic nodes for the physical row.
 def row_content(ctx,rows,paths,parse_plain,parse_url):
     """Emit scoped line content; a complete URL may absorb internal line breaks.
 

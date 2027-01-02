@@ -5,12 +5,24 @@ import json
 from math import hypot
 
 
+## @brief Apply the PDF affine transformation to a point in source coordinates.
+# @details Measurements are in the displayed page coordinate system unless a transformation is explicitly
+#   requested.
+# @param p Point, parameters or local profile supplied by the caller.
+# @param m Six-parameter affine transformation.
+# @return Tuple of the computed values in the order established by the implementation.
 def transform_point(p, m):
     x, y = p
     a, b, c, d, e, f = m
     return a*x+c*y+e, b*x+d*y+f
 
 
+## @brief Transform every rectangle corner before taking bounds, preserving rotated boxes.
+# @details Measurements are in the displayed page coordinate system unless a transformation is explicitly
+#   requested.
+# @param b Second input object, bounding box or scalar for the comparison.
+# @param m Six-parameter affine transformation.
+# @return List of resulting values in the order established by the implementation.
 def transform_box(b, m):
     x, y, X, Y = b
     points = [transform_point(p, m) for p in ((x,y),(X,y),(x,Y),(X,Y))]
@@ -18,6 +30,11 @@ def transform_box(b, m):
             max(p[0] for p in points), max(p[1] for p in points)]
 
 
+## @brief Compute the tight union of available bounding boxes.
+# @details Measurements are in the displayed page coordinate system unless a transformation is explicitly
+#   requested.
+# @param items Physical records in the current inherited scope.
+# @return List of resulting values in the order established by the implementation.
 def bounds(items):
     boxes = [i['bbox'] for i in items if i.get('bbox') is not None]
     if not boxes:
@@ -26,26 +43,63 @@ def bounds(items):
             max(b[2] for b in boxes), max(b[3] for b in boxes)]
 
 
+## @brief Measure intersection length along the selected coordinate axis.
+# @details Measurements are in the displayed page coordinate system unless a transformation is explicitly
+#   requested.
+# @param a First input object, bounding box or scalar for the comparison.
+# @param b Second input object, bounding box or scalar for the comparison.
+# @param axis Coordinate index: zero for horizontal, one for vertical.
+# @return Nonnegative intersection length in page units.
 def overlap(a, b, axis):
     return max(0, min(a[axis+2], b[axis+2])-max(a[axis], b[axis]))
 
 
+## @brief Measure positive separation along the selected axis; overlapping boxes have zero gap.
+# @details Measurements are in the displayed page coordinate system unless a transformation is explicitly
+#   requested.
+# @param a First input object, bounding box or scalar for the comparison.
+# @param b Second input object, bounding box or scalar for the comparison.
+# @param axis Coordinate index: zero for horizontal, one for vertical.
+# @return Nonnegative separation in page units.
 def gap(a, b, axis):
     return max(0, b[axis]-a[axis+2], a[axis]-b[axis+2])
 
 
+## @brief Use the median positive glyph size as a robust local geometric scale.
+# @details Measurements are in the displayed page coordinate system unless a transformation is explicitly
+#   requested.
+# @param items Physical records in the current inherited scope.
+# @return Median positive glyph size; one when no positive size exists.
 def size(items):
     return median([i['size'] for i in items if i.get('size',0)>0] or [1])
 
 
+## @brief Measure the scale-independent difference between two nonnegative magnitudes.
+# @details Measurements are in the displayed page coordinate system unless a transformation is explicitly
+#   requested.
+# @param a First input object, bounding box or scalar for the comparison.
+# @param b Second input object, bounding box or scalar for the comparison.
+# @return Absolute relative difference, or zero when both inputs are zero.
 def relative_difference(a,b):
     return abs(a-b)/max(a,b) if max(a,b)>0 else 0
 
 
+## @brief Read the displayed vertical origin for baseline grouping.
+# @details Measurements are in the displayed page coordinate system unless a transformation is explicitly
+#   requested.
+# @param g Physical glyph or object to inspect.
+# @return Vertical origin coordinate of the displayed glyph.
 def baseline(g):
     return g['origin'][1]
 
 
+## @brief Candidate baseline bands, not committed logical lines.
+# @details Measurements are in the displayed page coordinate system unless a transformation is explicitly
+#   requested.
+# @param glyphs Physical glyph records or reference glyphs to inspect.
+# @param tolerance Maximum allowed difference in the units defined by the function.
+# @param reference Callable that returns the baseline or other alignment reference for each glyph.
+# @return List of resulting values in the order established by the implementation.
 def baseline_rows(glyphs, tolerance, reference=baseline):
     """Candidate baseline bands, not committed logical lines."""
     rows = []
@@ -64,6 +118,12 @@ def baseline_rows(glyphs, tolerance, reference=baseline):
     return [sorted(r,key=lambda g:(g['bbox'][0],g['id'])) for r in rows]
 
 
+## @brief Split an aligned band at unusually wide gaps between glyphs.
+# @details Measurements are in the displayed page coordinate system unless a transformation is explicitly
+#   requested.
+# @param row One row of physical glyphs or the zero-based row index where applicable.
+# @param factor Relative font-size multiplier for the horizontal run-gap threshold.
+# @return Physical runs in horizontal reading order.
 def split_runs(row, factor):
     """Split an aligned band at unusually wide gaps between glyphs."""
     if not row:
@@ -78,11 +138,26 @@ def split_runs(row, factor):
     return out
 
 
+## @brief Compare consecutive positive gaps; zero/overlap is not a reference gap.
+# @details Measurements are in the displayed page coordinate system unless a transformation is explicitly
+#   requested.
+# @param previous Previously accepted sibling semantic nodes, used as context.
+# @param following Next positive physical gap used to evaluate a boundary.
+# @param multiplier Dimensionless relative-gap or size threshold.
+# @return Boolean result of the stated condition.
 def gap_boundary(previous, following, multiplier):
     """Compare consecutive positive gaps; zero/overlap is not a reference gap."""
     return previous is not None and previous>0 and following>=multiplier*previous
 
 
+## @brief Grow in four directions, comparing each new positive gap with the last internal positive gap in
+#   that direction. Caller supplies sibling scope.
+# @details Measurements are in the displayed page coordinate system unless a transformation is explicitly
+#   requested.
+# @param seed Initial physical object from which candidate expansion begins.
+# @param candidates Eligible candidate objects from the caller's inherited physical scope.
+# @param multiplier Dimensionless relative-gap or size threshold.
+# @return Objects connected to the seed by the relative-gap expansion rule.
 def expand(seed, candidates, multiplier):
     """Grow in four directions, comparing each new positive gap with the last
     internal positive gap in that direction. Caller supplies sibling scope."""
@@ -123,6 +198,12 @@ def expand(seed, candidates, multiplier):
     return selected
 
 
+## @brief Empty intervals in the projection of a set of boxes.
+# @details Measurements are in the displayed page coordinate system unless a transformation is explicitly
+#   requested.
+# @param boxes Rectangles in the displayed coordinates for the geometric operation.
+# @param axis Coordinate index: zero for horizontal, one for vertical.
+# @return Candidate empty intervals spanning the requested axis.
 def corridors(boxes, axis):
     """Empty intervals in the projection of a set of boxes."""
     spans=sorted((b[axis],b[axis+2]) for b in boxes)
@@ -136,10 +217,23 @@ def corridors(boxes, axis):
     return out
 
 
+## @brief Test whether an outer rectangle encloses the inner one within an explicit tolerance.
+# @details Measurements are in the displayed page coordinate system unless a transformation is explicitly
+#   requested.
+# @param outer Outer bounds or enclosing candidate.
+# @param inner Inner bounds or candidate to test against the enclosing object.
+# @param tolerance Maximum allowed difference in the units defined by the function.
+# @return True if the inner box lies inside the outer box with the supplied tolerance.
 def contains(outer, inner, tolerance=0):
     return all(outer[a]-tolerance<=inner[a] and inner[a+2]<=outer[a+2]+tolerance for a in (0,1))
 
 
+## @brief Snap, join and reconstruct the smallest closed rectangles.
+# @details Measurements are in the displayed page coordinate system unless a transformation is explicitly
+#   requested.
+# @param segments Candidate physical rule segments for the grid.
+# @param tolerance Maximum allowed difference in the units defined by the function.
+# @return Candidate grid cells bounded by recognized physical rules.
 def ruled_cells(segments, tolerance):
     """Snap, join and reconstruct the smallest closed rectangles.
 
@@ -160,6 +254,14 @@ def ruled_cells(segments, tolerance):
                 else:
                     joined.append([a,b])
             group[key]=joined
+    ## @brief Test whether rule segments meet at an inferred grid intersection.
+    # @details Measurements are in the displayed page coordinate system unless a transformation is
+    #   explicitly requested.
+    # @param axis Coordinate index: zero for horizontal, one for vertical.
+    # @param pos Coordinate of the candidate rule intersection.
+    # @param a First input object, bounding box or scalar for the comparison.
+    # @param b Second input object, bounding box or scalar for the comparison.
+    # @return Boolean indicating whether the proposed segments meet.
     def connects(axis,pos,a,b):
         return any(x-tolerance<=a<=b<=y+tolerance for x,y in edges[axis][pos])
     # Enumerate actual joints first, not the Cartesian product of all
@@ -183,6 +285,16 @@ def ruled_cells(segments, tolerance):
     return cells
 
 
+## @brief Grow a graphic envelope inside the caller's scope, not through prose. Inspired by PDFFigures
+#   2.0's obstacle-bounded region proposals.
+# @details Measurements are in the displayed page coordinate system unless a transformation is explicitly
+#   requested.
+# @param seed Initial physical object from which candidate expansion begins.
+# @param graphics Available drawing paths and image objects.
+# @param obstacles Physical objects that must not be swallowed by the candidate.
+# @param distance Maximum permitted distance from the candidate geometry.
+# @param multiplier Dimensionless relative-gap or size threshold.
+# @return Geometry proposal for the current candidate region.
 def region_proposal(seed, graphics, obstacles, distance, multiplier):
     """Grow a graphic envelope inside the caller's scope, not through prose.
     Inspired by PDFFigures 2.0's obstacle-bounded region proposals.
@@ -194,6 +306,11 @@ def region_proposal(seed, graphics, obstacles, distance, multiplier):
     return expand(seed,candidates,multiplier)
 
 
+## @brief Displayed ink bounds from uniquely associated glyph uses.
+# @details Measurements are in the displayed page coordinate system unless a transformation is explicitly
+#   requested.
+# @param page Physical page record containing original objects and displayed geometry.
+# @return None; effects are applied to the explicitly provided state or destination.
 def measure_glyphs(page):
     """Displayed ink bounds from uniquely associated glyph uses.
 
@@ -212,15 +329,36 @@ def measure_glyphs(page):
 
     if not page.get('scene') or not page.get('glyph_uses'):
         return
+    ## @brief Traverse the current tree recursively while preserving traversal order.
+    # @details Measurements are in the displayed page coordinate system unless a transformation is
+    #   explicitly requested.
+    # @param n Current tree node or local record under examination.
+    # @return Yields the matching records in traversal order; does not return a materialized collection.
     def walk(n):
         yield n
         for child in n.get('children',()):
             yield from walk(child)
     nodes={n['id']:n for n in walk(page['scene'])}
+    ## @brief Extract the local element name from the parsed XML.
+    # @details Measurements are in the displayed page coordinate system unless a transformation is
+    #   explicitly requested.
+    # @param n Current tree node or local record under examination.
+    # @return Local XML tag name.
     def tag(n):
         return n['tag'].rsplit('}',1)[-1]
+    ## @brief Obtain the measured SVG geometry for the current scene element.
+    # @details Measurements are in the displayed page coordinate system unless a transformation is
+    #   explicitly requested.
+    # @param n Current tree node or local record under examination.
+    # @return Measured element bounds or no usable geometry.
     def measured(n):
         boxes=[]
+        ## @brief Visit an SVG scene element and propagate inherited coordinate transforms.
+        # @details Measurements are in the displayed page coordinate system unless a transformation is
+        #   explicitly requested.
+        # @param n Current tree node or local record under examination.
+        # @param parent Parent element or context used for inherited constraints.
+        # @return None; effects are applied to the explicitly provided state or destination.
         def visit(n,parent):
             kind=tag(n)
             if kind in ('defs','mask','clipPath','pattern'):
@@ -283,6 +421,13 @@ def measure_glyphs(page):
             g['layout_size']=scale
 
 
+## @brief Measure a single axis-aligned scanned sheet's two ink envelopes.
+# @details Measurements are in the displayed page coordinate system unless a transformation is explicitly
+#   requested.
+# @param page Physical page record containing original objects and displayed geometry.
+# @param image Image evidence to inspect or process.
+# @param white_fraction Required fraction of a candidate gap that is blank.
+# @return Evidence of the two raster halves of a spread, or no match.
 def raster_halves(page,image,white_fraction):
     """Measure a single axis-aligned scanned sheet's two ink envelopes.
 
@@ -293,6 +438,11 @@ def raster_halves(page,image,white_fraction):
     from io import BytesIO
     from PIL import Image
 
+    ## @brief Collect image elements from the scene rather than treating all glyphs as graphics.
+    # @details Measurements are in the displayed page coordinate system unless a transformation is
+    #   explicitly requested.
+    # @param n Current tree node or local record under examination.
+    # @return Yields the matching records in traversal order; does not return a materialized collection.
     def images(n):
         if n['tag'].rsplit('}',1)[-1]=='image':
             yield n['attributes']
@@ -330,6 +480,11 @@ def raster_halves(page,image,white_fraction):
     return boxes
 
 
+## @brief Read the central recognition parameters and prepare derived lookup indexes.
+# @details Measurements are in the displayed page coordinate system unless a transformation is explicitly
+#   requested.
+# @param path File path or physical path record for the current operation.
+# @return Dictionary of parameters and derived lookup indexes.
 def load_parameters(path=Path(__file__).resolve().with_name('params.json')):
     p=json.loads(Path(path).read_text(encoding='utf-8'))
     for section in ('paragraph','scripts','table','grouping','geometry','layout_detector'):
@@ -355,6 +510,13 @@ def load_parameters(path=Path(__file__).resolve().with_name('params.json')):
 
 
 
+## @brief Read the precomputed displayed geometry; legacy records keep their native fallback.
+# @details Measurements are in the displayed page coordinate system unless a transformation is explicitly
+#   requested.
+# @param original Original source record prior to the displayed-coordinate transformation.
+# @param kind Requested record, object or grammatical node type.
+# @param m Six-parameter affine transformation.
+# @return Displayed physical object with stable ID, or None if unusable.
 def layout_object(original,kind,m):
     """Read the precomputed displayed geometry; legacy records keep their native fallback."""
     g=dict(original,kind=kind)
@@ -371,6 +533,12 @@ def layout_object(original,kind,m):
     return g
 
 
+## @brief Normalise physical measurements once, after the effective glyph labels are known.
+# @details Measurements are in the displayed page coordinate system unless a transformation is explicitly
+#   requested.
+# @param page Physical page record containing original objects and displayed geometry.
+# @param params Central recognition parameters shared by physical and grammatical stages.
+# @return None; effects are applied to the explicitly provided state or destination.
 def prepare_glyph_layout(page,params):
     """Normalise physical measurements once, after the effective glyph labels are known."""
     import unicodedata
@@ -417,11 +585,23 @@ def prepare_glyph_layout(page,params):
                 g['redundant_advance_of']=ids
 
 
+## @brief Read the prepared script anchor without repairing glyph geometry.
+# @details Measurements are in the displayed page coordinate system unless a transformation is explicitly
+#   requested.
+# @param ctx Current physical or parser context; restrict all lookups to its inherited scope.
+# @param g Physical glyph or object to inspect.
+# @return Effective baseline for script recognition.
 def script_baseline(ctx,g):
     """Read the prepared script anchor without repairing glyph geometry."""
     return g.get('layout_baseline',baseline(g))
 
 
+## @brief Large operator/delimiter anchor, otherwise the native writing origin.
+# @details Measurements are in the displayed page coordinate system unless a transformation is explicitly
+#   requested.
+# @param ctx Current physical or parser context; restrict all lookups to its inherited scope.
+# @param g Physical glyph or object to inspect.
+# @return Effective displayed mathematical baseline.
 def maths_baseline(ctx,g):
     """Large operator/delimiter anchor, otherwise the native writing origin."""
     return g.get('layout_math_axis',baseline(g))

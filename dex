@@ -8,13 +8,16 @@ from pathlib import Path
 import os
 import sys
 
-VERSION = "0.3.10"
+VERSION = "0.3.11"
 COMMANDS = (
     "check-tools", "glyph-reference", "run",
     "review", "refresh", "page-layout", "rag",
 )
 
 
+## @brief Parse command-line arguments and report the selected function.
+# @details Keep CLI parsing separate from deferred imports of task-specific dependencies.
+# @return CLI exit status of the selected DEX command.
 def main():
     """Parse command-line arguments and report the selected function."""
     parser = argparse.ArgumentParser(description="Document extractor. Use refresh to apply glyph decisions and refresh affected layout/RAG files; rag exports reviewed layout without re-extraction.")

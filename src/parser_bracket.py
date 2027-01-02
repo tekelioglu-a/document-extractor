@@ -5,12 +5,21 @@ from emitter import node
 from physical_brackets import assembled, delimiter, fence_bounds
 
 
+## @brief Consume a verified physical delimiter plan exactly once and emit a stretchy MathML operator.
+# @details Do not emit a separate glyph for a component already owned by a complete delimiter.
+# @param ctx Current physical or parser context; restrict all lookups to its inherited scope.
+# @param plan Candidate recognition plan; it is not ownership until committed.
+# @return Recognized semantic node; a failed production may raise NoMatch.
 def emit_delimiter(ctx,plan):
     symbol,chain=plan
     ctx.consume(chain)
     return node('mo',items=chain,value=symbol,attributes={'stretchy':'true','fence':'true'})
 
 
+## @brief Recognize one complete extensible delimiter in the current maths scope.
+# @details Do not emit a separate glyph for a component already owned by a complete delimiter.
+# @param ctx Current physical or parser context; restrict all lookups to its inherited scope.
+# @return MathML operator representing the complete delimiter chain.
 def extensible_delimiter(ctx):
     gs=ctx.available('glyphs')
     if not gs:
@@ -22,6 +31,11 @@ def extensible_delimiter(ctx):
     return emit_delimiter(ctx,plan)
 
 
+## @brief Recognise the first complete fence, with a stack for nested pairs.
+# @details Do not emit a separate glyph for a component already owned by a complete delimiter.
+# @param ctx Current physical or parser context; restrict all lookups to its inherited scope.
+# @param gs Physical glyph records belonging to this candidate scope.
+# @return Tuple of the computed values in the order established by the implementation.
 def paired(ctx,gs):
     """Recognise the first complete fence, with a stack for nested pairs."""
     pairs=ctx.params['maths']['delimiter_pairs']

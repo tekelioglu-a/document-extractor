@@ -7,20 +7,44 @@ from statistics import median
 import geometry as geo
 
 
+## @brief Return the centre of the object's effective ink bounds along an axis.
+# @details The physical grid is evidence only; preserve original cell glyph IDs for later transactional
+#   recognition.
+# @param g Physical glyph or object to inspect.
+# @param axis Coordinate index: zero for horizontal, one for vertical.
+# @return Centre coordinate along the requested axis.
 def center(g, axis):
     b=g.get('ink_bbox') or g['bbox']
     return (b[axis]+b[axis+2])/2
 
 
+## @brief Check whether a physical object's centre belongs to the candidate bounding box.
+# @details The physical grid is evidence only; preserve original cell glyph IDs for later transactional
+#   recognition.
+# @param g Physical glyph or object to inspect.
+# @param b Second input object, bounding box or scalar for the comparison.
+# @return Boolean result of the stated condition.
 def inside(g,b):
     return b[0]<=center(g,0)<=b[2] and b[1]<=center(g,1)<=b[3]
 
 
+## @brief Group table glyphs into provisional baseline rows using table tolerances.
+# @details The physical grid is evidence only; preserve original cell glyph IDs for later transactional
+#   recognition.
+# @param ctx Current physical or parser context; restrict all lookups to its inherited scope.
+# @param gs Physical glyph records belonging to this candidate scope.
+# @return Provisional physical baseline rows for table analysis.
 def rows_of(ctx,gs):
     # Tables tolerate small baseline variation; don't alter maths/prose tests.
     return geo.baseline_rows(gs,ctx.params['table']['baseline_cluster_em'])
 
 
+## @brief Column gaps are independent of recognised Unicode and blank runs.
+# @details The physical grid is evidence only; preserve original cell glyph IDs for later transactional
+#   recognition.
+# @param ctx Current physical or parser context; restrict all lookups to its inherited scope.
+# @param row One row of physical glyphs or the zero-based row index where applicable.
+# @return Physical cell-run candidates in the current row.
 def physical_runs(ctx,row):
     """Column gaps are independent of recognised Unicode and blank runs."""
     limit=ctx.params['geometry']['run_gap_em']*geo.size(row)
@@ -34,10 +58,23 @@ def physical_runs(ctx,row):
     return runs
 
 
+## @brief Measure intersection length along the selected coordinate axis.
+# @details The physical grid is evidence only; preserve original cell glyph IDs for later transactional
+#   recognition.
+# @param a First input object, bounding box or scalar for the comparison.
+# @param b Second input object, bounding box or scalar for the comparison.
+# @return Geometric overlap of the two candidate rectangles.
 def overlap(a,b):
     return geo.overlap(a,b,0)*geo.overlap(a,b,1)
 
 
+## @brief A thin filled strip or monochrome mask, not the outline of its fill.
+# @details The physical grid is evidence only; preserve original cell glyph IDs for later transactional
+#   recognition.
+# @param g Physical glyph or object to inspect.
+# @param scale Local font-size or geometric normalization scale.
+# @param cfg Applicable geometry or table configuration.
+# @return Tuple of the computed values in the order established by the implementation.
 def stroke(g,scale,cfg):
     """A thin filled strip or monochrome mask, not the outline of its fill."""
     from physical_profiles import rule_candidate
@@ -51,6 +88,13 @@ def stroke(g,scale,cfg):
     return ((0,(x+X)/2,y,Y) if w<h else (1,(y+Y)/2,x,X)),min(w,h)
 
 
+## @brief Recover closed cells from physical stroke centrelines, with exact coverage.
+# @details The physical grid is evidence only; preserve original cell glyph IDs for later transactional
+#   recognition.
+# @param ctx Current physical or parser context; restrict all lookups to its inherited scope.
+# @param gs Physical glyph records belonging to this candidate scope.
+# @param graphics Available drawing paths and image objects.
+# @return Tuple of the computed values in the order established by the implementation.
 def strip_grid(ctx,gs,graphics):
     """Recover closed cells from physical stroke centrelines, with exact coverage."""
     scale=geo.size(gs); cfg=ctx.params['table']
@@ -104,6 +148,13 @@ def strip_grid(ctx,gs,graphics):
     return plans,positions,rules,'stroke_grid'
 
 
+## @brief Open two-column comparison panels supported by actual vertical rules.
+# @details The physical grid is evidence only; preserve original cell glyph IDs for later transactional
+#   recognition.
+# @param ctx Current physical or parser context; restrict all lookups to its inherited scope.
+# @param gs Physical glyph records belonging to this candidate scope.
+# @param graphics Available drawing paths and image objects.
+# @return Tuple of the computed values in the order established by the implementation.
 def split_mask_table(ctx,gs,graphics):
     """Open two-column comparison panels supported by actual vertical rules."""
     cfg=ctx.params['table']; scale=geo.size(gs)
@@ -134,6 +185,13 @@ def split_mask_table(ctx,gs,graphics):
     return plans,positions,graphics,'mask_comparison'
 
 
+## @brief Find recurring alternating compact-key / wider-definition anchors.
+# @details The physical grid is evidence only; preserve original cell glyph IDs for later transactional
+#   recognition.
+# @param ctx Current physical or parser context; restrict all lookups to its inherited scope.
+# @param rows Ordered physical rows, preserving the caller's grouping and order.
+# @param strong Whether independent positive table evidence supports weaker alignment.
+# @return Candidate glossary or aligned definition-table evidence.
 def glossary(ctx,rows,strong=False):
     """Find recurring alternating compact-key / wider-definition anchors.
 
@@ -144,6 +202,11 @@ def glossary(ctx,rows,strong=False):
     cfg=ctx.params['table']; result=[]
     runs=[physical_runs(ctx,r) for r in rows]
     boxes=[[geo.bounds(q) for q in rr] for rr in runs]
+    ## @brief Generate the alignment signature of a candidate table cell rectangle.
+    # @details The physical grid is evidence only; preserve original cell glyph IDs for later
+    #   transactional recognition.
+    # @param bb Bounding box used to derive its alignment signature.
+    # @return Alignment signature for the current sequence of cell positions.
     def key_pattern(bb):
         if len(bb)!=4:
             return False
@@ -205,6 +268,12 @@ def glossary(ctx,rows,strong=False):
     return result
 
 
+## @brief Multi-row anchor consensus for V4-bounded unruled data tables.
+# @details The physical grid is evidence only; preserve original cell glyph IDs for later transactional
+#   recognition.
+# @param ctx Current physical or parser context; restrict all lookups to its inherited scope.
+# @param gs Physical glyph records belonging to this candidate scope.
+# @return Tuple of the computed values in the order established by the implementation.
 def hinted_network(ctx,gs):
     """Multi-row anchor consensus for V4-bounded unruled data tables.
 
@@ -217,6 +286,11 @@ def hinted_network(ctx,gs):
     boxes=[[geo.bounds(q) for q in rr] for rr in runs]
     if len(rows)<cfg['minimum_anchor_rows']:
         return None
+    ## @brief Return the candidate left, centre and right alignment coordinates.
+    # @details The physical grid is evidence only; preserve original cell glyph IDs for later
+    #   transactional recognition.
+    # @param b Second input object, bounding box or scalar for the comparison.
+    # @return Tuple of the computed values in the order established by the implementation.
     def anchors(b):
         return b[0],b[2],(b[0]+b[2])/2
     best=None
@@ -280,6 +354,13 @@ def hinted_network(ctx,gs):
 
 
 
+## @brief Create a non-owning physical table profile from a validated grid plan.
+# @details The physical grid is evidence only; preserve original cell glyph IDs for later transactional
+#   recognition.
+# @param ctx Current physical or parser context; restrict all lookups to its inherited scope.
+# @param plan Candidate recognition plan; it is not ownership until committed.
+# @param evidence Physical or recognition observations used to justify the candidate.
+# @return Physical table profile from the grid, including evidence and original IDs.
 def profile(ctx,plan,evidence):
     plans,positions,rules,method=plan
     glyphs=[g for row in plans for gs,_ in row for g in gs]
@@ -309,6 +390,11 @@ def profile(ctx,plan,evidence):
                 caption_candidates=captions,diagnostics=[])
 
 
+## @brief Compute candidate regions before line/paragraph profiling.
+# @details The physical grid is evidence only; preserve original cell glyph IDs for later transactional
+#   recognition.
+# @param ctx Current physical or parser context; restrict all lookups to its inherited scope.
+# @return Physical table profiles for the current page scope.
 def table_profiles(ctx):
     """Compute candidate regions before line/paragraph profiling."""
     from physical_profiles import horizontal, block_rows
@@ -365,6 +451,13 @@ def table_profiles(ctx):
     return result
 
 
+## @brief Test the cell edges, centres or decimal anchors for agreement at the local scale.
+# @details The physical grid is evidence only; preserve original cell glyph IDs for later transactional
+#   recognition.
+# @param ctx Current physical or parser context; restrict all lookups to its inherited scope.
+# @param a First input object, bounding box or scalar for the comparison.
+# @param b Second input object, bounding box or scalar for the comparison.
+# @return Boolean result of the stated condition.
 def aligned(ctx,a,b):
     from physical_profiles import glyph_value
     A,B=geo.bounds(a),geo.bounds(b)
@@ -376,6 +469,12 @@ def aligned(ctx,a,b):
 
 
 
+## @brief V4 plus TeX image-mask rules: recover native closed table cells.
+# @details The physical grid is evidence only; preserve original cell glyph IDs for later transactional
+#   recognition.
+# @param ctx Current physical or parser context; restrict all lookups to its inherited scope.
+# @param rows Ordered physical rows, preserving the caller's grouping and order.
+# @return Tuple of the computed values in the order established by the implementation.
 def masked_table_grid(ctx,rows):
     """V4 plus TeX image-mask rules: recover native closed table cells."""
     from physical_profiles import layout_boxes, rule_candidate, box_contains_center, list_flat
@@ -420,6 +519,12 @@ def masked_table_grid(ctx,rows):
 
 
 
+## @brief Return leading graphical grid evidence, preserving the source IDs.
+# @details The physical grid is evidence only; preserve original cell glyph IDs for later transactional
+#   recognition.
+# @param ctx Current physical or parser context; restrict all lookups to its inherited scope.
+# @param rows Ordered physical rows, preserving the caller's grouping and order.
+# @return Tuple of the computed values in the order established by the implementation.
 def table_rules(ctx,rows):
     """Return leading graphical grid evidence, preserving the source IDs."""
     from physical_profiles import list_flat
@@ -500,6 +605,14 @@ def table_rules(ctx,rows):
 
 
 
+## @brief Propose a row/cell partition from repeated text alignment rather than detector label alone.
+# @details The physical grid is evidence only; preserve original cell glyph IDs for later transactional
+#   recognition.
+# @param ctx Current physical or parser context; restrict all lookups to its inherited scope.
+# @param rows Ordered physical rows, preserving the caller's grouping and order.
+# @param normal Estimated normal line spacing of the surrounding text.
+# @param strong Whether independent positive table evidence supports weaker alignment.
+# @return Tuple of the computed values in the order established by the implementation.
 def table_text_plan(ctx,rows,normal,strong):
     from physical_profiles import normal_spacing, row_runs, row_baseline, caption_start, plain, glyph_value, row_font, list_flat
     p=ctx.params['geometry']; scale=geo.size(rows[0])
@@ -607,6 +720,12 @@ def table_text_plan(ctx,rows,normal,strong):
 
 
 
+## @brief Convert already recognised cell edges to one-based grid positions.
+# @details The physical grid is evidence only; preserve original cell glyph IDs for later transactional
+#   recognition.
+# @param plans Ordered candidate plans to examine or emit.
+# @param ruled Whether physical rules rather than text gaps define the grid.
+# @return Yields the matching records in traversal order; does not return a materialized collection.
 def table_positions(plans,ruled):
     """Convert already recognised cell edges to one-based grid positions."""
     boxes=[b for cells in plans for _,b in cells]
@@ -627,6 +746,162 @@ def table_positions(plans,ruled):
 
 
 
+class ArrayGrid(list):
+    """Rectangular physical cells plus explicitly recognised spanning cells.
+
+    Covered slots remain empty in the physical grid for coordinate addressing.
+    They must not be emitted as additional MathML cells.
+    """
+
+    ## @brief Initialize a rectangular grid and its explicit spanning-anchor descriptors.
+    # @details The physical grid is evidence only; preserve original cell glyph IDs for later
+    #   transactional recognition.
+    # @param self Current instance and its local state.
+    # @param rows Ordered physical rows, preserving the caller's grouping and order.
+    # @param spans Explicit physical grid span descriptors.
+    # @return None; effects are applied to the explicitly provided state or destination.
+    def __init__(self, rows, spans=()):
+        super().__init__(rows)
+        self.spans = list(spans)
+
+
+## @brief Find complete compact equation baselines in physical reading order.
+# @details A relation must have visible operands on both sides. The physical
+#   rows, not a detector's bounding rectangle, delimit independent equations.
+#   Ellipsis rows are permitted but cannot establish equation evidence alone.
+#   Return actual relation glyphs so native discovery can additionally test alignment.
+# @param ctx Current physical or parser context.
+# @param rows Physical rows with already attached local scripts.
+# @param complete Require visible operands to either side of the relation.
+#   False preserves the original native aligned-equation evidence rule.
+# @return Relation anchors in row order, or an empty list on ambiguous evidence.
+def equation_row_anchors(ctx,rows,complete=True):
+    from physical_profiles import glyph_value
+    relations=set('=≠≤≥<>≈≡→←↔⇒⇐⇔')
+    anchors=[]
+    for row in rows:
+        visible=[g for g in row if not glyph_value(g).isspace()]
+        if complete:
+            visible.sort(key=lambda g:g['bbox'][0])
+        value=''.join(glyph_value(g) for g in visible)
+        if value in ('…','⋯','⋮','...'):
+            continue
+        # Require an internal relation, not merely a relation at a row edge.
+        # The conservative lexical limit discourages turning aligned prose
+        # into mathematical arrays, while allowing short enumerated equations.
+        operators=[g for g in (visible[1:-1] if complete else visible)
+                   if glyph_value(g) in relations]
+        if (len(visible)<3 or not operators or len(value)>32
+                or any(len(w)>3 for w in re.findall(r'[^\W\d_]+',value))):
+            return []
+        anchors.append(operators[0])
+    return anchors if len(anchors)>=2 else []
+
+
+## @brief Accept compact repeated relations with a common alignment anchor.
+# @details Native discovery without a detector requires stronger geometric
+#   evidence than a scoped display-formula proposal.
+# @param ctx Current physical or parser context.
+# @param rows Ordered physical rows.
+# @return True when two or more compact relation rows have aligned anchors.
+def aligned_equation_rows(ctx, rows):
+    anchors=equation_row_anchors(ctx,rows,complete=False)
+    return bool(anchors) and all(aligned(ctx,[anchors[0]],[g]) for g in anchors[1:])
+
+
+## @brief Identify short aligned equation rows within a single physical column.
+# @details The physical grid is evidence only; preserve original cell glyph IDs for later transactional
+#   recognition.
+# @param ctx Current physical or parser context; restrict all lookups to its inherited scope.
+# @param rows Ordered physical rows, preserving the caller's grouping and order.
+# @return Yields physical glyph groups for consecutive compact equation rows.
+def native_equation_windows(ctx, rows):
+    """Identify short aligned equation rows within a single physical column.
+
+    A local detector rectangle is useful but is not mandatory when consecutive
+    physical baselines contain compact expressions with aligned relations.
+    """
+    from physical_profiles import glyph_value
+    # Each window belongs to one physical column. Consecutive rows
+    # are considered only while their relation alignment remains stable.
+    start = 0
+    while start < len(rows)-1:
+        first = rows[start]
+        end = start+1
+        while end < len(rows):
+            previous, following = rows[end-1], rows[end]
+            # A much larger separation ends the local candidate;
+            # never jump over body text to another formula.
+            if geo.baseline(following[0])-geo.baseline(previous[0]) > 2*max(geo.size(previous), geo.size(following)):
+                break
+            if not aligned_equation_rows(ctx, [first, following]):
+                break
+            end += 1
+        if end > start+1:
+            # Emit once and continue at the next unused row, avoiding
+            # overlapping native windows.
+            yield [g for r in rows[start:end] for g in r]
+            start = end
+        else:
+            start += 1
+
+
+## @brief Use repeated neighbour rows to identify a side annotation, not a row.
+# @details The physical grid is evidence only; preserve original cell glyph IDs for later transactional
+#   recognition.
+# @param rows Ordered physical rows, preserving the caller's grouping and order.
+# @return ArrayGrid with original glyphs and explicit spanning-anchor descriptors.
+def spanning_annotations(rows):
+    """Use repeated neighbour rows to identify a side annotation, not a row.
+
+    A vertical arrow, optionally accompanied by a short side label, must
+    occupy only columns outside the identical neighbour row patterns.
+    This prevents ordinary sparse matrix entries becoming spans.
+    """
+    from physical_profiles import glyph_value
+    spans = []
+    # Copy the cell lists because a rejected candidate cannot mutate its caller.
+    rows = [list(r) for r in rows]
+    i = 1
+    while i < len(rows) - 1:
+        before, current, after = rows[i-1:i+2]
+        occupied = [j for j, c in enumerate(current) if c]
+        columns = [j for j, c in enumerate(before) if c]
+        # Matching rows must have at least two genuine data columns. Every
+        # annotation must be placed on one side of those columns, not inside.
+        if (occupied and len(columns) >= 2
+                and columns == [j for j, c in enumerate(after) if c]
+                and (max(occupied)<min(columns) or min(occupied)>max(columns))):
+            values = {j:''.join(glyph_value(g) for g in current[j]).strip() for j in occupied}
+            arrows = [j for j,v in values.items() if v in ('↓', '↑', '↕', '⇓', '⇑', '⇕')]
+            scale = geo.size([g for c in before+after for g in c])
+            # A small, centrally placed arrow is the positive evidence. A
+            # label may accompany it, but long prose or an unrelated entry
+            # is not allowed to become part of the spanning annotation.
+            if (len(arrows)==1 and geo.size(current[arrows[0]]) < .85*scale
+                    and all(j in arrows or re.fullmatch(r'[A-Za-z]{1,3}:',v)
+                            for j,v in values.items())):
+                for j in occupied:
+                    before[j] = current[j]
+                    spans.append(dict(row=i-1, column=j, rowspan=2, colspan=1))
+                # Delete only the synthetic annotation row. The original
+                # physical glyphs are now owned by the spanning anchor cells.
+                del rows[i]
+                i += 1
+                continue
+        i += 1
+    return ArrayGrid(rows, spans)
+
+
+## @brief One physical cell partition, shared by all array/table classifications.
+# @details The physical grid is evidence only; preserve original cell glyph IDs for later transactional
+#   recognition.
+# @param ctx Current physical or parser context; restrict all lookups to its inherited scope.
+# @param gs Physical glyph records belonging to this candidate scope.
+# @param fenced Whether positive enclosing delimiter evidence is present.
+# @param allow_sparse Whether missing cells may be inferred from repeated alignment.
+# @param grouped_equations Whether one-sided grouping permits unequal equation lengths.
+# @return ArrayGrid of physical glyph lists, or None if no consistent grid exists.
 def array_cells(ctx, gs, fenced=False, allow_sparse=False, grouped_equations=False):
     """One physical cell partition, shared by all array/table classifications."""
     from physical_profiles import glyph_value, maths_rules, fraction_operands
@@ -665,8 +940,13 @@ def array_cells(ctx, gs, fenced=False, allow_sparse=False, grouped_equations=Fal
         grouped[proxy['id']]=members
         compact=others+[proxy]
     gs=compact
+    ## @brief Replace temporary layout proxies with their original physical members after the grid test.
+    # @details The physical grid is evidence only; preserve original cell glyph IDs for later
+    #   transactional recognition.
+    # @param rows Ordered physical rows, preserving the caller's grouping and order.
+    # @return ArrayGrid of original physical cell glyphs, retaining explicit spans.
     def restore(rows):
-        return [[[g for q in c for g in grouped.get(q['id'],[q])] for c in r] for r in rows]
+        return ArrayGrid([[[g for q in c for g in grouped.get(q['id'],[q])] for c in r] for r in rows], getattr(rows, 'spans', ()))
     # Preserve a smaller displaced script as part of its nearest main row.
     rows=geo.baseline_rows(gs,max(.28,ctx.params['geometry']['baseline_tolerance']))
     if len(rows)<2:
@@ -699,6 +979,10 @@ def array_cells(ctx, gs, fenced=False, allow_sparse=False, grouped_equations=Fal
     if all(len(r)==len(runs[0]) and all(aligned(ctx,a,b) for a,b in zip(runs[0],r)) for r in runs[1:]):
         if fenced or len(runs[0])>=2:
             return restore(runs)
+    # Close equations may have no inter-cell gaps at all. Each entire
+    # baseline is still a legitimate cell in a one-column MathML array.
+    if not fenced and (aligned_equation_rows(ctx,main) or equation_row_anchors(ctx,main)):
+        return restore([[r] for r in main])
     # One-sided grouping of complete equations/cases: unequal row lengths
     # are legal, but at least the row starts or relational operators align.
     if grouped_equations and all(aligned(ctx,main[0],r) for r in main[1:]):
@@ -729,9 +1013,17 @@ def array_cells(ctx, gs, fenced=False, allow_sparse=False, grouped_equations=Fal
     clusters.sort(key=lambda c:c[0])
     if len(clusters)>max(len(r) for r in runs)+2:
         return None
-    return restore([[c[1].get(i,[]) for c in clusters] for i in range(len(runs))])
+    return restore(spanning_annotations([[c[1].get(i,[]) for c in clusters] for i in range(len(runs))]))
 
 
+## @brief Return one disjoint, non-owning grid; one-sided braces are legal.
+# @details The physical grid is evidence only; preserve original cell glyph IDs for later transactional
+#   recognition.
+# @param ctx Current physical or parser context; restrict all lookups to its inherited scope.
+# @param gs Physical glyph records belonging to this candidate scope.
+# @param allow_unfenced Whether local evidence authorizes an unfenced mathematical grid.
+# @param leading Whether the candidate must begin at the leading edge of the current scope.
+# @return (left delimiter, right delimiter, ArrayGrid), or None when recognition fails.
 def mathematical_array_grid(ctx,gs,allow_unfenced=False,leading=True):
     """Return one disjoint, non-owning grid; one-sided braces are legal."""
     from physical_profiles import glyph_value, fraction_operands, maths_rules
@@ -817,16 +1109,148 @@ def mathematical_array_grid(ctx,gs,allow_unfenced=False,leading=True):
     # Unfenced grids require an explicit scoped formula/table proposal and
     # compact symbolic cells. Never turn aligned prose into a matrix.
     cells=array_cells(ctx,gs,False,True)
-    if cells is None or len(cells[0])<2:
+    if cells is None:
         return None
+    # Unfenced one-column data is admitted only with the repeated
+    # relation evidence, not as an arbitrary prose or number column.
+    if len(cells[0]) == 1:
+        rows=[r[0] for r in cells]
+        return (None,None,cells) if (aligned_equation_rows(ctx,rows) or equation_row_anchors(ctx,rows)) else None
     values=[''.join(glyph_value(g) for g in cell).strip() for row in cells for cell in row]
     if any(len(v)>8 or any(len(w)>3 and w.isalpha() for w in v.split()) for v in values):
+        # Long cells can be complete equations, not invalid grid fragments.
+        # Recover their original baseline membership from the physical
+        # partition; do not sort the entire detector rectangle horizontally.
+        # Real spans must retain their original row/column geometry.
+        if getattr(cells,'spans',()):
+            return None
+        rows=[sorted([g for cell in row for g in cell],key=lambda g:g['bbox'][0])
+              for row in cells]
+        if equation_row_anchors(ctx,rows):
+            return None,None,ArrayGrid([[row] for row in rows])
         return None
     return None,None,cells
 
 
+## @brief Recognise two aligned data rows with one or more centred side arrows.
+# @details An arrow between rows is an annotation, not a third data row or a
+#   script. Repeated labelled arrows delimit independent horizontal diagrams.
+#   Match the terminal glyph of each lower cell to the upper cell's anchor;
+#   this also retains alternatives such as “B or D” in one cell.
+# @param ctx Current physical context.
+# @param gs Physical formula glyphs within one detector proposal.
+# @return Disjoint complete array plans, or an empty list on ambiguous evidence.
+def transformation_arrays(ctx,gs):
+    from physical_profiles import glyph_value
+    rows=geo.baseline_rows(gs,max(.28,ctx.params['geometry']['baseline_tolerance']))
+    if len(rows)!=3:
+        return []
+    top,side,bottom=rows
+    arrows=[g for g in side if glyph_value(g) in ('↓','↑','↕','⇓','⇑','⇕')]
+    if not arrows:
+        return []
+    scale=geo.size(top+bottom)
+    if not all(geo.size([g])<.85*scale for g in arrows):
+        return []
+    # A short label before each arrow is permitted; no other centre-row
+    # material may be interpreted as an annotation.
+    labels=[]; remaining=list(side)
+    for arrow in arrows:
+        prefix=[g for g in remaining if g['bbox'][0]<arrow['bbox'][0]]
+        label=''.join(glyph_value(g) for g in prefix).strip()
+        if label and not re.fullmatch(r'[A-Za-z]{1,3}:',label):
+            return []
+        labels.append((prefix,arrow))
+        remaining=[g for g in remaining if g not in prefix and g is not arrow]
+    if any(not glyph_value(g).isspace() for g in remaining):
+        return []
+    if remaining:
+        return []  # Do not discard even physical blank IDs.
+    plans=[]
+    for i,(label,arrow) in enumerate(labels):
+        start=(label or [arrow])[0]['bbox'][0]-.2*scale
+        end=(labels[i+1][0] or [labels[i+1][1]])[0]['bbox'][0]-.2*scale if i+1<len(labels) else float('inf')
+        a=[g for g in top if start<=g['bbox'][0]<end]
+        b=[g for g in bottom if start<=g['bbox'][0]<end]
+        if not a or not b or min(a[0]['bbox'][0],b[0]['bbox'][0])<=arrow['bbox'][2]:
+            return []
+        upper=geo.split_runs(a,min(.65,ctx.params['geometry']['run_gap_em']))
+        if len(upper)<2:
+            return []
+        # Use the last visible glyph rather than the trailing advance.
+        anchors=[next((g for g in reversed(c) if not glyph_value(g).isspace()),None) for c in upper]
+        if any(g is None for g in anchors):
+            return []
+        lower=[]; pos=0
+        for anchor in anchors:
+            matches=[j for j in range(pos,len(b)) if not glyph_value(b[j]).isspace()
+                     and abs(b[j]['bbox'][2]-anchor['bbox'][2])<=.55*scale]
+            if not matches:
+                return []
+            j=min(matches,key=lambda j:abs(b[j]['bbox'][2]-anchor['bbox'][2]))
+            stop=j+1
+            while stop<len(b) and glyph_value(b[stop]).isspace():
+                stop+=1
+            lower.append(b[pos:stop]);pos=stop
+        if pos!=len(b):
+            return []
+        sides=([label] if label else [])+[[arrow]]
+        spans=[dict(row=0,column=j,rowspan=2,colspan=1) for j in range(len(sides))]
+        plans.append((None,None,ArrayGrid([sides+upper,[[] for _ in sides]+lower],spans)))
+    # The physical evidence is useful only when it accounts for every input.
+    if {g['id'] for _,_,grid in plans for r in grid for c in r for g in c}!={g['id'] for g in gs}:
+        return []
+    return plans
+
+
+## @brief Recognise compound drawing paths containing only rules of separate tables.
+# @details PDF drawing operators can batch distant strokes into one path. Its
+#   union rectangle is not a figure. Require every straight segment to fit
+#   a positively profiled table, and at least two separate table bounds.
+# @param ctx Current physical context.
+# @param profiles Positively identified table profiles.
+# @return Original path IDs reserved from figure recognition.
+def shared_table_rules(ctx,profiles):
+    result=[]
+    boxes=[q['bbox'] for q in profiles if q.get('rows')]
+    if len(boxes)<2:
+        return result
+    margin=geo.size(ctx.available('glyphs'))
+    matrix=ctx.page.get('rotation_matrix',[1,0,0,1,0,0])
+    for path in ctx.available('paths'):
+        parts=path.get('items',[])
+        if len(parts)<2 or any(p[0]!='l' for p in parts):
+            continue
+        owners=set()
+        for _,a,b in parts:
+            x,y=geo.transform_point(a,matrix); X,Y=geo.transform_point(b,matrix)
+            if abs(x-X)>.1 and abs(y-Y)>.1:
+                break
+            box=[min(x,X),min(y,Y),max(x,X),max(y,Y)]
+            matches=[i for i,t in enumerate(boxes) if geo.contains(t,box,margin)]
+            if len(matches)!=1:
+                break
+            owners.add(matches[0])
+        else:
+            if len(owners)>1:
+                result.append(path['id'])
+    return result
+
+
+## @brief Enumerate fenced sibling candidates, or a single qualified unfenced grid.
+# @details The physical grid is evidence only; preserve original cell glyph IDs for later transactional
+#   recognition.
+# @param ctx Current physical or parser context; restrict all lookups to its inherited scope.
+# @param gs Physical glyph records belonging to this candidate scope.
+# @param allow_unfenced Whether local evidence authorizes an unfenced mathematical grid.
+# @return Yields complete disjoint candidate grid plans.
 def array_candidates(ctx,gs,allow_unfenced=False):
     """Enumerate fenced sibling candidates, or a single qualified unfenced grid."""
+    if allow_unfenced:
+        transformations=transformation_arrays(ctx,gs)
+        if transformations:
+            yield from transformations
+            return
     remaining=list(gs)
     while remaining:
         plan=mathematical_array_grid(ctx,remaining,False,False)
@@ -845,8 +1269,13 @@ def array_candidates(ctx,gs,allow_unfenced=False):
             yield plan
 
 
+## @brief Header labels followed exclusively by Boolean assignment cells.
+# @details The physical grid is evidence only; preserve original cell glyph IDs for later transactional
+#   recognition.
+# @param rows Ordered physical rows, preserving the caller's grouping and order.
+# @return Boolean result based on heading and Boolean-assignment cell evidence.
 def truth_table_evidence(rows):
-    """Header labels followed by Boolean assignments, optionally row labels."""
+    """Header labels followed exclusively by Boolean assignment cells."""
     from physical_profiles import glyph_value
     if len(rows)<3 or len(rows[0])<2 or any(len(row)!=len(rows[0]) for row in rows):
         return False
@@ -856,6 +1285,13 @@ def truth_table_evidence(rows):
             and all(v in booleans for row in values[1:] for v in row))
 
 
+## @brief Thin rules that actually separate rows/columns, not cell fractions.
+# @details The physical grid is evidence only; preserve original cell glyph IDs for later transactional
+#   recognition.
+# @param ctx Current physical or parser context; restrict all lookups to its inherited scope.
+# @param grid Physical cell grid containing original glyph records.
+# @param rules Eligible physical rules in the same local scope.
+# @return Pairs of physical rules and row/column separator positions.
 def array_grid_rules(ctx,grid,rules=None):
     """Thin rules that actually separate rows/columns, not cell fractions."""
     from physical_profiles import maths_rules

@@ -2,6 +2,13 @@
 from geometry import size, bounds
 
 
+## @brief A side-effect-free proposal; also used for pairs.
+# @details A proposal must preserve the complete original component chain for later grammatical
+#   recognition.
+# @param ctx Current physical or parser context; restrict all lookups to its inherited scope.
+# @param gs Physical glyph records belonging to this candidate scope.
+# @param first Leading glyph, object or candidate in the scoped sequence.
+# @return Unique complete delimiter symbol and component chain, or None if ambiguous.
 def assembled(ctx, gs, first):
     """A side-effect-free proposal; also used for pairs."""
     ext=ctx.params['_delimiter_extenders']
@@ -12,6 +19,11 @@ def assembled(ctx, gs, first):
             continue
         left=symbol in ctx.params['maths']['delimiter_pairs']
         middle=parts[1] if len(parts)==3 else None
+        ## @brief Calculate the alignment edge of a delimiter component for assembly.
+        # @details A proposal must preserve the complete original component chain for later grammatical
+        #   recognition.
+        # @param g Physical glyph or object to inspect.
+        # @return Tuple of the computed values in the order established by the implementation.
         def stem(g):
             x,_,X,_=g['bbox']
             if g['unicode'] in ext:
@@ -51,6 +63,12 @@ def assembled(ctx, gs, first):
     return winners[0]
 
 
+## @brief Test eligibility against configured delimiter pairs, components and extenders.
+# @details A proposal must preserve the complete original component chain for later grammatical
+#   recognition.
+# @param ctx Current physical or parser context; restrict all lookups to its inherited scope.
+# @param g Physical glyph or object to inspect.
+# @return Boolean result of the stated condition.
 def is_delimiter(ctx,g):
     symbol=g.get('unicode')
     pairs=ctx.params['maths']['delimiter_pairs']
@@ -58,6 +76,13 @@ def is_delimiter(ctx,g):
             or any(symbol in parts for parts in ctx.params['maths']['delimiter_components'].values()))
 
 
+## @brief Propose a complete physical delimiter from a single glyph or matching component chain.
+# @details A proposal must preserve the complete original component chain for later grammatical
+#   recognition.
+# @param ctx Current physical or parser context; restrict all lookups to its inherited scope.
+# @param gs Physical glyph records belonging to this candidate scope.
+# @param first Leading glyph, object or candidate in the scoped sequence.
+# @return Delimiter symbol and original physical chain, or None without a match.
 def delimiter(ctx,gs,first):
     symbol=first.get('unicode')
     pairs=ctx.params['maths']['delimiter_pairs']
@@ -85,6 +110,11 @@ def delimiter(ctx,gs,first):
     return assembled(ctx,gs,first)
 
 
+## @brief Horizontal advances and the visible vertical span of a fence.
+# @details A proposal must preserve the complete original component chain for later grammatical
+#   recognition.
+# @param chain Ordered physical components of one delimiter.
+# @return List of resulting values in the order established by the implementation.
 def fence_bounds(chain):
     """Horizontal advances and the visible vertical span of a fence."""
     b=bounds(chain)

@@ -40,6 +40,15 @@ from emitter import elapsed, atomic_json
 import pymupdf as pdf
 
 
+## @brief Associate the text trace with the actual graphical glyph occurrences.
+# @details Preserve source provenance and physical identities so later parsing and review can trace the
+#   exact PDF occurrence.
+# @param doc Input document handle or selected registered document identifier.
+# @param page Physical page record containing original objects and displayed geometry.
+# @param glyphs Physical glyph records or reference glyphs to inspect.
+# @param scene Authoritative physical SVG scene structure.
+# @param font_records Font metadata extracted from the physical document.
+# @return Association information pairing displayed scene uses and physical glyph records.
 def associate_glyphs(doc, page, glyphs, scene, font_records):
     """Associate the text trace with the actual graphical glyph occurrences.
 
@@ -78,11 +87,22 @@ def associate_glyphs(doc, page, glyphs, scene, font_records):
     rotation = page.rotation_matrix
     positions = defaultdict(list)
 
+    ## @brief Resolve a local grid or scene cell for the supplied coordinates or semantic node.
+    # @details Preserve source provenance and physical identities so later parsing and review can trace
+    #   the exact PDF occurrence.
+    # @param x Horizontal coordinate in the current displayed or native coordinate system.
+    # @param y Vertical coordinate in the current displayed or native coordinate system.
+    # @return Tuple of the computed values in the order established by the implementation.
     def cell(x, y):
         return math.floor(x / tolerance), math.floor(y / tolerance)
 
     # Resolve trace font names against the page resources without mistaking
     # a subset-prefix for the family name or inventing a font xref.
+    ## @brief Resolve the font or scene identifier used by the current extraction.
+    # @details Preserve source provenance and physical identities so later parsing and review can trace
+    #   the exact PDF occurrence.
+    # @param font Font record or identifier.
+    # @return Normalized or selected font name.
     def name(font):
         return re.sub(r'^[A-Z]{6}\+', '', font)
 
@@ -143,6 +163,13 @@ def associate_glyphs(doc, page, glyphs, scene, font_records):
 
     definitions, uses = {}, []
 
+    ## @brief Traverse the current tree recursively while preserving traversal order.
+    # @details Preserve source provenance and physical identities so later parsing and review can trace
+    #   the exact PDF occurrence.
+    # @param n Current tree node or local record under examination.
+    # @param parent Parent element or context used for inherited constraints.
+    # @param definition Whether the scene element is in a reusable SVG definition.
+    # @return None; effects are applied to the explicitly provided state or destination.
     def walk(n, parent, definition=False):
         a = n['attributes']
         tag = n['tag'].split('}')[-1]
@@ -220,6 +247,13 @@ def associate_glyphs(doc, page, glyphs, scene, font_records):
     return uses
 
 
+## @brief PDF link annotations use displayed coordinates, unlike text traces.
+# @details Preserve source provenance and physical identities so later parsing and review can trace the
+#   exact PDF occurrence.
+# @param page Physical page record containing original objects and displayed geometry.
+# @param glyphs Physical glyph records or reference glyphs to inspect.
+# @param prefix Stable identifier prefix or inherited source path as appropriate.
+# @return Physical hyperlink annotations and their original occurrence anchors.
 def page_links(page,glyphs,prefix):
     """PDF link annotations use displayed coordinates, unlike text traces."""
     links=page.get_links()
@@ -228,6 +262,11 @@ def page_links(page,glyphs,prefix):
     names={pdf.LINK_GOTO:'internal',pdf.LINK_URI:'uri',pdf.LINK_LAUNCH:'file',
            pdf.LINK_NAMED:'named',pdf.LINK_GOTOR:'remote'}
     textpage=page.get_textpage()
+    ## @brief Return the centre coordinate of a physical glyph or object.
+    # @details Preserve source provenance and physical identities so later parsing and review can trace
+    #   the exact PDF occurrence.
+    # @param g Physical glyph or object to inspect.
+    # @return Physical object centre coordinate or coordinates.
     def centre(g):
         r=pdf.Rect(g['ink_bbox']) if g.get('ink_bbox') else pdf.Rect(g['bbox'])*page.rotation_matrix
         return (r.tl+r.br)/2
@@ -247,6 +286,11 @@ def page_links(page,glyphs,prefix):
     return result
 
 
+## @brief Open an independent PDF handle in a worker and extract one page.
+# @details Preserve source provenance and physical identities so later parsing and review can trace the
+#   exact PDF occurrence.
+# @param task One extraction or font import work item.
+# @return Extracted physical page record containing native objects and layout proposals.
 def page_data(task):
     """Open an independent PDF handle in a worker and extract one page."""
     filename, index, *evidence = task
@@ -254,6 +298,11 @@ def page_data(task):
         p = doc[index]
         prefix = f'p{index+1}-'
         serial = 0
+        ## @brief Retain SVG hierarchy, including definitions and paint order.
+        # @details Preserve source provenance and physical identities so later parsing and review can
+        #   trace the exact PDF occurrence.
+        # @param e XML element whose local tag, attributes and children are inspected.
+        # @return Semantic node dictionary with children, bounds and explicitly owned object IDs.
         def node(e):
             """Retain SVG hierarchy, including definitions and paint order."""
             nonlocal serial
@@ -263,6 +312,11 @@ def page_data(task):
         # MuPDF can emit XML-forbidden control references in data-text labels.
         # Preserve the numeric code in native traces; remove only invalid XML
         # references, not the glyph outlines or their placement.
+        ## @brief Decode the matched XML character reference.
+        # @details Preserve source provenance and physical identities so later parsing and review can
+        #   trace the exact PDF occurrence.
+        # @param match Regular expression match object.
+        # @return Decoded XML character reference.
         def xml_reference(match):
             code = int(match[1][1:], 16) if match[1].startswith('x') else int(match[1])
             valid = code in (9, 10, 13) or 32 <= code <= 0xD7FF or 0xE000 <= code <= 0xFFFD or 0x10000 <= code <= 0x10FFFF
@@ -297,6 +351,11 @@ def page_data(task):
         return result
 
 
+## @brief Serialize MuPDF geometry and binary values without dropping fields.
+# @details Preserve source provenance and physical identities so later parsing and review can trace the
+#   exact PDF occurrence.
+# @param value Input value to inspect, normalize, serialize or store.
+# @return JSON-compatible encoding of the supplied physical record.
 def encode(value):
     """Serialize MuPDF geometry and binary values without dropping fields."""
     if isinstance(value, bytes):
@@ -306,6 +365,12 @@ def encode(value):
     raise TypeError(type(value).__name__)
 
 
+## @brief Preserve relative source directories and remove the PDF extension.
+# @details Preserve source provenance and physical identities so later parsing and review can trace the
+#   exact PDF occurrence.
+# @param output Output destination for the requested operation.
+# @param source Input document, source path or source metadata identifier.
+# @return Newly allocated timestamped output directory for the source PDF.
 def document_directory(output, source):
     """Preserve relative source directories and remove the PDF extension."""
     base = Path(output) / Path(source).with_suffix('')
@@ -320,11 +385,21 @@ def document_directory(output, source):
             stamp += timedelta(minutes=1)
 
 
+## @brief Read the complete physical document for catalogue and glyph refresh operations.
+# @details Preserve source provenance and physical identities so later parsing and review can trace the
+#   exact PDF occurrence.
+# @param path File path or physical path record for the current operation.
+# @return Physical document records read from the selected JSON file.
 def read_document(path):
     """Read the complete physical document for catalogue and glyph refresh operations."""
     return json.loads(Path(path).read_bytes())
 
 
+## @brief Reject stale catalogue offsets before reading or updating a document.
+# @details Preserve source provenance and physical identities so later parsing and review can trace the
+#   exact PDF occurrence.
+# @param document Selected document or registered document record.
+# @return None; effects are applied to the explicitly provided state or destination.
 def check_document(document):
     """Reject stale catalogue offsets before reading or updating a document."""
     stat = Path(document['path']).stat()
@@ -332,6 +407,14 @@ def check_document(document):
         raise ValueError('Physical JSON changed outside the catalogue; run dex run first')
 
 
+## @brief Write ordinary UTF-8 JSON; retain byte ranges of each page, not copies.
+# @details Preserve source provenance and physical identities so later parsing and review can trace the
+#   exact PDF occurrence.
+# @param path File path or physical path record for the current operation.
+# @param header Physical JSON header or header evidence for this operation.
+# @param pages Iterable of physical sheet records.
+# @param encoder Optional JSON encoder for nonstandard physical values.
+# @return Page byte offsets for the newly written compact physical JSON.
 def write_document(path, header, pages, encoder=None):
     """Write ordinary UTF-8 JSON; retain byte ranges of each page, not copies.
 
@@ -351,6 +434,13 @@ def write_document(path, header, pages, encoder=None):
     return offsets
 
 
+## @brief Read compact writer output page by page, with legacy JSON fallback.
+# @details Preserve source provenance and physical identities so later parsing and review can trace the
+#   exact PDF occurrence.
+# @param path File path or physical path record for the current operation.
+# @param offsets Sequence of offsets locating physical page records.
+# @param visit Optional callback invoked for each streamed physical page record.
+# @return Tuple of the computed values in the order established by the implementation.
 def physical_header(path, offsets=None, visit=None):
     """Read compact writer output page by page, with legacy JSON fallback."""
     with Path(path).open('rb') as stream:
@@ -380,6 +470,11 @@ def physical_header(path, offsets=None, visit=None):
     return data,index_pages(path) if offsets is None else offsets
 
 
+## @brief One-time index of old physical JSON, using the JSON grammar, not HTML.
+# @details Preserve source provenance and physical identities so later parsing and review can trace the
+#   exact PDF occurrence.
+# @param path File path or physical path record for the current operation.
+# @return Byte offsets locating each physical page in the JSON file.
 def index_pages(path):
     """One-time index of old physical JSON, using the JSON grammar, not HTML.
 
@@ -390,11 +485,20 @@ def index_pages(path):
     decoder = json.JSONDecoder()
     pos = 0
     byte = 0
+    ## @brief Advance the tokenizer over ignorable source characters.
+    # @details Preserve source provenance and physical identities so later parsing and review can trace
+    #   the exact PDF occurrence.
+    # @return None; effects are applied to the explicitly provided state or destination.
     def skip():
         nonlocal pos, byte
         while pos < len(text) and text[pos] in ' \t\r\n':
             pos += 1
             byte += 1
+    ## @brief Read the expected lexical token from the streamed source.
+    # @details Preserve source provenance and physical identities so later parsing and review can trace
+    #   the exact PDF occurrence.
+    # @param expected Expected production, token or type used to validate the match.
+    # @return None; effects are applied to the explicitly provided state or destination.
     def token(expected):
         nonlocal pos, byte
         skip()
@@ -402,6 +506,10 @@ def index_pages(path):
             raise ValueError('Invalid physical JSON')
         pos += 1
         byte += 1
+    ## @brief Read the next syntactically valid value from the input stream.
+    # @details Preserve source provenance and physical identities so later parsing and review can trace
+    #   the exact PDF occurrence.
+    # @return Tuple of the computed values in the order established by the implementation.
     def value():
         nonlocal pos, byte
         skip()
@@ -431,6 +539,12 @@ def index_pages(path):
         token(',')
 
 
+## @brief Seek directly to one indexed physical page, checking file freshness.
+# @details Preserve source provenance and physical identities so later parsing and review can trace the
+#   exact PDF occurrence.
+# @param document Selected document or registered document record.
+# @param offset Byte position or coordinate offset in the current record.
+# @return Physical page record loaded from its registered byte offset.
 def read_page(document, offset):
     """Seek directly to one indexed physical page, checking file freshness."""
     check_document(document)
@@ -444,6 +558,12 @@ def read_page(document, offset):
     return page
 
 
+## @brief Do not even open the persistent dictionary or initialise disabled OCR.
+# @details Preserve source provenance and physical identities so later parsing and review can trace the
+#   exact PDF occurrence.
+# @param glyph_directory Directory containing the shared glyph reference catalogue.
+# @param disabled Recognition switches that disable the named evidence sources.
+# @return Tuple of the computed values in the order established by the implementation.
 def prepare_glyph_recognition(glyph_directory, disabled):
     """Do not even open the persistent dictionary or initialise disabled OCR."""
     database = None
@@ -454,6 +574,11 @@ def prepare_glyph_recognition(glyph_directory, disabled):
     return database, ocr
 
 
+## @brief Each identity and all its occurrences belong to exactly one bucket.
+# @details Preserve source provenance and physical identities so later parsing and review can trace the
+#   exact PDF occurrence.
+# @param rows Ordered physical rows, preserving the caller's grouping and order.
+# @return Counts and diagnostic recognition statistics.
 def recognition_counts(rows):
     """Each identity and all its occurrences belong to exactly one bucket."""
     groups={}
@@ -466,6 +591,17 @@ def recognition_counts(rows):
     return dict(identities=len(rows),occurrences=sum(r['uses'] for r in rows.values()),by_source=groups)
 
 
+## @brief Run the configured glyph identification cascade for the extracted document.
+# @details Preserve source provenance and physical identities so later parsing and review can trace the
+#   exact PDF occurrence.
+# @param db Open SQLite connection for the current catalogue operation.
+# @param document Selected document or registered document record.
+# @param path File path or physical path record for the current operation.
+# @param database Path of the persistent glyph reference database.
+# @param ocr Configured OCR client for the current recognition run.
+# @param languages Configured OCR language selection.
+# @param disabled Recognition switches that disable the named evidence sources.
+# @return Recognition statistics for the document and enabled recognizers.
 def recognise_glyphs(db, document, path, database, ocr, languages, disabled):
     methods={name:dict(enabled=letter not in disabled,attempted_identities=0,seconds=0)
              for letter,name in zip('dto',('dictionary','tesseract','glm_ocr'))}
@@ -498,6 +634,18 @@ def recognise_glyphs(db, document, path, database, ocr, languages, disabled):
                     'char' in r and r['char'] is None for r in catalogue.read_corrections(document)['glyphs'].values()))
 
 
+## @brief Process manifest-owned PDFs, with page-level parallelism and direct output.
+# @details Preserve source provenance and physical identities so later parsing and review can trace the
+#   exact PDF occurrence.
+# @param source Input document, source path or source metadata identifier.
+# @param output Output destination for the requested operation.
+# @param manifest Validated source manifest containing the selected document records.
+# @param glyph_directory Directory containing the shared glyph reference catalogue.
+# @param workers Maximum workers requested for extraction.
+# @param fast Whether the requested fast-mode bypass is enabled.
+# @param languages Configured OCR language selection.
+# @param disabled Recognition switches that disable the named evidence sources.
+# @return Command exit status indicating whether document processing succeeded.
 def extract(source, output, manifest, glyph_directory, workers, fast=False, languages='eng', disabled=()):
     """Process manifest-owned PDFs, with page-level parallelism and direct output."""
     source, output = Path(source).resolve(), Path(output).resolve()
@@ -541,6 +689,12 @@ def extract(source, output, manifest, glyph_directory, workers, fast=False, lang
                     # Stream one physical copy, then register its page byte ranges.
                     from contextlib import closing
                     with closing(catalogue.memory_index()) as db:
+                        ## @brief Yield physical pages lazily so callers need not build a second full
+                        #   document in memory.
+                        # @details Preserve source provenance and physical identities so later parsing
+                        #   and review can trace the exact PDF occurrence.
+                        # @return Yields the matching records in traversal order; does not return a
+                        #   materialized collection.
                         def pages():
                             yield from pool.map(page_data, ((str(path), i, params, boxes) for i,boxes in enumerate(proposals)))
                         offsets = write_document(target, data, pages(), encode)

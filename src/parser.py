@@ -45,6 +45,12 @@ from parser_mathml import extensible_delimiter,brackets
 from parser_mathml import (maths_subtree,decorated,decorate_base,msub,msup,msubsup,mmultiscripts,mover,munder,munderover,decorated_expression,mrow,maths_function,mathml_element,fenced_expression,protected_operator,mathml_expression,mfrac,mathematical_rule,bar_decoration,msqrt,mroot,mathematical_array,mtable,mtr,mtd)
 from parser_layout import (margin_observation,margin_candidate,claim_margin,footnote_candidate,profiled_table,table_caption,coalesce_contained_figures,separate_guided_figure,item_rows,bracketed_truth_table)
 from page_layout import validate,write_layout,page_layout
+## @brief DOCUMENT: metadata followed by physical sheets, in document order.
+# @details Recognition is scoped by the grammar; commit only the physical IDs belonging to the accepted
+#   production.
+# @param physical Physical JSON record or document header supplied by the caller.
+# @param params Central recognition parameters shared by physical and grammatical stages.
+# @return Document semantic root with metadata and physical sheet children.
 def document(physical,params):
     """DOCUMENT: metadata followed by physical sheets, in document order."""
     sources=physical.get('pages')
@@ -69,6 +75,15 @@ def document(physical,params):
 
 
 
+## @brief PHYSICAL_PAGE: one logical page, or two portrait pages left-to-right.
+# @details Recognition is scoped by the grammar; commit only the physical IDs belonging to the accepted
+#   production.
+# @param ctx Current physical or parser context; restrict all lookups to its inherited scope.
+# @param split Whether persistent spread geometry supports two logical pages.
+# @param number Physical or logical page number as defined by the caller.
+# @param raster Detected full-page image or spread evidence.
+# @param support Repeated margin evidence collected across the document.
+# @return Recognized semantic node; a failed production may raise NoMatch.
 def physical_page(ctx,split,number,raster=None,support=None):
     """PHYSICAL_PAGE: one logical page, or two portrait pages left-to-right."""
     w,h=ctx.page['width'],ctx.page['height']
@@ -96,6 +111,11 @@ def physical_page(ctx,split,number,raster=None,support=None):
 
 
 
+## @brief Recognize document metadata from the supplied physical JSON header.
+# @details Recognition is scoped by the grammar; commit only the physical IDs belonging to the accepted
+#   production.
+# @param physical Physical JSON record or document header supplied by the caller.
+# @return Recognized semantic node; a failed production may raise NoMatch.
 def metadata(physical):
     values={}
     for source in ('source_metadata','metadata'):
@@ -108,6 +128,12 @@ def metadata(physical):
 
 
 
+## @brief Map one source metadata field into its grammatical semantic representation.
+# @details Recognition is scoped by the grammar; commit only the physical IDs belonging to the accepted
+#   production.
+# @param key Stable field or record identifier.
+# @param value Input value to inspect, normalize, serialize or store.
+# @return Recognized semantic node; a failed production may raise NoMatch.
 def metadata_item(key,value):
     field=metadata_field(key)
     if field=='author':
@@ -117,6 +143,11 @@ def metadata_item(key,value):
 
 
 
+## @brief Recognize author data and optional institutional or email children.
+# @details Recognition is scoped by the grammar; commit only the physical IDs belonging to the accepted
+#   production.
+# @param value Input value to inspect, normalize, serialize or store.
+# @return Recognized semantic node; a failed production may raise NoMatch.
 def author(value):
     if not isinstance(value,dict):
         return node('author',[author_name('; '.join(map(str,value)) if isinstance(value,builtins.list) else value)])
@@ -126,26 +157,50 @@ def author(value):
 
 
 
+## @brief Emit the author-name production with its owned textual meaning.
+# @details Recognition is scoped by the grammar; commit only the physical IDs belonging to the accepted
+#   production.
+# @param value Input value to inspect, normalize, serialize or store.
+# @return Recognized semantic node; a failed production may raise NoMatch.
 def author_name(value):
     return node('author_name',[node('text',value=str(value))])
 
 
 
+## @brief Emit the institution metadata production.
+# @details Recognition is scoped by the grammar; commit only the physical IDs belonging to the accepted
+#   production.
+# @param value Input value to inspect, normalize, serialize or store.
+# @return Recognized semantic node; a failed production may raise NoMatch.
 def institution(value):
     return node('institution',[node('text',value=str(value))])
 
 
 
+## @brief Emit the email metadata production.
+# @details Recognition is scoped by the grammar; commit only the physical IDs belonging to the accepted
+#   production.
+# @param value Input value to inspect, normalize, serialize or store.
+# @return Recognized semantic node; a failed production may raise NoMatch.
 def email(value):
     return node('email',[node('text',value=str(value))])
 
 
 
+## @brief PAGE controls grammar order, optional alternatives and repetition.
+# @details Recognition is scoped by the grammar; commit only the physical IDs belonging to the accepted
+#   production.
+# @param ctx Current physical or parser context; restrict all lookups to its inherited scope.
+# @return Recognized semantic node; a failed production may raise NoMatch.
 def page(ctx):
     """PAGE controls grammar order, optional alternatives and repetition."""
     with ctx.production():
+        # Non-layout marks remain accounted for on the physical sheet, but
+        # cannot be offered to prose, maths or figure productions.
         outside=outside_items(ctx)
         with ctx.scope([g for g in ctx.available() if g['id'] not in outside]):
+            # Margin candidates are excluded from body scope only after
+            # the appropriate header/footer evidence has been established.
             head,head_rules=margin_candidate(ctx,True)
             head_node=header(ctx,head) if head else None
             rules=horizontal_separator(ctx,head_rules)
@@ -154,8 +209,12 @@ def page(ctx):
             notes,note_rules=footnote_candidate(ctx,[g for g in ctx.available() if g['id'] not in tail])
             if notes and not optional_probe(ctx,lambda c:footnote_section(c,notes)):
                 notes,note_rules=[],[]
+            # Reserve the accepted trailing notes before recognizing body
+            # regions, preventing the paragraph fallback from owning them.
             tail.update(g['id'] for g in list_flat(notes)+note_rules)
             regions=[]
+            # REGION repetition is bounded by the inherited body scope,
+            # not by re-scanning the whole physical page on each call.
             with ctx.scope([g for g in ctx.available() if g['id'] not in tail]):
                 while item:=region(ctx):
                     regions.append(item)
@@ -171,16 +230,33 @@ def page(ctx):
 
 
 
+## @brief Recognize and consume a page header only from its assigned margin scope.
+# @details Recognition is scoped by the grammar; commit only the physical IDs belonging to the accepted
+#   production.
+# @param ctx Current physical or parser context; restrict all lookups to its inherited scope.
+# @param items Physical records in the current inherited scope.
+# @return Semantic header node, or ordinary grammatical rejection.
 def header(ctx,items=None):
     return claim_margin(ctx,'header',margin_candidate(ctx,True)[0] if items is None else items,lambda c:row_content(c,[maths_order(c)],[],lambda q:[text(q)],url))
 
 
 
+## @brief Recognize and consume a page footer from its isolated margin scope.
+# @details Recognition is scoped by the grammar; commit only the physical IDs belonging to the accepted
+#   production.
+# @param ctx Current physical or parser context; restrict all lookups to its inherited scope.
+# @param items Physical records in the current inherited scope.
+# @return Semantic footer node, or ordinary grammatical rejection.
 def footer(ctx,items=None):
     return claim_margin(ctx,'footer',margin_candidate(ctx,False)[0] if items is None else items,lambda c:row_content(c,[maths_order(c)],[],lambda q:[text(q)],url))
 
 
 
+## @brief Recognize one region, then call COLUMN once for each sibling.
+# @details Recognition is scoped by the grammar; commit only the physical IDs belonging to the accepted
+#   production.
+# @param ctx Current physical or parser context; restrict all lookups to its inherited scope.
+# @return Recognized semantic node; a failed production may raise NoMatch.
 def region(ctx):
     """Recognize one region, then call COLUMN once for each sibling."""
     items=ctx.available()
@@ -203,6 +279,12 @@ def region(ctx):
 
 
 
+## @brief COLUMN repeats BLOCK in its own scope; unrecognised ink stays intact.
+# @details Recognition is scoped by the grammar; commit only the physical IDs belonging to the accepted
+#   production.
+# @param ctx Current physical or parser context; restrict all lookups to its inherited scope.
+# @param allow_empty Permit an empty column only when grammar requires the initial region.
+# @return Recognized semantic node; a failed production may raise NoMatch.
 def column(ctx,allow_empty=False):
     """COLUMN repeats BLOCK in its own scope; unrecognised ink stays intact."""
     items=ctx.available()
@@ -245,6 +327,15 @@ def column(ctx,allow_empty=False):
 
 
 
+## @brief Try the approved block alternatives in grammar order, leaving paragraph as fallback.
+# @details Recognition is scoped by the grammar; commit only the physical IDs belonging to the accepted
+#   production.
+# @param ctx Current physical or parser context; restrict all lookups to its inherited scope.
+# @param rows Ordered physical rows, preserving the caller's grouping and order.
+# @param normal Estimated normal line spacing of the surrounding text.
+# @param body Body-region recognition context.
+# @param previous Previously accepted sibling semantic nodes, used as context.
+# @return First matching grammatical block node.
 def block(ctx,rows=None,normal=None,body=None,previous=()):
     rows=block_rows(ctx,ctx.available('glyphs')) if rows is None else rows
     return alternative(ctx,lambda c:table(c,rows,normal),lambda c:figure(c,rows,normal),
@@ -253,6 +344,13 @@ def block(ctx,rows=None,normal=None,body=None,previous=()):
 
 
 
+## @brief Recognize consecutive prose or maths-containing lines as one paragraph.
+# @details Recognition is scoped by the grammar; commit only the physical IDs belonging to the accepted
+#   production.
+# @param ctx Current physical or parser context; restrict all lookups to its inherited scope.
+# @param rows Ordered physical rows, preserving the caller's grouping and order.
+# @param normal Estimated normal line spacing of the surrounding text.
+# @return Recognized semantic node; a failed production may raise NoMatch.
 def paragraph(ctx,rows=None,normal=None):
     rows=block_rows(ctx,ctx.available('glyphs')) if rows is None else rows
     if not rows:
@@ -285,6 +383,14 @@ def paragraph(ctx,rows=None,normal=None):
 
 
 
+## @brief Recognize a heading using positive layout and typography evidence.
+# @details Recognition is scoped by the grammar; commit only the physical IDs belonging to the accepted
+#   production.
+# @param ctx Current physical or parser context; restrict all lookups to its inherited scope.
+# @param rows Ordered physical rows, preserving the caller's grouping and order.
+# @param normal Estimated normal line spacing of the surrounding text.
+# @param body Body-region recognition context.
+# @return Recognized semantic node; a failed production may raise NoMatch.
 def heading(ctx,rows=None,normal=None,body=None):
     rows=block_rows(ctx,ctx.available('glyphs')) if rows is None else rows
     if not rows:
@@ -320,11 +426,18 @@ def heading(ctx,rows=None,normal=None,body=None):
 
 
 
+## @brief Use V4 detection, then parse original glyphs with recursive maths.
+# @details Recognition is scoped by the grammar; commit only the physical IDs belonging to the accepted
+#   production.
+# @param ctx Current physical or parser context; restrict all lookups to its inherited scope.
+# @return Recognized textual and mathematical content in the current scope.
 def text_content(ctx):
     """Use V4 detection, then parse original glyphs with recursive maths."""
     gs=maths_order(ctx)
     if not gs:
         raise NoMatch()
+    # Detector and native array candidates are proposals of occurrence
+    # membership, not a second semantic grammar.
     groups=neural_math(ctx,gs)
     owners={k:i for i,g in enumerate(groups) for k in g}
     # Preserve reading order; a formula proposal cannot consume another
@@ -336,6 +449,8 @@ def text_content(ctx):
         while end<len(gs) and owners.get(gs[end]['id'])==owner:
             end+=1
         group=gs[start:end]
+        # Whitespace and non-mathematical sibling runs stay in text; they
+        # must not be appended to an unrelated expression.
         if owner is None or all(glyph_value(g).isspace() for g in group):
             out.append(scoped(ctx,group,text))
         else:
@@ -344,6 +459,8 @@ def text_content(ctx):
                        if all(box_contains_center(g,q) for g in group)]
             bars=[r for r in maths_rules(ctx) if geo.contains(b,r['bbox'],tol) or
                   any(geo.contains(q,r['bbox'],tol) for q in proposals)]
+            # A rejected maths production rolls back before the same
+            # group is offered to the ordinary text fallback.
             with ctx.scope(group+bars):
                 formula=optional(ctx,mathml_expression)
                 out.append(formula if formula is not None else text(ctx))
@@ -352,6 +469,11 @@ def text_content(ctx):
 
 
 
+## @brief Compact ordinary text owns its glyph IDs; decorated text has explicit children.
+# @details Recognition is scoped by the grammar; commit only the physical IDs belonging to the accepted
+#   production.
+# @param ctx Current physical or parser context; restrict all lookups to its inherited scope.
+# @return Semantic text node with its owned physical IDs and optional children.
 def text(ctx):
     """Compact ordinary text owns its glyph IDs; decorated text has explicit children."""
     items=ctx.available('glyphs')
@@ -400,6 +522,12 @@ def text(ctx):
 
 
 
+## @brief Recognize text within the current line while respecting formula and URL ownership.
+# @details Recognition is scoped by the grammar; commit only the physical IDs belonging to the accepted
+#   production.
+# @param ctx Current physical or parser context; restrict all lookups to its inherited scope.
+# @param decorated_only Restrict recognition to decorated text elements.
+# @return Recognized text element or ordinary grammatical rejection.
 def text_element(ctx,decorated_only=False):
     if decorated_only:
         return decorated_expression(ctx)
@@ -408,9 +536,16 @@ def text_element(ctx,decorated_only=False):
     return alternative(ctx,url,decorated_expression,ordinary_glyph)
 
 
+## @brief Consume a complete lexical URL candidate; never reparse its syntax.
+# @details Recognition is scoped by the grammar; commit only the physical IDs belonging to the accepted
+#   production.
+# @param ctx Current physical or parser context; restrict all lookups to its inherited scope.
+# @return Recognized semantic node; a failed production may raise NoMatch.
 def url(ctx):
     """Consume a complete lexical URL candidate; never reparse its syntax."""
     items=ctx.available('glyphs')
+    # URI recognition was performed by the physical preprocessor; this
+    # production only checks complete membership and consumes its IDs.
     ids={g['id'] for g in items}
     if not ids:
         raise NoMatch()
@@ -426,6 +561,14 @@ def url(ctx):
 
 
 
+## @brief TABLE proposes a leading region; cells are disjoint before parsing. Text alignment network
+#   inspired by Camelot and logical rows by Nurminen.
+# @details Recognition is scoped by the grammar; commit only the physical IDs belonging to the accepted
+#   production.
+# @param ctx Current physical or parser context; restrict all lookups to its inherited scope.
+# @param rows Ordered physical rows, preserving the caller's grouping and order.
+# @param normal Estimated normal line spacing of the surrounding text.
+# @return Recognized semantic node; a failed production may raise NoMatch.
 def table(ctx,rows=None,normal=None):
     """TABLE proposes a leading region; cells are disjoint before parsing.
     Text alignment network inspired by Camelot and logical rows by Nurminen.
@@ -433,6 +576,8 @@ def table(ctx,rows=None,normal=None):
     rows=block_rows(ctx,ctx.available('glyphs')) if rows is None else rows
     if not rows or ctx.page.get('raster_bbox'):
         raise NoMatch()
+    # Give positively identified Boolean grids a semantic TABLE node
+    # before offering more general table or mathematical alternatives.
     if recognised:=optional(ctx,lambda c:bracketed_truth_table(c,table_row,rows[0])):
         return recognised
     if recognised:=optional(ctx,lambda c:profiled_table(c,rows,table_row,caption)):
@@ -478,7 +623,7 @@ def table(ctx,rows=None,normal=None):
     box=geo.bounds(list_flat(band)+rules)
     rule_ids={g['id'] for g in rules}
     # Graphics that are not table rules are obstacles, not table content.
-    if any(g['id'] not in rule_ids and geo.overlap(box,g['bbox'],0)>0
+    if any(g['id'] not in rule_ids and g['id'] not in ctx.page.get('shared_table_rule_ids',[]) and geo.overlap(box,g['bbox'],0)>0
            and geo.overlap(box,g['bbox'],1)>0 for g in ctx.available('images')+ctx.available('paths')
            if not (g['kind']=='paths' and (g['bbox'][2]-g['bbox'][0]<=geo.size(band[0])
                                           or g['bbox'][3]-g['bbox'][1]<=geo.size(band[0])))):
@@ -494,15 +639,30 @@ def table(ctx,rows=None,normal=None):
         if ctx.available():
             raise NoMatch()
     following=[r for r in rows if all(g['id'] not in ctx.consumed for g in r)]
-    return node('table',[title,*out,table_caption(ctx,following,box,parse_caption=caption)],items=rules)
+    from table_profiles import truth_table_evidence
+    truth=truth_table_evidence([[gs for gs,_ in cells] for cells in plans])
+    return node('table',[title,*out,table_caption(ctx,following,box,parse_caption=caption)],
+                items=rules,**({'table_kind':'truth_table'} if truth else {}))
 
 
 
+## @brief Recognize the title of an already scoped table.
+# @details Recognition is scoped by the grammar; commit only the physical IDs belonging to the accepted
+#   production.
+# @param ctx Current physical or parser context; restrict all lookups to its inherited scope.
+# @return Recognized semantic node; a failed production may raise NoMatch.
 def table_title(ctx):
     return node('table_title',one_or_more(ctx,paragraph))
 
 
 
+## @brief Recognize every disjoint cell of a physical row using the assigned grid positions.
+# @details Recognition is scoped by the grammar; commit only the physical IDs belonging to the accepted
+#   production.
+# @param ctx Current physical or parser context; restrict all lookups to its inherited scope.
+# @param cells Physical glyph groups for each cell in the current row.
+# @param positions Grid coordinates and spans of the row's cells.
+# @return Recognized semantic node; a failed production may raise NoMatch.
 def table_row(ctx,cells,positions):
     children=[]
     for (gs,box),position in zip(cells,positions):
@@ -512,6 +672,13 @@ def table_row(ctx,cells,positions):
 
 
 
+## @brief Parse one cell's contents in its inherited scope and retain its position.
+# @details Recognition is scoped by the grammar; commit only the physical IDs belonging to the accepted
+#   production.
+# @param ctx Current physical or parser context; restrict all lookups to its inherited scope.
+# @param box Bounding rectangle in the current displayed coordinate system.
+# @param position Grid cell row, column and span metadata.
+# @return Recognized semantic node; a failed production may raise NoMatch.
 def table_cell(ctx,box=None,**position):
     # Same block/paragraph production, but wholly within a single cell.
     children=[]
@@ -522,6 +689,13 @@ def table_cell(ctx,box=None,**position):
 
 
 
+## @brief FIGURE recognises a leading graphic band, then owns its caption.
+# @details Recognition is scoped by the grammar; commit only the physical IDs belonging to the accepted
+#   production.
+# @param ctx Current physical or parser context; restrict all lookups to its inherited scope.
+# @param rows Ordered physical rows, preserving the caller's grouping and order.
+# @param normal Estimated normal line spacing of the surrounding text.
+# @return Recognized semantic node; a failed production may raise NoMatch.
 def figure(ctx,rows=None,normal=None):
     """FIGURE recognises a leading graphic band, then owns its caption."""
     if ctx.page.get('raster_bbox'):
@@ -535,6 +709,27 @@ def figure(ctx,rows=None,normal=None):
               and not first.intersection(q['glyph_ids'])
               and set(q['glyph_ids']+q['rule_ids'])<=ctx.scope_ids-ctx.consumed
               for k in q['rule_ids']}
+    # A compound PDF path can hold rules from multiple independent tables.
+    # Its union envelope is not a native figure; leave its original ID to
+    # the enclosing column rather than claiming unrelated prose.
+    reserved.update(ctx.page.get('shared_table_rule_ids',[]))
+    # The physical preprocessor has already associated isolated top labels
+    # with an uncaptioned vector diagram. Accept the complete candidate only
+    # when its leading glyph row is reached and every ID is still available.
+    # Pending members are reserved from the older native-band fallback.
+    available=ctx.scope_ids-ctx.consumed
+    for q in ctx.page.get('recognition_candidates',{}).get('figure',[]):
+        glyph_ids=set(q.get('glyph_ids',[]))
+        graphic_ids=set(q.get('graphic_ids',[]))
+        members=glyph_ids|graphic_ids
+        if not glyph_ids or not graphic_ids or not members<=available or graphic_ids&reserved:
+            continue
+        if first and first<=glyph_ids:
+            left,_,right,_=display_bounds(ctx,[ctx.objects[k] for k in ctx.scope_order])
+            with ctx.scope([ctx.objects[k] for k in members]):
+                picture=image(ctx,left,right,q['bbox'])
+            return node('figure',[picture])
+        reserved.update(graphic_ids)
     graphics=[g for g in ctx.available('images')+ctx.available('paths') if g['id'] not in reserved]
     candidates=[g for g in graphics if g['bbox'][2]-g['bbox'][0]>p['figure_min_width_em']*s
                     and g['bbox'][3]-g['bbox'][1]>p['figure_min_height_em']*s]
@@ -734,6 +929,14 @@ def figure(ctx,rows=None,normal=None):
 
 
 
+## @brief Recognize image evidence in the assigned figure scope without claiming unrelated text.
+# @details Recognition is scoped by the grammar; commit only the physical IDs belonging to the accepted
+#   production.
+# @param ctx Current physical or parser context; restrict all lookups to its inherited scope.
+# @param left Left boundary, delimiter or starting coordinate of the scoped object.
+# @param right Right boundary, delimiter or ending coordinate of the scoped object.
+# @param guided Optional detector or native region evidence for the figure.
+# @return Recognized semantic node; a failed production may raise NoMatch.
 def image(ctx,left,right,guided=None):
     if not (ctx.available('images') or ctx.available('paths')):
         raise NoMatch()
@@ -757,6 +960,13 @@ def image(ctx,left,right,guided=None):
 
 
 
+## @brief Recognize the shared caption production for tables and figures.
+# @details Recognition is scoped by the grammar; commit only the physical IDs belonging to the accepted
+#   production.
+# @param ctx Current physical or parser context; restrict all lookups to its inherited scope.
+# @param rows Ordered physical rows, preserving the caller's grouping and order.
+# @param normal Estimated normal line spacing of the surrounding text.
+# @return Recognized semantic node; a failed production may raise NoMatch.
 def caption(ctx,rows=None,normal=None):
     rows=block_rows(ctx,ctx.available('glyphs')) if rows is None else rows
     children=[]
@@ -769,6 +979,12 @@ def caption(ctx,rows=None,normal=None):
 
 
 
+## @brief Recognize a list or footnote marker only when its contextual conditions are present.
+# @details Recognition is scoped by the grammar; commit only the physical IDs belonging to the accepted
+#   production.
+# @param ctx Current physical or parser context; restrict all lookups to its inherited scope.
+# @param footnote Whether the marker belongs to the footnote grammar.
+# @return Recognized semantic node; a failed production may raise NoMatch.
 def item_marker(ctx,footnote=False):
     rows=block_rows(ctx,ctx.available('glyphs'))
     if not rows:
@@ -791,6 +1007,14 @@ def item_marker(ctx,footnote=False):
 
 
 
+## @brief Recognize a marker and its following grammatical blocks as one item.
+# @details Recognition is scoped by the grammar; commit only the physical IDs belonging to the accepted
+#   production.
+# @param ctx Current physical or parser context; restrict all lookups to its inherited scope.
+# @param rows Ordered physical rows, preserving the caller's grouping and order.
+# @param normal Estimated normal line spacing of the surrounding text.
+# @param footnote Whether the marker belongs to the footnote grammar.
+# @return Recognized semantic node; a failed production may raise NoMatch.
 def list_item(ctx,rows=None,normal=None,footnote=False):
     rows=block_rows(ctx,ctx.available('glyphs')) if rows is None else rows
     extent=item_rows(ctx,rows,normal,footnote)
@@ -805,6 +1029,13 @@ def list_item(ctx,rows=None,normal=None,footnote=False):
 
 
 
+## @brief Recognize a sequence of list items within the current layout scope.
+# @details Recognition is scoped by the grammar; commit only the physical IDs belonging to the accepted
+#   production.
+# @param ctx Current physical or parser context; restrict all lookups to its inherited scope.
+# @param rows Ordered physical rows, preserving the caller's grouping and order.
+# @param normal Estimated normal line spacing of the surrounding text.
+# @return Recognized semantic node; a failed production may raise NoMatch.
 def list(ctx,rows=None,normal=None):
     rows=block_rows(ctx,ctx.available('glyphs')) if rows is None else rows
     extent=item_rows(ctx,rows,normal)
@@ -829,16 +1060,34 @@ def list(ctx,rows=None,normal=None):
 
 
 
+## @brief Recognize the marker of a scoped footnote.
+# @details Recognition is scoped by the grammar; commit only the physical IDs belonging to the accepted
+#   production.
+# @param ctx Current physical or parser context; restrict all lookups to its inherited scope.
+# @return Semantic footnote marker node.
 def footnote_marker(ctx):
     return item_marker(ctx,footnote=True)
 
 
 
+## @brief Recognize a complete footnote, not ordinary body prose.
+# @details Recognition is scoped by the grammar; commit only the physical IDs belonging to the accepted
+#   production.
+# @param ctx Current physical or parser context; restrict all lookups to its inherited scope.
+# @param rows Ordered physical rows, preserving the caller's grouping and order.
+# @param normal Estimated normal line spacing of the surrounding text.
+# @return Recognized semantic footnote with marker and scoped content.
 def footnote(ctx,rows=None,normal=None):
     return list_item(ctx,rows,normal,footnote=True)
 
 
 
+## @brief Recognize the scoped footnote group at the end of a logical page.
+# @details Recognition is scoped by the grammar; commit only the physical IDs belonging to the accepted
+#   production.
+# @param ctx Current physical or parser context; restrict all lookups to its inherited scope.
+# @param groups Grouped physical operand, script or content records.
+# @return Recognized semantic node; a failed production may raise NoMatch.
 def footnote_section(ctx,groups):
     out=[]
     for items in groups:
@@ -852,6 +1101,12 @@ def footnote_section(ctx,groups):
 
 
 
+## @brief A standalone horizontal divider in the enclosing block scope.
+# @details Recognition is scoped by the grammar; commit only the physical IDs belonging to the accepted
+#   production.
+# @param ctx Current physical or parser context; restrict all lookups to its inherited scope.
+# @param previous Previously accepted sibling semantic nodes, used as context.
+# @return Recognized semantic node; a failed production may raise NoMatch.
 def block_separator(ctx,previous=()):
     """A standalone horizontal divider in the enclosing block scope."""
     gs=ctx.available('glyphs')
@@ -870,6 +1125,12 @@ def block_separator(ctx,previous=()):
 
 
 
+## @brief Consume physical rules as boundary clues, not semantic nodes.
+# @details Recognition is scoped by the grammar; commit only the physical IDs belonging to the accepted
+#   production.
+# @param ctx Current physical or parser context; restrict all lookups to its inherited scope.
+# @param rules Eligible physical rules in the same local scope.
+# @return Separator node or ordinary grammatical rejection.
 def horizontal_separator(ctx,rules):
     """Consume physical rules as boundary clues, not semantic nodes.
 

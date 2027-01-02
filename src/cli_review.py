@@ -30,14 +30,26 @@ import line_review
 packed = catalogue.packed
 
 
+## @brief Describe a Unicode value using character names rather than visual guesses.
+# @details Keep reviewer actions tied to the selected document and its current physical revision.
+# @param text Input text containing Unicode characters.
+# @return Human-readable Unicode name or sequence of names.
 def unicode_name(text):
     return ' + '.join(unicodedata.name(c, f'U+{ord(c):04X}') for c in text) if text is not None else '—'
 
 
+## @brief Check whether a Unicode value can be displayed and edited in Glyph Review.
+# @details Keep reviewer actions tied to the selected document and its current physical revision.
+# @param char Unicode text to validate or present.
+# @return Boolean result of the stated condition.
 def reviewable(char):
     return char is None or not char.isspace()
 
 
+## @brief Expose the safe reviewer fields of a catalogue row.
+# @details Keep reviewer actions tied to the selected document and its current physical revision.
+# @param row One row of physical glyphs or the zero-based row index where applicable.
+# @return Reviewer-facing dictionary of the glyph's effective fields.
 def public(row):
     result = dict(row)
     result['name'] = unicode_name(result['char'])
@@ -45,6 +57,12 @@ def public(row):
     return result
 
 
+## @brief One page reader for both document and occurrence review.
+# @details Keep reviewer actions tied to the selected document and its current physical revision.
+# @param db Open SQLite connection for the current catalogue operation.
+# @param document Selected document or registered document record.
+# @param number Physical or logical page number as defined by the caller.
+# @return Physical sheet payload containing the scene, semantic layout and current labels.
 def registered_page(db, document, number):
     """One page reader for both document and occurrence review."""
     offsets = catalogue.page_index(db, document)
@@ -63,14 +81,27 @@ def registered_page(db, document, number):
                 layout=sheet,line_review=line_review.status(db,document,data))
 
 
+## @brief Index the logical page layout by physical sheet for review navigation.
+# @details Keep reviewer actions tied to the selected document and its current physical revision.
+# @param document Selected document or registered document record.
+# @return Mapping of the resulting fields.
 def layout_sheets(document):
     return {p['number']:p for p in layout_data(document).get('document',{}).get('children',[]) if p.get('type')=='physical_page'}
 
 
+## @brief One viewport per logical page, without changing physical occurrence IDs.
+# @details Keep reviewer actions tied to the selected document and its current physical revision.
+# @param db Open SQLite connection for the current catalogue operation.
+# @param document Selected document or registered document record.
+# @return Logical page views and glyph navigation data for the selected document.
 def review_navigation(db, document):
     """One viewport per logical page, without changing physical occurrence IDs."""
     sheets=layout_sheets(document)
     views=[]; owners={}; first={}
+    ## @brief Walk the semantic tree to find referenced physical occurrences.
+    # @details Keep reviewer actions tied to the selected document and its current physical revision.
+    # @param node Current semantic or scene node to traverse.
+    # @return Yields the matching records in traversal order; does not return a materialized collection.
     def occurrences(node):
         yield from node.get('objects',[])
         yield from node.get('unassigned_glyphs',[])
@@ -109,15 +140,29 @@ def review_navigation(db, document):
                 layout_warning=None if sheets else 'Semantic layout missing or outdated. Run ./dex refresh to repair the layout before reviewing logical pages.')
 
 
+## @brief Extract documented productions from Markdown's ANTLR code fences.
+# @details Keep reviewer actions tied to the selected document and its current physical revision.
+# @param markdown Documented grammar source.
+# @return Grammar production names and their documented definitions.
 def grammar_productions(markdown):
     """Extract documented productions from Markdown's ANTLR code fences."""
     grammar='\n'.join(re.findall(r'^```antlr\s*\n(.*?)^```[ \t]*$',markdown,re.M|re.S))
     return dict(re.findall(r'^([a-z_]+)\s*\n\s*:(.*?);',grammar,re.M|re.S))
 
 
+## @brief Project the grammar onto visible classes at their shallowest rank.
+# @details Keep reviewer actions tied to the selected document and its current physical revision.
+# @param grammar Parsed documented grammar productions.
+# @param classes Layout classes included in the reviewer hierarchy.
+# @return Layout hierarchy used by the review panel.
 def layout_tree(grammar, classes):
     """Project the grammar onto visible classes at their shallowest rank."""
     productions=grammar_productions(grammar)
+    ## @brief Build the next document selector hierarchy level without losing its path.
+    # @details Keep reviewer actions tied to the selected document and its current physical revision.
+    # @param name Name or identifier used for the requested lookup.
+    # @param trail Ancestor production names used to prevent recursion cycles.
+    # @return Yields the matching records in traversal order; does not return a materialized collection.
     def children(name,trail=()):
         body=productions.get(name,'')
         names=re.findall(r'[a-z_]+',body)
@@ -141,6 +186,13 @@ def layout_tree(grammar, classes):
     return root['children']+[dict(name=name,children=[]) for name in sorted(set(classes)-seen)]
 
 
+## @brief Discover paths at startup; index only requested documents in memory.
+# @details Keep reviewer actions tied to the selected document and its current physical revision.
+# @param directory Directory containing the selected project data or catalogue.
+# @param output Output destination for the requested operation.
+# @param config_path Path of the project configuration file.
+# @param document Selected document or registered document record.
+# @return Exit status after the local reviewer server stops.
 def review(directory, output, config_path=None, document=None):
     """Discover paths at startup; index only requested documents in memory."""
     root=Path(output).resolve()
@@ -153,6 +205,10 @@ def review(directory, output, config_path=None, document=None):
     token=secrets.token_urlsafe(24)
     config_path=Path(config_path or Path(__file__).resolve().parent.parent/'dex.conf')
     config_lock=Lock()
+    ## @brief Read or persist layout display preferences without changing document recognition.
+    # @details Keep reviewer actions tied to the selected document and its current physical revision.
+    # @param update Optional replacement settings; omitted to read current settings.
+    # @return Mapping of the resulting fields.
     def preferences(update=None):
         with config_lock:
             config=json.loads(config_path.read_text(encoding='utf-8'))
@@ -179,6 +235,11 @@ def review(directory, output, config_path=None, document=None):
                     renamed=True
             if renamed:
                 atomic_json(config_path,config)
+            ## @brief Normalize a reviewer input for consistent lookup.
+            # @details Keep reviewer actions tied to the selected document and its current physical
+            #   revision.
+            # @param value Input value to inspect, normalize, serialize or store.
+            # @return Validated layout preference dictionary; raises ValueError if invalid.
             def normalized(value):
                 if not isinstance(value,dict) or not {'enabled','color'}<=set(value) or set(value)-{'enabled','color','pattern','opacity'}:
                     raise ValueError('Invalid layout preference')
@@ -197,6 +258,10 @@ def review(directory, output, config_path=None, document=None):
                 config.setdefault('reviewer',{})['document_structure']=classes
                 atomic_json(config_path,config)
             return {name:normalized(value) for name,value in classes.items()}
+    ## @brief Read or update the saved review pane width.
+    # @details Keep reviewer actions tied to the selected document and its current physical revision.
+    # @param update Optional replacement settings; omitted to read current settings.
+    # @return Current persisted or default pane width.
     def pane_width(update=None):
         with config_lock:
             config=json.loads(config_path.read_text(encoding='utf-8'))
@@ -213,6 +278,13 @@ def review(directory, output, config_path=None, document=None):
     html=(source/'review.html').read_text(encoding='utf-8').replace('__LAYOUT_TREE__',json.dumps(tree)).replace('__SCENE_JS__',(source/'scene.js').read_text(encoding='utf-8')).replace('__TOKEN__',token)
 
     class Handler(BaseHTTPRequestHandler):
+        ## @brief Encode and send an HTTP response from the local reviewer.
+        # @details Keep reviewer actions tied to the selected document and its current physical revision.
+        # @param self Current instance and its local state.
+        # @param data Structured request, response or persistent record for the operation.
+        # @param status Recognition or document revision status.
+        # @param kind Requested record, object or grammatical node type.
+        # @return None; effects are applied to the explicitly provided state or destination.
         def reply(self,data,status=200,kind='application/json; charset=utf-8'):
             out=(packed(data) if kind.startswith('application/json') else data).encode('utf-8')
             self.send_response(status)
@@ -222,8 +294,18 @@ def review(directory, output, config_path=None, document=None):
             self.send_header('X-Content-Type-Options','nosniff')
             self.end_headers()
             self.wfile.write(out)
+        ## @brief Handle HTTP request logging without cluttering the extraction console.
+        # @details Keep reviewer actions tied to the selected document and its current physical revision.
+        # @param self Current instance and its local state.
+        # @param args Arguments supplied to the command or callable.
+        # @return None; effects are applied to the explicitly provided state or destination.
         def log_message(self,*args):
             pass
+        ## @brief Dispatch a local review API request and select the appropriate response.
+        # @details Keep reviewer actions tied to the selected document and its current physical revision.
+        # @param self Current instance and its local state.
+        # @param post Whether this HTTP operation is a POST request.
+        # @return None; effects are applied to the explicitly provided state or destination.
         def route(self,post=False):
             # No remote origin or DNS rebinding access to the local dictionary.
             if self.headers.get('Host') not in ('127.0.0.1:8765','localhost:8765'):
@@ -242,6 +324,11 @@ def review(directory, output, config_path=None, document=None):
                         raise ValueError('Too many Unicode characters')
                     self.reply({c:unicode_name(c) for c in chars});return
                 with request_lock, db:
+                    ## @brief Resolve and register the document selected by the review client.
+                    # @details Keep reviewer actions tied to the selected document and its current
+                    #   physical revision.
+                    # @param doc Input document handle or selected registered document identifier.
+                    # @return Selected registered document row or a lookup exception.
                     def selected_document(doc):
                         if doc in paths:
                             path=paths[doc]
@@ -353,7 +440,15 @@ def review(directory, output, config_path=None, document=None):
                 self.reply(result)
             except (ValueError,KeyError,TypeError,OSError,sqlite3.Error) as e:
                 self.reply({'error':str(e)},400)
+        ## @brief Route a read-only HTTP request.
+        # @details Keep reviewer actions tied to the selected document and its current physical revision.
+        # @param self Current instance and its local state.
+        # @return None; effects are applied to the explicitly provided state or destination.
         def do_GET(self): self.route()
+        ## @brief Route an HTTP request that may persist an explicit review action.
+        # @details Keep reviewer actions tied to the selected document and its current physical revision.
+        # @param self Current instance and its local state.
+        # @return None; effects are applied to the explicitly provided state or destination.
         def do_POST(self): self.route(True)
 
     with closing(db), ThreadingHTTPServer(('127.0.0.1',8765),Handler) as server:

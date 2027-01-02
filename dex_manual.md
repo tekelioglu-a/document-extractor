@@ -2595,3 +2595,137 @@ All Python module filenames use underscores; public CLI commands are
 unchanged. URL normalisation remains confined to the physical URI
 recogniser: en dashes inside valid URL candidates become ASCII hyphens,
 with original glyphs and physical IDs preserved.
+
+
+## DEX 0.3.11 — aligned mathematical rows and spanning annotations
+
+A local formula containing two or more compact, aligned relations is now
+recognized as distinct equation rows, even when the row's glyphs are tightly
+spaced. A physical-column window can supply this evidence when V4 does not
+detect a formula. Detector rectangles remain useful scope limits; ordinary
+prose and independent horizontal vectors are not converted into equation
+arrays merely because two baselines are present.
+
+The shared array grid in `table_profiles.py` stores original cell glyph IDs
+and explicit zero-based `spans` descriptors (row, column, rowspan, colspan)
+in the physical mathematical-array candidate. A small isolated vertical
+arrow, optionally accompanied by a short label, between two identically
+aligned data-row patterns is a spanning side annotation, not a third
+logical row. Independent side-by-side diagrams with short labels are
+partitioned before the main parser sees their cells. Full-height side
+annotations are emitted beside an inner data mtable in the same mrow: a
+stretchy vertical arrow can therefore stretch against the complete table
+rather than depending on MathML rowspan rendering. Other spans retain their
+standard rowspan/columnspan attributes and covered slots are omitted.
+A real blank cell remains an empty mtd. The reviewer and RAG preserve these
+MathML attributes, including explicit positive widths for mspace and
+minimum sizes for stretchy arrows. Physical advances are measured in em;
+a geometric gap between consecutive array groups is emitted as non-owning
+spacing, with no fabricated physical glyph ID.
+
+The preprocessor rejects clipped upright prose words at formula boundaries.
+A fully enclosed Roman connective in a mathematical cell (e.g. “or”) is
+represented by mtext, not a sequence of mathematical identifiers. Compound
+PDF paths containing only straight rules belonging to multiple independently
+profiled tables are reserved from figure recognition. Their original path
+ID remains owned by the enclosing column; no artificial figure or duplicate
+path is emitted.
+The profile signature revision is bumped so older provisional evidence
+is regenerated when the parser prepares a page.
+
+Unbracketed and bracketed Boolean truth tables share the semantic TABLE
+production; assignment cells must supply positive Boolean evidence and a
+header row. Transition diagrams containing + and 0 are not automatically
+truth tables. The normal MathML productions continue to recognize fenced
+arrays, grouped equations, piecewise functions, vertical vectors, nested
+arrays and compound delimiters. The existing bounded native parser fallback
+remains for legacy scopes; very large grids should be supplied by the
+physical preprocessor rather than guessed across unrelated siblings.
+
+No change is made to timestamped output directory creation, CLI switches,
+reference font recognition or URI normalization. Reviewer and edited
+MathML allow positive row and column spans as well as width and minsize.
+The display of general spans and stretchy operators remains dependent on
+the external MathML renderer.
+
+Maintained Python functions and named JavaScript functions are documented
+with Doxygen-style brief, detailed purpose, parameter and return comments.
+The source retains comments explaining the physical/grammatical boundary,
+scope restrictions, rollback, and output provenance.
+
+### Independent equation baselines (0.3.11 cumulative correction)
+
+A detector bounding box can enclose two complete equations on separate
+baselines. In IntroCyb.pdf, Ex. 4, the gap near the relation operator produced
+two apparent grid columns, and the long right-hand cells failed the compact
+array check. The ordinary display-formula fallback subsequently combined
+the glyphs of both rows horizontally.
+
+In `src/table_profiles.py`, `equation_row_anchors()` shares the original
+compact relation evidence with `aligned_equation_rows()`. Native discovery
+still needs the earlier aligned anchors; a scoped formula proposal can
+instead provide complete independent equation evidence (visible operands
+on both sides). `array_cells()` preserves the separate baseline partition.
+If a grid fails the compact-cell check, `mathematical_array_grid()` tests
+the original rows, combining cells only inside each baseline, and emits a
+one-column physical array candidate if the evidence is sufficient. Explicit
+spans are not flattened by this fallback. The existing lexical precision
+limits continue to apply: it is not an unrestricted multiline equation
+recogniser.
+
+The parser consumes those physical cell IDs using the existing transactional
+MathML array production, with scripts reconstructed recursively within each
+cell. The result is an mtable containing one mtd per mtr, not a merged
+horizontal expression. The RAG export preserves the complete MathML.
+The physical profile signature revision is 8, so outdated candidates are
+recomputed during page preparation.
+
+The new focused replay tests verify distinct numbered rows, correct local
+superscript binding, unique glyph ownership and identical RAG MathML.
+No new grammatical production, URL rule, output management, or CLI command
+is introduced.
+
+### Detached leading labels inside figures (0.3.11 cumulative correction)
+
+On IntroCyb printed pages 22 and 23 (physical sheet 16), V4 already
+identified the complete vector-diagram rectangles. The first native paths
+started below the leading labels. The old native-band recognition rejected
+or skipped those labels, leaving them as independent overlapping paragraphs.
+This did not duplicate their physical IDs; it assigned them to the wrong
+semantic owner. Page 23 also accepted the figure before the preceding
+introductory text.
+
+`layout_entities.figure_membership()` now publishes positive, non-owning
+membership for isolated uncaptioned vector figures with detached leading
+labels. It uses reconciled detector rectangles, native vector support,
+original glyph IDs, and competing text/table/formula/caption evidence.
+Table rules and shared table-rule IDs are excluded. Detected external
+captions and nearby native caption markers veto the specialised candidate,
+leaving the existing general caption recognition path intact. Raster-only,
+unbounded, ambiguous and overlapping detector cases retain the established
+fallback; the new rule does not attempt arbitrary figure segmentation.
+
+`physical_paragraph_profiles()` produces this evidence before line and
+paragraph profiling. In `physical.json`, the existing
+`recognition_candidates.figure` records retain their bounding boxes and
+may include `evidence: detached_figure_labels`, `glyph_ids` and
+`graphic_ids`. These are occurrence IDs, not new or consumed objects.
+The physical profile signature revision is 9. Logical-page contexts retain
+only whole candidates contained in their physical scope, translating the
+rectangle into local displayed coordinates without changing IDs.
+
+`paragraph_extent()` stops at the leading row of a complete, available
+figure plan, rather than merging that row into preceding prose. The
+existing recursive-descent `figure()` production accepts the plan only
+when its first row is reached and all candidate IDs are still within the
+unconsumed inherited scope. Pending graphic IDs are reserved from the
+legacy native-band fallback. The existing `image()` terminal owns the
+complete graphical content and labels transactionally. Table precedence,
+the figure grammar, original scene, caption handling, RAG projection and
+output publication are unchanged.
+
+The focused replay `tests/replay_figure_membership.py` reproduces the
+original defect using the previous source and confirms both figures in
+the revised source. It verifies physical ownership, surrounding paragraphs,
+crop rectangles and RAG structure, as well as the actual printed-page
+location. The independent mathematical-baseline regression remains intact.

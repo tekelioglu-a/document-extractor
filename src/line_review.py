@@ -19,13 +19,21 @@ MATH_LEAVES = {'mi', 'mn', 'mo', 'mtext', 'mspace', 'none', 'mprescripts'}
 MATH_ARITY = {'msub': 2, 'msup': 2, 'msubsup': 3, 'mover': 2, 'munder': 2,
               'munderover': 3, 'mfrac': 2, 'mroot': 2}
 MATH_GROUPS = {'mrow', 'msqrt', 'mmultiscripts', 'mtable', 'mtr', 'mtd'}
-MATH_ATTRIBUTES = {'stretchy', 'largeop', 'movablelimits', 'fence', 'separator', 'mathvariant','columnalign','rowalign','columnlines','rowlines'}
+MATH_ATTRIBUTES = {'stretchy', 'largeop', 'movablelimits', 'fence', 'separator', 'mathvariant','columnalign','rowalign','columnlines','rowlines','rowspan','columnspan','width','minsize'}
 
 
+## @brief Collect leaf physical IDs for a semantic line or group of nodes.
+# @details Apply explicit semantic edits without changing original physical ownership.
+# @param nodes Ordered collection of semantic or scene nodes.
+# @return Sorted list of physical occurrence identifiers owned by the supplied nodes.
 def ids(nodes):
     return sorted(k for n in nodes for c in catalogue.walk(n) for k in c.get('objects', []))
 
 
+## @brief LINE is a review unit, not a new grammar production.
+# @details Apply explicit semantic edits without changing original physical ownership.
+# @param paragraph Semantic paragraph containing text, line break and maths children.
+# @return List of resulting values in the order established by the implementation.
 def lines(paragraph):
     """LINE is a review unit, not a new grammar production."""
     result = [[]]
@@ -37,6 +45,10 @@ def lines(paragraph):
     return [r for r in result if r]
 
 
+## @brief Yield editable semantic lines with traceable physical ownership.
+# @details Apply explicit semantic edits without changing original physical ownership.
+# @param sheet Physical sheet or its semantic node for the current operation.
+# @return Yields the matching records in traversal order; does not return a materialized collection.
 def candidates(sheet):
     for p in catalogue.walk(sheet):
         if p['type'] in ('paragraph', 'heading'):
@@ -45,20 +57,36 @@ def candidates(sheet):
                     yield p, line
 
 
+## @brief Derive a stable correction key from the line's physical identities.
+# @details Apply explicit semantic edits without changing original physical ownership.
+# @param line Ordered semantic or physical line records for the operation.
+# @return Stable digest of the physical occurrence IDs comprising this line.
 def line_key(line):
     return catalogue.digest(ids(line))
 
 
+## @brief Serialize the editable text and embedded MathML of a semantic line.
+# @details Apply explicit semantic edits without changing original physical ownership.
+# @param line Ordered semantic or physical line records for the operation.
+# @return Editable textual form including serialized MathML expressions.
 def editor_value(line):
     return ''.join((' ' if i and not n.get('join_previous') else '') +
                    (n['mathml'] if n['type'] == 'mathml_expression' else n.get('value', '')) for i,n in enumerate(line))
 
 
+## @brief Read explicitly supplied Presentation MathML; no geometric inference.
+# @details Apply explicit semantic edits without changing original physical ownership.
+# @param e XML element whose local tag, attributes and children are inspected.
+# @return Validated semantic MathML node.
 def math_node(e):
     """Read explicitly supplied Presentation MathML; no geometric inference."""
     tag = e.tag.removeprefix('{'+MATH_NS+'}')
     if tag not in MATH_LEAVES | MATH_ARITY.keys() | MATH_GROUPS or set(e.attrib)-MATH_ATTRIBUTES:
         raise ValueError('Unsupported MathML element or attribute: '+tag)
+    # Manual MathML corrections must follow the same positive-span contract.
+    for key in ('rowspan','columnspan'):
+        if key in e.attrib and (tag!='mtd' or not re.fullmatch(r'[1-9][0-9]*',e.attrib[key])):
+            raise ValueError('Invalid MathML cell span: '+key)
     children = [math_node(c) for c in e]
     if ((tag in MATH_LEAVES and children) or
         (tag in MATH_ARITY and len(children)!=MATH_ARITY[tag]) or
@@ -85,6 +113,12 @@ def math_node(e):
     return result
 
 
+## @brief Keep exact line provenance; unchanged formula subtrees retain their IDs.
+# @details Apply explicit semantic edits without changing original physical ownership.
+# @param line Ordered semantic or physical line records for the operation.
+# @param value Input value to inspect, normalize, serialize or store.
+# @param heading Whether the edited semantic line belongs to a heading.
+# @return Validated replacement semantic nodes for the proposed edit.
 def replacement(line, value, heading=False):
     """Keep exact line provenance; unchanged formula subtrees retain their IDs."""
     if value is None:
@@ -140,10 +174,19 @@ def replacement(line, value, heading=False):
     return result
 
 
+## @brief Select correction journal entries still applicable to the current review.
+# @details Apply explicit semantic edits without changing original physical ownership.
+# @param corrections Effective document-local correction journal.
+# @return Mapping of the resulting fields.
 def active_edits(corrections):
     return {(r['sheet'],r['anchor']):r for r in corrections.get('line_edits',[]) if not r['undone']}
 
 
+## @brief Replay only exact source-line matches; prune empty optional productions.
+# @details Apply explicit semantic edits without changing original physical ownership.
+# @param base Candidate base glyphs or base semantic node.
+# @param edits Explicit saved semantic correction entries.
+# @return Tuple of the computed values in the order established by the implementation.
 def apply_sheet(base, edits):
     """Replay only exact source-line matches; prune empty optional productions."""
     if not edits:
@@ -151,6 +194,10 @@ def apply_sheet(base, edits):
     result=deepcopy(base)
     matched=set()
     original={p['number']:set(ids([p])) for p in base['children']}
+    ## @brief Traverse the current structure, carrying the caller's inherited context.
+    # @details Apply explicit semantic edits without changing original physical ownership.
+    # @param n Current tree node or local record under examination.
+    # @return Boolean result of the stated condition.
     def visit(n):
         if n['type'] in ('paragraph','heading'):
             children=[]
@@ -196,11 +243,26 @@ def apply_sheet(base, edits):
     return result, set(edits)-matched
 
 
+## @brief Report whether the stored line edits and layout revision are current.
+# @details Apply explicit semantic edits without changing original physical ownership.
+# @param db Open SQLite connection for the current catalogue operation.
+# @param record Registered document, glyph or dependency record for this operation.
+# @param data Structured request, response or persistent record for the operation.
+# @return Current layout or correction status information.
 def status(db, record, data):
     return dict(undo=bool(active_edits(catalogue.read_corrections(record))),
                 conflicts=len(data.get('line_review_conflicts',[])))
 
 
+## @brief Apply to fresh parser output or the saved uncorrected sheet of an edit.
+# @details Apply explicit semantic edits without changing original physical ownership.
+# @param db Open SQLite connection for the current catalogue operation.
+# @param record Registered document, glyph or dependency record for this operation.
+# @param data Structured request, response or persistent record for the operation.
+# @param refresh_base Whether to reset the stored uncorrected semantic layout before replay.
+# @param only_sheet Optional physical sheet number restricting replay.
+# @param corrections Effective document-local correction journal.
+# @return Semantic layout with applicable explicit corrections replayed.
 def replay(db, record, data, refresh_base=False, only_sheet=None, corrections=None):
     """Apply to fresh parser output or the saved uncorrected sheet of an edit."""
     own=corrections is None
@@ -242,6 +304,13 @@ def replay(db, record, data, refresh_base=False, only_sheet=None, corrections=No
     return conflicts
 
 
+## @brief Single transaction in the caller; publish only validated semantic data.
+# @details Apply explicit semantic edits without changing original physical ownership.
+# @param db Open SQLite connection for the current catalogue operation.
+# @param record Registered document, glyph or dependency record for this operation.
+# @param data Structured request, response or persistent record for the operation.
+# @param body Body-region recognition context.
+# @return Result describing the persisted line correction request.
 def save(db, record, data, body):
     """Single transaction in the caller; publish only validated semantic data."""
     from parser import validate

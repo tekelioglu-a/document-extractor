@@ -25,6 +25,9 @@ from fontTools.pens.transformPen import TransformPen
 from fontTools.pens.svgPathPen import SVGPathPen
 
 
+## @brief Detect native Linux, WSL (including WSL2) and native Windows.
+# @details Maintain the shared reference catalogue independently of document-local glyph decisions.
+# @return Tuple of the computed values in the order established by the implementation.
 def font_sources():
     """Detect native Linux, WSL (including WSL2) and native Windows."""
     system = platform.system()
@@ -41,6 +44,10 @@ def font_sources():
     return False, None
 
 
+## @brief Return unique installed font faces, or faces in an explicit directory.
+# @details Maintain the shared reference catalogue independently of document-local glyph decisions.
+# @param source Input document, source path or source metadata identifier.
+# @return Discovered font files and any associated discovery information.
 def discover(source):
     """Return unique installed font faces, or faces in an explicit directory."""
     linux, windows = font_sources()
@@ -79,6 +86,11 @@ def discover(source):
     return sorted(faces)
 
 
+## @brief Decode a font into common metadata and Unicode/outline records.
+# @details Maintain the shared reference catalogue independently of document-local glyph decisions.
+# @param path File path or physical path record for the current operation.
+# @param index Index or reference catalogue lookup used by the current operation.
+# @return Tuple of the computed values in the order established by the implementation.
 def read_face(path, index):
     """Decode a font into common metadata and Unicode/outline records.
 
@@ -87,6 +99,13 @@ def read_face(path, index):
     Type 1 glyph IDs are CharStrings order indices, not sfnt glyph IDs.
     Type 1 FontMatrix is applied to express outlines in 1000 units/em.
     """
+    ## @brief Yield reference glyph records using the font's Unicode mapping and native outline geometry.
+    # @details Maintain the shared reference catalogue independently of document-local glyph decisions.
+    # @param glyphs Physical glyph records or reference glyphs to inspect.
+    # @param cmap Font character-to-glyph mapping.
+    # @param ids Physical IDs or mapping of identifiers for the current operation.
+    # @param matrix Optional affine transformation matrix.
+    # @return Font reference glyph records selected by the character map.
     def records(glyphs, cmap, ids, matrix=None):
         # One outline extraction mechanism for both font formats.
         outlines = {}
@@ -126,12 +145,21 @@ def read_face(path, index):
 
 class TimestampFilter(logging.Filter):
     """Suppress only the irrelevant low timestamp diagnostic."""
+    ## @brief Select eligible reference glyph records rather than indexing unusable outlines.
+    # @details Maintain the shared reference catalogue independently of document-local glyph decisions.
+    # @param self Current instance and its local state.
+    # @param record Registered document, glyph or dependency record for this operation.
+    # @return Boolean result of the stated condition.
     def filter(self, record):
         return record.getMessage() not in (
             "'created' timestamp seems very low; regarding as unix timestamp",
             "'modified' timestamp seems very low; regarding as unix timestamp")
 
 
+## @brief Decode one face in a worker; return errors to the central writer.
+# @details Maintain the shared reference catalogue independently of document-local glyph decisions.
+# @param task One extraction or font import work item.
+# @return Tuple of the computed values in the order established by the implementation.
 def process_face(task):
     """Decode one face in a worker; return errors to the central writer."""
     path, index, digest = task
@@ -141,11 +169,19 @@ def process_face(task):
         return task, None, str(error)
 
 
+## @brief Install the diagnostic filter once per worker process.
+# @details Maintain the shared reference catalogue independently of document-local glyph decisions.
+# @return None; effects are applied to the explicitly provided state or destination.
 def configure_worker():
     """Install the diagnostic filter once per worker process."""
     logging.getLogger('fontTools.ttLib.tables._h_e_a_d').addFilter(TimestampFilter())
 
 
+## @brief Bound outstanding results to the worker count to limit memory usage.
+# @details Maintain the shared reference catalogue independently of document-local glyph decisions.
+# @param tasks Work items to process using the selected worker pool.
+# @param workers Maximum workers requested for extraction.
+# @return Yields the matching records in traversal order; does not return a materialized collection.
 def parallel_faces(tasks, workers):
     """Bound outstanding results to the worker count to limit memory usage."""
     with ProcessPoolExecutor(max_workers=workers, initializer=configure_worker) as pool:
@@ -164,6 +200,10 @@ def parallel_faces(tasks, workers):
                     pending.add(pool.submit(process_face, task))
 
 
+## @brief The same read-only inventory for import and list-only operation.
+# @details Maintain the shared reference catalogue independently of document-local glyph decisions.
+# @param database Path of the persistent glyph reference database.
+# @return Number or status returned by the font-listing operation.
 def print_fonts(database):
     """The same read-only inventory for import and list-only operation."""
     with sqlite3.connect(database.as_uri() + '?mode=ro', uri=True) as db:
@@ -175,6 +215,10 @@ def print_fonts(database):
     return len(rows)
 
 
+## @brief Read the installed font catalogue without reimporting font files.
+# @details Maintain the shared reference catalogue independently of document-local glyph decisions.
+# @param directory Directory containing the selected project data or catalogue.
+# @return Command exit status after displaying the installed catalogue.
 def list_fonts(directory):
     database = Path(directory).resolve() / 'glyphs.sqlite3'
     try:
@@ -186,6 +230,12 @@ def list_fonts(directory):
         return 1
 
 
+## @brief Import selected faces into directory and print their inventory; return status.
+# @details Maintain the shared reference catalogue independently of document-local glyph decisions.
+# @param directory Directory containing the selected project data or catalogue.
+# @param source Input document, source path or source metadata identifier.
+# @param workers Maximum workers requested for extraction.
+# @return Command exit status of the reference-font catalogue operation.
 def glyph_reference(directory, source, workers):
     """Import selected faces into directory and print their inventory; return status."""
     try:

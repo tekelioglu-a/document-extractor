@@ -16,18 +16,39 @@ from physical_context import PhysicalContext
 from geometry import maths_baseline, script_baseline
 from table_profiles import table_text_plan
 
+## @brief Flatten one nesting level of physical row or cell collections.
+# @details This stage records provisional physical evidence; the grammatical parser remains responsible
+#   for semantic ownership.
+# @param rows Ordered physical rows, preserving the caller's grouping and order.
+# @return List of resulting values in the order established by the implementation.
 def list_flat(rows):
     return [g for r in rows for g in r]
 
 
+## @brief Check that the glyph has a horizontal reading direction in displayed coordinates.
+# @details This stage records provisional physical evidence; the grammatical parser remains responsible
+#   for semantic ownership.
+# @param g Physical glyph or object to inspect.
+# @return Boolean result of the stated condition.
 def horizontal(g):
     return abs(g.get('dir',[1,0])[0])>0.9
 
 
+## @brief Read the effective Unicode value while preserving unresolved status.
+# @details This stage records provisional physical evidence; the grammatical parser remains responsible
+#   for semantic ownership.
+# @param g Physical glyph or object to inspect.
+# @return Boolean result of the stated condition.
 def glyph_value(g):
     return g.get('unicode') or '�'
 
 
+## @brief Associate a spanning initial capital with its intended opening line.
+# @details This stage records provisional physical evidence; the grammatical parser remains responsible
+#   for semantic ownership.
+# @param ctx Current physical or parser context; restrict all lookups to its inherited scope.
+# @param rows Ordered physical rows, preserving the caller's grouping and order.
+# @return Rows including assigned drop capital glyphs.
 def attach_drop_capitals(ctx,rows):
     if len(rows)<2:
         return rows
@@ -66,10 +87,23 @@ def attach_drop_capitals(ctx,rows):
 
 
 
+## @brief Derive a representative physical baseline from the row glyphs.
+# @details This stage records provisional physical evidence; the grammatical parser remains responsible
+#   for semantic ownership.
+# @param row One row of physical glyphs or the zero-based row index where applicable.
+# @return Representative vertical baseline in page units.
 def row_baseline(row):
     return median(geo.baseline(g) for g in row if not g.get('_drop_capital_span')) if any(not g.get('_drop_capital_span') for g in row) else median(geo.baseline(g) for g in row)
 
 
+## @brief Estimate normal line spacing from comparable neighbouring physical rows.
+# @details This stage records provisional physical evidence; the grammatical parser remains responsible
+#   for semantic ownership.
+# @param rows Ordered physical rows, preserving the caller's grouping and order.
+# @param s Local font or geometric scale in page units.
+# @param p Point, parameters or local profile supplied by the caller.
+# @param extended Optional extra spacing observations.
+# @return Estimated normal line spacing in page units.
 def normal_spacing(rows,s,p,extended=None):
     gaps=[row_baseline(b)-row_baseline(a) for a,b in zip(rows,rows[1:])]
     if extended:
@@ -79,26 +113,54 @@ def normal_spacing(rows,s,p,extended=None):
     return median([d for d in gaps if p['normal_spacing_min_em']*s<=d<=p['normal_spacing_max_em']*s] or [s])
 
 
+## @brief Read effective glyph style evidence without losing explicit manual overrides.
+# @details This stage records provisional physical evidence; the grammatical parser remains responsible
+#   for semantic ownership.
+# @param g Physical glyph or object to inspect.
+# @param key Stable field or record identifier.
+# @param flag Specific mask or version argument to inspect.
+# @return Effective Boolean style value for the requested glyph property.
 def glyph_style(g,key,flag):
     value=(g.get('label') or {}).get(key)
     return bool(g.get('flags',0)&flag) if value is None else bool(value)
 
 
+## @brief Normalize equivalent PDF font names for physical typography comparison.
+# @details This stage records provisional physical evidence; the grammatical parser remains responsible
+#   for semantic ownership.
+# @param name Name or identifier used for the requested lookup.
+# @return Canonicalized font name.
 @lru_cache(maxsize=4096)
 def normal_font_name(name):
     return re.sub(r'^[A-Z]{6}\+','',name)
 
 
+## @brief Return the normalized font name for a physical glyph.
+# @details This stage records provisional physical evidence; the grammatical parser remains responsible
+#   for semantic ownership.
+# @param g Physical glyph or object to inspect.
+# @return Normalized font name of the physical glyph.
 def font_name(g):
     return normal_font_name(g.get('font') or '')
 
 
+## @brief Estimate the dominant font represented by the physical row.
+# @details This stage records provisional physical evidence; the grammatical parser remains responsible
+#   for semantic ownership.
+# @param row One row of physical glyphs or the zero-based row index where applicable.
+# @return Representative font of the row.
 def row_font(row):
     # Keep the joint font/style mode used by existing recognition rules.
     return Counter((font_name(g),glyph_style(g,'bold',16),glyph_style(g,'italic',2))
                    for g in row).most_common(1)[0][0]
 
 
+## @brief Measure dominant font, size and style fractions for a group of glyphs.
+# @details This stage records provisional physical evidence; the grammatical parser remains responsible
+#   for semantic ownership.
+# @param glyphs Physical glyph records or reference glyphs to inspect.
+# @param params Central recognition parameters shared by physical and grammatical stages.
+# @return Dictionary of dominant typography and style measurements.
 def typography_profile(glyphs,params):
     glyphs=[g for g in glyphs if visible_profile_glyph(g) and not g.get('_drop_capital_span')]
     tol=params['paragraph']['minimum_relative_font_size_difference']
@@ -121,10 +183,20 @@ def typography_profile(glyphs,params):
                 font_count=len(fonts))
 
 
+## @brief Exclude blanks and nonvisible records from typography counts.
+# @details This stage records provisional physical evidence; the grammatical parser remains responsible
+#   for semantic ownership.
+# @param g Physical glyph or object to inspect.
+# @return Boolean result of the stated condition.
 def visible_profile_glyph(g):
     return g.get('type')!=3 and not g.get('empty_ink') and not (g.get('unicode') or '').isspace()
 
 
+## @brief Locate paths that may serve as underlines rather than page separators.
+# @details This stage records provisional physical evidence; the grammatical parser remains responsible
+#   for semantic ownership.
+# @param ctx Current physical or parser context; restrict all lookups to its inherited scope.
+# @return List of resulting values in the order established by the implementation.
 def underline_rules(ctx):
     # Only simple thin vector strokes/filled strips, not chart outlines.
     if not hasattr(ctx,'_underline_rules'):
@@ -134,6 +206,13 @@ def underline_rules(ctx):
     return [g for g in ctx._underline_rules if g['id'] in ctx.scope_ids and g['id'] not in ctx.consumed]
 
 
+## @brief Estimate underline coverage of this row from local physical rules.
+# @details This stage records provisional physical evidence; the grammatical parser remains responsible
+#   for semantic ownership.
+# @param ctx Current physical or parser context; restrict all lookups to its inherited scope.
+# @param row One row of physical glyphs or the zero-based row index where applicable.
+# @param rules Eligible physical rules in the same local scope.
+# @return Tuple of the computed values in the order established by the implementation.
 def line_underline(ctx,row,rules=None):
     glyphs=[g for g in row if visible_profile_glyph(g) and not g.get('_drop_capital_span')]
     if not glyphs:
@@ -151,6 +230,13 @@ def line_underline(ctx,row,rules=None):
     return covered/len(glyphs),[g['id'] for g in candidates]
 
 
+## @brief Describe physical typography, layout and recognition clues for one line.
+# @details This stage records provisional physical evidence; the grammatical parser remains responsible
+#   for semantic ownership.
+# @param ctx Current physical or parser context; restrict all lookups to its inherited scope.
+# @param row One row of physical glyphs or the zero-based row index where applicable.
+# @param rules Eligible physical rules in the same local scope.
+# @return Provisional physical line profile with its glyph IDs and measured properties.
 def line_profile(ctx,row,rules=None):
     glyphs=[g for g in row if visible_profile_glyph(g)]
     value=plain(ctx,row); b=geo.bounds(row)
@@ -192,6 +278,13 @@ def line_profile(ctx,row,rules=None):
                 drop_capital_id=cap['id'] if cap else None,drop_capital_span=cap['_drop_capital_span'] if cap else None)
 
 
+## @brief Measure a paragraph's physical evidence, without committing ownership.
+# @details This stage records provisional physical evidence; the grammatical parser remains responsible
+#   for semantic ownership.
+# @param rows Ordered physical rows, preserving the caller's grouping and order.
+# @param params Central recognition parameters shared by physical and grammatical stages.
+# @param lines Ordered line profiles or semantic lines.
+# @return Provisional physical paragraph profile.
 def paragraph_profile(rows,params,lines=None):
     """Measure a paragraph's physical evidence, without committing ownership."""
     glyphs=[g for r in rows for g in r if visible_profile_glyph(g)]
@@ -213,9 +306,21 @@ def paragraph_profile(rows,params,lines=None):
                 drop_capital_id=cap['id'] if cap else None)
 
 
+## @brief Store one gap per boundary and a robust typical gap for similar prose.
+# @details This stage records provisional physical evidence; the grammatical parser remains responsible
+#   for semantic ownership.
+# @param profiles Provisional physical profiles used for comparison or reuse.
+# @param params Central recognition parameters shared by physical and grammatical stages.
+# @return None; effects are applied to the explicitly provided state or destination.
 def paragraph_gaps(profiles,params):
     """Store one gap per boundary and a robust typical gap for similar prose."""
     tol=params['paragraph']['minimum_relative_font_size_difference']
+    ## @brief Compare typography or geometry for the current local grouping decision.
+    # @details This stage records provisional physical evidence; the grammatical parser remains
+    #   responsible for semantic ownership.
+    # @param a First input object, bounding box or scalar for the comparison.
+    # @param b Second input object, bounding box or scalar for the comparison.
+    # @return Boolean compatibility decision for the compared local records.
     def similar(a,b):
         s,t=a['dominant_font_size'],b['dominant_font_size']
         return bool(s and t and a['dominant_font_name']==b['dominant_font_name'] and geo.relative_difference(s,t)<tol)
@@ -234,11 +339,21 @@ def paragraph_gaps(profiles,params):
         a['paragraph_spacing']=values[key]
 
 
+## @brief Hash the physical evidence schema revision and recognition parameters.
+# @details This stage records provisional physical evidence; the grammatical parser remains responsible
+#   for semantic ownership.
+# @param params Central recognition parameters shared by physical and grammatical stages.
+# @return Stable digest identifying the physical-profile schema and parameters.
 def profile_signature(params):
-    return hashlib.sha256(json.dumps(dict(profile_revision=5,parameters={k:v for k,v in params.items() if not k.startswith('_')}),
+    return hashlib.sha256(json.dumps(dict(profile_revision=9,parameters={k:v for k,v in params.items() if not k.startswith('_')}),
                                     sort_keys=True).encode()).hexdigest()
 
 
+## @brief Check whether stored physical evidence is valid for the current parameters.
+# @details This stage records provisional physical evidence; the grammatical parser remains responsible
+#   for semantic ownership.
+# @param ctx Current physical or parser context; restrict all lookups to its inherited scope.
+# @return Boolean indicating whether saved physical evidence matches the current profile signature.
 def profiles_current(ctx):
     if not hasattr(ctx,'_profiles_current'):
         ctx._profiles_current=(not ctx.page.get('_profiles_invalid') and
@@ -246,6 +361,11 @@ def profiles_current(ctx):
     return ctx._profiles_current
 
 
+## @brief Index current line profiles by IDs and physical glyph membership.
+# @details This stage records provisional physical evidence; the grammatical parser remains responsible
+#   for semantic ownership.
+# @param ctx Current physical or parser context; restrict all lookups to its inherited scope.
+# @return Mapping of line identifiers to current profiles.
 def saved_line_index(ctx):
     if not hasattr(ctx,'_saved_lines'):
         valid=profiles_current(ctx)
@@ -254,6 +374,13 @@ def saved_line_index(ctx):
     return ctx._saved_lines
 
 
+## @brief Recover a provisional physical column profile only if it matches the scope.
+# @details This stage records provisional physical evidence; the grammatical parser remains responsible
+#   for semantic ownership.
+# @param ctx Current physical or parser context; restrict all lookups to its inherited scope.
+# @param col Physical column or its local profile.
+# @param glyphs Physical glyph records or reference glyphs to inspect.
+# @return Tuple of the computed values in the order established by the implementation.
 def saved_column(ctx,col,glyphs):
     index=saved_line_index(ctx)
     if not index:
@@ -272,11 +399,25 @@ def saved_column(ctx,col,glyphs):
     return None,None
 
 
+## @brief Retrieve the saved line evidence for exactly the supplied physical row.
+# @details This stage records provisional physical evidence; the grammatical parser remains responsible
+#   for semantic ownership.
+# @param ctx Current physical or parser context; restrict all lookups to its inherited scope.
+# @param row One row of physical glyphs or the zero-based row index where applicable.
+# @return Matching physical line profile or None if the glyph membership changed.
 def line_evidence(ctx,row):
     saved_line_index(ctx)
     return ctx._saved_rows.get(tuple(g['id'] for g in row))
 
 
+## @brief Reuse exact physical evidence; otherwise measure the current column.
+# @details This stage records provisional physical evidence; the grammatical parser remains responsible
+#   for semantic ownership.
+# @param ctx Current physical or parser context; restrict all lookups to its inherited scope.
+# @param col Physical column or its local profile.
+# @param use_saved Whether existing valid provisional profiles may be reused.
+# @param store_lines Optional destination list for provisional physical line profiles.
+# @return Provisional paragraph profiles for the column.
 def column_profiles(ctx,col,use_saved=True,store_lines=None):
     """Reuse exact physical evidence; otherwise measure the current column."""
     glyphs=[g for g in col if g['kind']=='glyphs' and horizontal(g)]
@@ -307,6 +448,12 @@ def column_profiles(ctx,col,use_saved=True,store_lines=None):
     return profiles
 
 
+## @brief Persist non-owning, provisional line and paragraph evidence.
+# @details This stage records provisional physical evidence; the grammatical parser remains responsible
+#   for semantic ownership.
+# @param page Physical page record containing original objects and displayed geometry.
+# @param params Central recognition parameters shared by physical and grammatical stages.
+# @return Provisional column paragraph profiles; also updates the page evidence.
 def physical_paragraph_profiles(page,params):
     """Persist non-owning, provisional line and paragraph evidence."""
     geo.prepare_glyph_layout(page,params)
@@ -322,6 +469,14 @@ def physical_paragraph_profiles(page,params):
     page['outside_ids']=sorted(outside)
     with ctx.scope([g for g in ctx.available() if g['id'] not in outside]):
         page['table_profiles']=table_profiles(ctx)
+    # Persist detached figure membership before line/paragraph grouping:
+    # the leading label must not become part of a preceding body paragraph.
+    from layout_entities import figure_proposals, figure_membership
+    from table_profiles import shared_table_rules
+    page['shared_table_rule_ids']=shared_table_rules(ctx,page.get('table_profiles',[]))
+    page['figure_candidates']=figure_proposals(ctx)
+    figure_evidence=figure_membership(ctx,page['figure_candidates'])
+    page['recognition_candidates']=dict(page.get('recognition_candidates',{}),figure=figure_evidence)
     remaining=[g for g in ctx.available() if g['id'] not in outside]
     all_lines=[]; result=[]; regions=[]
     while remaining:
@@ -340,8 +495,6 @@ def physical_paragraph_profiles(page,params):
         if not assigned:
             break
         remaining=[g for g in remaining if g['id'] not in assigned]
-    from layout_entities import figure_proposals
-    page['figure_candidates']=figure_proposals(ctx)
     page['physical_regions']=regions if not remaining else []
     page['line_profiles']=all_lines
     # Non-owning candidates: annotations reference existing physical evidence.
@@ -350,7 +503,7 @@ def physical_paragraph_profiles(page,params):
     page['recognition_candidates']={
         'table':[{'id':q['id'],'bbox':q['bbox'],'evidence':'table_profile'}
                  for q in page.get('table_profiles',[]) if q.get('rows')],
-        'figure':[{'bbox':b,'evidence':'native_or_v4'} for b in page['figure_candidates']],
+        'figure':figure_evidence,
         'list_item':[{'line_id':q['id'],'evidence':q['item_marker_evidence']}
                      for q in all_lines if q.get('item_marker_evidence')],
         'footnote':[{'line_id':q['id'],'evidence':q['footnote_marker_evidence']}
@@ -369,12 +522,27 @@ def physical_paragraph_profiles(page,params):
     # V4 formula rectangles can localise a grid which would otherwise be
     # obscured by unrelated neighbouring prose. Store only physical IDs and
     # evidence, leaving syntax and object ownership to the maths parser.
-    from table_profiles import array_candidates,truth_table_evidence
+    from table_profiles import array_candidates,truth_table_evidence,native_equation_windows
     candidates=page['recognition_candidates']['mathematical_array']=[]
     glyphs=ctx.available('glyphs')
-    scopes=[([g for g in glyphs if box_contains_center(g,box)],True,False)
+    scopes=[(formula_members(ctx,glyphs,box),True,False)
             for box in layout_boxes(ctx,'display_formula','inline_formula')]
     scopes.extend(([g for g in glyphs if box_contains_center(g,box)],True,True) for box in layout_boxes(ctx,'table'))
+    # Native equation windows are restricted to one already identified column.
+    # They supplement, not override, the detector's existing formula scopes.
+    # Use profile identities, not guessed page-wide line coordinates,
+    # so native equation discovery cannot cross sibling columns.
+    index={q['id']:q for q in all_lines}
+    for column in result:
+        local_rows=[[ctx.objects[k] for k in index[line]['glyph_ids']]
+                    for line in column['line_ids'] if line in index]
+        local_rows=[r for r in local_rows if r]
+        for members in native_equation_windows(ctx,local_rows):
+            if not any({g['id'] for g in members}<={g['id'] for g in proposal}
+                       for proposal,_,_ in scopes):
+                # Only add a native window when a detector proposal
+                # does not already cover the entire window.
+                scopes.append((members,True,False))
     # Also allow native fenced arrays without V4. Use local fence windows,
     # not the entire physical sheet or across an unrelated column.
     from physical_brackets import is_delimiter,delimiter,fence_bounds
@@ -404,13 +572,15 @@ def physical_paragraph_profiles(page,params):
                     continue
                 left_ids=[g['id'] for g in left[1]] if left else []
                 right_ids=[g['id'] for g in right[1]] if right else []
+                # Publish only physical IDs and anchor extents. Do not
+                # insert semantic MathML into physical.json.
                 rows=[[[g['id'] for g in cell] for cell in row] for row in cells]
                 refs=left_ids+right_ids
                 ids=refs+[k for row in rows for cell in row for k in cell]
                 if set(ids) not in [set(q['glyph_ids']) for q in candidates]:
                     candidates.append(dict(delimiter_ids=refs,left_ids=left_ids,right_ids=right_ids,
                                            left_symbol=left[0] if left else None,right_symbol=right[0] if right else None,
-                                           cells=rows,glyph_ids=ids,source='physical_grid',bbox=geo.bounds([ctx.objects[k] for k in ids])))
+                                           cells=rows,spans=getattr(cells,'spans',[]),glyph_ids=ids,source='physical_grid',bbox=geo.bounds([ctx.objects[k] for k in ids])))
     # Other candidate kinds can be prepared incrementally without making
     # their absence a negative grammatical decision.
     page['recognition_candidates'].setdefault('heading',[])
@@ -424,6 +594,13 @@ def physical_paragraph_profiles(page,params):
     return result
 
 
+## @brief Test horizontal separation relative to glyph size and baseline agreement.
+# @details This stage records provisional physical evidence; the grammatical parser remains responsible
+#   for semantic ownership.
+# @param ctx Current physical or parser context; restrict all lookups to its inherited scope.
+# @param a First input object, bounding box or scalar for the comparison.
+# @param b Second input object, bounding box or scalar for the comparison.
+# @return Boolean result of the stated condition.
 def word_gap(ctx,a,b):
     return (not glyph_value(a).isspace() and not glyph_value(b).isspace()
             and abs(geo.baseline(a)-geo.baseline(b))<=ctx.params["geometry"]["word_baseline_tolerance"]*max(a.get('size',1),b.get('size',1))
@@ -431,12 +608,82 @@ def word_gap(ctx,a,b):
 
 
 
+## @brief Identify a Roman prose connective embedded in a mathematical sequence.
+# @details Words are distinct from italic mathematical variables. Requiring
+#   a complete word prevents taking the start of a longer variable or name.
+# @param ctx Current physical context.
+# @param gs Ordered remaining glyphs.
+# @return Complete connective glyphs or an empty list.
+def roman_connective(ctx,gs):
+    run=[]
+    for g in gs:
+        v=glyph_value(g)
+        if not v.isascii() or not v.isalpha() or glyph_style(g,'italic',2) or (run and word_gap(ctx,run[-1],g)):
+            break
+        run.append(g)
+    return run if ''.join(glyph_value(g) for g in run).lower() in ('or','and','if','as','for','when','where') else []
+
+
+## @brief Refine a detector's formula membership at ordinary word boundaries.
+# @details Rectangular proposals may slice a prose word. Never move part of
+#   an upright alphabetic word into maths; reject clipped whole words
+#   while preserving mathematical glyphs.
+# @param ctx Current physical context.
+# @param gs All glyphs in the inherited scope.
+# @param box Detector formula bounding box.
+# @return Selected physical glyph records in the corrected scope.
+def formula_members(ctx,gs,box):
+    selected={g['id'] for g in gs if box_contains_center(g,box)}
+    for row in geo.baseline_rows(gs,ctx.params['geometry']['baseline_tolerance']):
+        words=[]; run=[]
+        for g in row:
+            v=glyph_value(g)
+            if not (v.isascii() and v.isalpha() and not glyph_style(g,'italic',2)) or (run and word_gap(ctx,run[-1],g)):
+                if run:
+                    words.append(run);run=[]
+            if v.isascii() and v.isalpha() and not glyph_style(g,'italic',2):
+                run.append(g)
+        if run:words.append(run)
+        for word in words:
+            ids={g['id'] for g in word}
+            if len(word)>1 and ids&selected and not ids<=selected:
+                selected-=ids
+        # A clipped closing fence is not prose punctuation. Recover it
+        # only when the selected run contains its unmatched opening fence
+        # and the very next glyph is exactly the expected closer.
+        positions=[i for i,g in enumerate(row) if g['id'] in selected]
+        if positions and positions==list(range(positions[0],positions[-1]+1)):
+            stack=[]
+            pairs={'(':')','[':']','{':'}'}
+            for i in positions:
+                value=glyph_value(row[i])
+                if value in pairs:
+                    stack.append(pairs[value])
+                elif stack and value==stack[-1]:
+                    stack.pop()
+            j=positions[-1]+1
+            while stack and j<len(row) and glyph_value(row[j])==stack[-1] and not word_gap(ctx,row[j-1],row[j]):
+                selected.add(row[j]['id']);stack.pop();j+=1
+    return [g for g in gs if g['id'] in selected]
+
+
+## @brief Reconstruct a plain-text view of physical glyphs for evidence tests.
+# @details This stage records provisional physical evidence; the grammatical parser remains responsible
+#   for semantic ownership.
+# @param ctx Current physical or parser context; restrict all lookups to its inherited scope.
+# @param gs Physical glyph records belonging to this candidate scope.
+# @return Text reconstructed from the physical sequence with inferred word gaps.
 def plain(ctx,gs):
     return ''.join((' ' if i and word_gap(ctx,gs[i-1],g) else '')+glyph_value(g)
                    for i,g in enumerate(gs)).strip()
 
 
 
+## @brief Vector ink or an expanded, one-pixel monochrome image mask.
+# @details This stage records provisional physical evidence; the grammatical parser remains responsible
+#   for semantic ownership.
+# @param g Physical glyph or object to inspect.
+# @return Boolean result of the stated condition.
 def rule_candidate(g):
     """Vector ink or an expanded, one-pixel monochrome image mask."""
     return (g['kind']=='paths' and visible_ink(g) or
@@ -445,21 +692,44 @@ def rule_candidate(g):
 
 
 
+## @brief Find eligible thin physical rules in the currently available maths scope.
+# @details This stage records provisional physical evidence; the grammatical parser remains responsible
+#   for semantic ownership.
+# @param ctx Current physical or parser context; restrict all lookups to its inherited scope.
+# @return List of resulting values in the order established by the implementation.
 def maths_rules(ctx):
     return [g for g in ctx.available() if rule_candidate(g)]
 
 
 
+## @brief Check relative glyph sizes for script attachment eligibility.
+# @details This stage records provisional physical evidence; the grammatical parser remains responsible
+#   for semantic ownership.
+# @param ctx Current physical or parser context; restrict all lookups to its inherited scope.
+# @param g Physical glyph or object to inspect.
+# @param parent Parent element or context used for inherited constraints.
+# @return Boolean result of the stated condition.
 def script_size(ctx,g,parent):
     return geo.size([g])<=geo.size([parent])*(1+ctx.params['scripts']['maximum_relative_size_increase'])
 
 
 
+## @brief Partition a physical row into candidate horizontal runs.
+# @details This stage records provisional physical evidence; the grammatical parser remains responsible
+#   for semantic ownership.
+# @param ctx Current physical or parser context; restrict all lookups to its inherited scope.
+# @param row One row of physical glyphs or the zero-based row index where applicable.
+# @return Physical glyph groups split by significant horizontal gaps.
 def row_runs(ctx,row):
     return geo.split_runs(sorted(row,key=lambda g:g['bbox'][0]),ctx.params['geometry']['run_gap_em'])
 
 
 
+## @brief Whitespace, invisible text, PDF clipping/group metadata are not ink.
+# @details This stage records provisional physical evidence; the grammatical parser remains responsible
+#   for semantic ownership.
+# @param g Physical glyph or object to inspect.
+# @return Boolean result of the stated condition.
 def visible_ink(g):
     """Whitespace, invisible text, PDF clipping/group metadata are not ink."""
     if g['kind']=='glyphs':
@@ -468,6 +738,12 @@ def visible_ink(g):
 
 
 
+## @brief Intersect central whitespace corridors across all landscape sheets.
+# @details This stage records provisional physical evidence; the grammatical parser remains responsible
+#   for semantic ownership.
+# @param sources Physical sheet records from the input document.
+# @param params Central recognition parameters shared by physical and grammatical stages.
+# @return Tuple of the computed values in the order established by the implementation.
 def spread_document(sources,params):
     """Intersect central whitespace corridors across all landscape sheets."""
     left,right=0,1
@@ -507,6 +783,13 @@ def spread_document(sources,params):
 
 
 
+## @brief Physical-page viewport candidates; no grammatical classification.
+# @details This stage records provisional physical evidence; the grammatical parser remains responsible
+#   for semantic ownership.
+# @param ctx Current physical or parser context; restrict all lookups to its inherited scope.
+# @param split Whether persistent spread geometry supports two logical pages.
+# @param raster Detected full-page image or spread evidence.
+# @return Logical page contexts and physical objects belonging only to the sheet.
 def logical_scopes(ctx,split,raster=None):
     """Physical-page viewport candidates; no grammatical classification."""
     w,h=ctx.page['width'],ctx.page['height']
@@ -540,12 +823,24 @@ def logical_scopes(ctx,split,raster=None):
 
 
 
+## @brief Return the centre coordinate of a physical glyph or object.
+# @details This stage records provisional physical evidence; the grammatical parser remains responsible
+#   for semantic ownership.
+# @param g Physical glyph or object to inspect.
+# @param axis Coordinate index: zero for horizontal, one for vertical.
+# @return Physical object centre coordinate or coordinates.
 def centre(g,axis):
     b=g['bbox']
     return (b[axis]+b[axis+2])/2
 
 
 
+## @brief Physical text runs, not grammatical lines or script attachments.
+# @details This stage records provisional physical evidence; the grammatical parser remains responsible
+#   for semantic ownership.
+# @param ctx Current physical or parser context; restrict all lookups to its inherited scope.
+# @param items Physical records in the current inherited scope.
+# @return List of resulting values in the order established by the implementation.
 def page_runs(ctx,items):
     """Physical text runs, not grammatical lines or script attachments."""
     rows=geo.baseline_rows([g for g in items if g['kind']=='glyphs' and horizontal(g)],
@@ -554,6 +849,11 @@ def page_runs(ctx,items):
 
 
 
+## @brief Only fully off-page objects and narrow marginal decorations.
+# @details This stage records provisional physical evidence; the grammatical parser remains responsible
+#   for semantic ownership.
+# @param ctx Current physical or parser context; restrict all lookups to its inherited scope.
+# @return Physical IDs outside usable logical content.
 def outside_items(ctx):
     """Only fully off-page objects and narrow marginal decorations."""
     items=ctx.available()
@@ -568,6 +868,11 @@ def outside_items(ctx):
     # Preserve partially visible figure ink. Only fully off-page objects and
     # clear marginal decoration (a tall strip or narrow edge tab) are left
     # outside layout. Rotated labels inside figures are ordinary column ink.
+    ## @brief Calculate the side of the reference baseline or operator.
+    # @details This stage records provisional physical evidence; the grammatical parser remains
+    #   responsible for semantic ownership.
+    # @param g Physical glyph or object to inspect.
+    # @return Boolean result of the stated condition.
     def side(g):
         b=g['bbox']
         return b[2]<left-s or b[0]>right+s
@@ -593,6 +898,13 @@ def outside_items(ctx):
 
 
 
+## @brief Test whether a path has the geometric characteristics of a horizontal separator.
+# @details This stage records provisional physical evidence; the grammatical parser remains responsible
+#   for semantic ownership.
+# @param ctx Current physical or parser context; restrict all lookups to its inherited scope.
+# @param g Physical glyph or object to inspect.
+# @param s Local font or geometric scale in page units.
+# @return Boolean result of the stated condition.
 def rule_like(ctx,g,s):
     x,y,X,Y=g['bbox']
     p=ctx.params['geometry']
@@ -600,6 +912,12 @@ def rule_like(ctx,g,s):
 
 
 
+## @brief Find sustained adjacent long text runs; return candidate gutter bands.
+# @details This stage records provisional physical evidence; the grammatical parser remains responsible
+#   for semantic ownership.
+# @param ctx Current physical or parser context; restrict all lookups to its inherited scope.
+# @param items Physical records in the current inherited scope.
+# @return Candidate whitespace intervals separating columns.
 def centre_gutters(ctx,items):
     """Find sustained adjacent long text runs; return candidate gutter bands.
 
@@ -662,6 +980,13 @@ def centre_gutters(ctx,items):
 
 
 
+## @brief Column scopes of the first contiguous region of the remaining body.
+# @details This stage records provisional physical evidence; the grammatical parser remains responsible
+#   for semantic ownership.
+# @param ctx Current physical or parser context; restrict all lookups to its inherited scope.
+# @param items Physical records in the current inherited scope.
+# @param split_typography Whether to allow typography transitions to split a region.
+# @return Candidate columns of the current vertical layout region.
 def region_columns(ctx,items,split_typography=True):
     """Column scopes of the first contiguous region of the remaining body."""
     regions=ctx.page.get('physical_regions',[])
@@ -760,6 +1085,12 @@ def region_columns(ctx,items,split_typography=True):
 
 
 
+## @brief Split at a shared, unusually large gap followed by sustained new typography.
+# @details This stage records provisional physical evidence; the grammatical parser remains responsible
+#   for semantic ownership.
+# @param ctx Current physical or parser context; restrict all lookups to its inherited scope.
+# @param cols Columns identified by physical grouping.
+# @return Region extent supported by local typography evidence.
 def typography_region(ctx,cols):
     """Split at a shared, unusually large gap followed by sustained new typography."""
     if not cols:
@@ -813,6 +1144,12 @@ def typography_region(ctx,cols):
 
 
 
+## @brief Attach displaced ink to the nearest main band, never bridge two lines.
+# @details This stage records provisional physical evidence; the grammatical parser remains responsible
+#   for semantic ownership.
+# @param ctx Current physical or parser context; restrict all lookups to its inherited scope.
+# @param glyphs Physical glyph records or reference glyphs to inspect.
+# @return Ordered physical rows or merged formula bands for the current grammar scope.
 def block_rows(ctx,glyphs):
     """Attach displaced ink to the nearest main band, never bridge two lines."""
     p=ctx.params['geometry']
@@ -889,6 +1226,12 @@ def block_rows(ctx,glyphs):
 
 
 
+## @brief Recalculate profile measures when the grammar changes provisional line membership.
+# @details This stage records provisional physical evidence; the grammatical parser remains responsible
+#   for semantic ownership.
+# @param ctx Current physical or parser context; restrict all lookups to its inherited scope.
+# @param rows Ordered physical rows, preserving the caller's grouping and order.
+# @return Paragraph profile of the final line membership.
 def recognised_paragraph_profile(ctx,rows):
     lines=[line_evidence(ctx,r) for r in rows]
     if all(q is not None for q in lines):
@@ -904,11 +1247,26 @@ def recognised_paragraph_profile(ctx,rows):
 
 
 
+## @brief Test whether a physical line starts with an explicit figure caption marker.
+# @details This stage records provisional physical evidence; the grammatical parser remains responsible
+#   for semantic ownership.
+# @param ctx Current physical or parser context; restrict all lookups to its inherited scope.
+# @param row One row of physical glyphs or the zero-based row index where applicable.
+# @return Regular expression match object or None.
 def caption_start(ctx,row):
     return re.match(r'^(?:Fig(?:ure)?\.?)\s*\d+(?:[./-]\d+)*(?:[a-z])?(?:\s*[.:–—](?:\s|$)|\s*$)',plain(ctx,row),re.I)
 
 
 
+## @brief A heading needs positive block typography, not a changed inline font.
+# @details This stage records provisional physical evidence; the grammatical parser remains responsible
+#   for semantic ownership.
+# @param ctx Current physical or parser context; restrict all lookups to its inherited scope.
+# @param rows Ordered physical rows, preserving the caller's grouping and order.
+# @param normal Estimated normal line spacing of the surrounding text.
+# @param body Body-region recognition context.
+# @param width Width in the coordinate units used by this function.
+# @return Leading rows satisfying the heading evidence test.
 def heading_rows(ctx,rows,normal,body,width):
     """A heading needs positive block typography, not a changed inline font."""
     if not rows:
@@ -952,6 +1310,13 @@ def heading_rows(ctx,rows,normal,body,width):
 
 
 
+## @brief Determine a provisional paragraph's line extent using layout and typography evidence.
+# @details This stage records provisional physical evidence; the grammatical parser remains responsible
+#   for semantic ownership.
+# @param ctx Current physical or parser context; restrict all lookups to its inherited scope.
+# @param rows Ordered physical rows, preserving the caller's grouping and order.
+# @param normal Estimated normal line spacing of the surrounding text.
+# @return Rows determined to belong to the leading paragraph.
 def paragraph_extent(ctx,rows=None,normal=None):
     rows=block_rows(ctx,ctx.available('glyphs')) if rows is None else rows
     if not rows:
@@ -965,8 +1330,12 @@ def paragraph_extent(ctx,rows=None,normal=None):
     graphics=ctx.available('images')+ctx.available('paths')
     table_ids=[set(q['glyph_ids']) for q in ctx.page.get('table_profiles',[]) if q['rows']]
     first_ids={g['id'] for g in first}
+    # A positive physical membership boundary has the same precedence as a
+    # table boundary. Do not absorb a leading diagram label into body prose.
+    figure_ids=[set(q['glyph_ids']) for q in ctx.page.get('recognition_candidates',{}).get('figure',[])
+                if q.get('glyph_ids') and set(q['glyph_ids']+q['graphic_ids'])<=ctx.scope_ids-ctx.consumed]
     for index,(previous,r) in enumerate(zip(rows,rows[1:]),1):
-        if any(not first_ids&ids and {g['id'] for g in r}<=ids for ids in table_ids):
+        if any(not first_ids&ids and {g['id'] for g in r}<=ids for ids in table_ids+figure_ids):
             break
         a,b=geo.bounds(previous),geo.bounds(r)
         current,prior=line_evidence(ctx,r),line_evidence(ctx,previous)
@@ -1003,6 +1372,12 @@ def paragraph_extent(ctx,rows=None,normal=None):
 
 
 
+## @brief Detector regions are hints in displayed coordinates, never owners.
+# @details This stage records provisional physical evidence; the grammatical parser remains responsible
+#   for semantic ownership.
+# @param ctx Current physical or parser context; restrict all lookups to its inherited scope.
+# @param labels Requested detector labels or glyph recognition labels.
+# @return Detector rectangles matching the requested labels.
 def layout_boxes(ctx,*labels):
     """Detector regions are hints in displayed coordinates, never owners."""
     if not hasattr(ctx,'_layout_box_cache'):
@@ -1013,17 +1388,35 @@ def layout_boxes(ctx,*labels):
 
 
 
+## @brief Test whether a physical item's centre belongs to a detector rectangle.
+# @details This stage records provisional physical evidence; the grammatical parser remains responsible
+#   for semantic ownership.
+# @param item Physical object or grammar terminal in the inherited scope.
+# @param box Bounding rectangle in the current displayed coordinate system.
+# @return Boolean result of the stated condition.
 def box_contains_center(item,box):
     b=item.get('ink_bbox') or item['bbox']
     return box[0]<=(b[0]+b[2])/2<=box[2] and box[1]<=(b[1]+b[3])/2<=box[3]
 
 
 
+## @brief Measure the fraction of one region covered by another.
+# @details This stage records provisional physical evidence; the grammatical parser remains responsible
+#   for semantic ownership.
+# @param a First input object, bounding box or scalar for the comparison.
+# @param b Second input object, bounding box or scalar for the comparison.
+# @return Fraction of the first box covered by the second.
 def coverage(a,b):
     return geo.overlap(a,b,0)*geo.overlap(a,b,1)/max((a[2]-a[0])*(a[3]-a[1]),1e-9)
 
 
 
+## @brief Match a configured mathematical operator at the start of a glyph sequence.
+# @details This stage records provisional physical evidence; the grammatical parser remains responsible
+#   for semantic ownership.
+# @param ctx Current physical or parser context; restrict all lookups to its inherited scope.
+# @param items Physical records in the current inherited scope.
+# @return Tuple of the computed values in the order established by the implementation.
 def operator_prefix(ctx,items):
     if not items:
         return None,[]
@@ -1046,6 +1439,12 @@ def operator_prefix(ctx,items):
 
 
 
+## @brief Recognise an operator and its complete displaced operands on baseline bands.
+# @details This stage records provisional physical evidence; the grammatical parser remains responsible
+#   for semantic ownership.
+# @param ctx Current physical or parser context; restrict all lookups to its inherited scope.
+# @param gs Physical glyph records belonging to this candidate scope.
+# @return Candidate registered operators and their local operand ownership evidence.
 def operator_plans(ctx,gs):
     """Recognise an operator and its complete displaced operands on baseline bands."""
     p=ctx.params['geometry']
@@ -1079,6 +1478,11 @@ def operator_plans(ctx,gs):
                   geo.size([g])>=s*(1-ctx.params['scripts']['maximum_relative_size_increase'])]
         lo=max((g['bbox'][2] for g in siblings if g['bbox'][2]<=b[0]),default=-float('inf'))
         hi=min((g['bbox'][0] for g in siblings if g['bbox'][0]>=b[2]),default=float('inf'))
+        ## @brief Convert page-space geometry into the current logical viewport.
+        # @details This stage records provisional physical evidence; the grammatical parser remains
+        #   responsible for semantic ownership.
+        # @param g Physical glyph or object to inspect.
+        # @return Boolean result of the stated condition.
         def local(g):
             x=centre(g,0)
             return lo<=x<=hi and all(abs(x-(b[0]+b[2])/2)<=abs(x-(q[0]+q[2])/2) for q in peers)
@@ -1124,6 +1528,12 @@ def operator_plans(ctx,gs):
 
 
 
+## @brief Order complete operators/fractions at their base, not their leftmost script.
+# @details This stage records provisional physical evidence; the grammatical parser remains responsible
+#   for semantic ownership.
+# @param ctx Current physical or parser context; restrict all lookups to its inherited scope.
+# @param gs Physical glyph records belonging to this candidate scope.
+# @return Ordered physical mathematical atoms with base, operator and attachment evidence.
 def formula_atoms(ctx,gs):
     """Order complete operators/fractions at their base, not their leftmost script."""
     paths=maths_rules(ctx)
@@ -1157,6 +1567,15 @@ def formula_atoms(ctx,gs):
 
 
 
+## @brief Shared geometric proposal for a fraction rule and its operands.
+# @details This stage records provisional physical evidence; the grammatical parser remains responsible
+#   for semantic ownership.
+# @param ctx Current physical or parser context; restrict all lookups to its inherited scope.
+# @param path File path or physical path record for the current operation.
+# @param gs Physical glyph records belonging to this candidate scope.
+# @param s Local font or geometric scale in page units.
+# @param rules Eligible physical rules in the same local scope.
+# @return Tuple of the computed values in the order established by the implementation.
 def fraction_operands(ctx,path,gs,s,rules=None):
     """Shared geometric proposal for a fraction rule and its operands."""
     b=path['bbox']; p=ctx.params['geometry']
@@ -1168,6 +1587,11 @@ def fraction_operands(ctx,path,gs,s,rules=None):
     outside=[g for g in gs if g['id'] not in ids and geo.gap(g['bbox'],b,0)<=s*p['run_gap_em']
              and geo.gap(g.get('ink_bbox') or g['bbox'],b,1)<=s*p['fraction_shift_em']]
     rules=maths_rules(ctx) if rules is None else rules
+    ## @brief Select the candidate operands on the specified side of a mathematical operator.
+    # @details This stage records provisional physical evidence; the grammatical parser remains
+    #   responsible for semantic ownership.
+    # @param sign Side indicator used to select mathematical operands.
+    # @return Physical operand candidates on the requested side of the anchor.
     def operand(sign):
         # Each operand has its own half-plane. Seed its nearest band and
         # follow only local connections; an independent row cannot bridge it.
@@ -1205,12 +1629,24 @@ def fraction_operands(ctx,path,gs,s,rules=None):
 
 
 
+## @brief Use visible glyph ink rather than excessive font advances to determine the anchor.
+# @details This stage records provisional physical evidence; the grammatical parser remains responsible
+#   for semantic ownership.
+# @param g Physical glyph or object to inspect.
+# @return Centre of the effective visible ink bounds.
 def centre_in_ink(g):
     box=g.get('ink_bbox') or g['bbox']
     return (box[1]+box[3])/2
 
 
 
+## @brief Test whether the physical row begins with an eligible list or footnote marker.
+# @details This stage records provisional physical evidence; the grammatical parser remains responsible
+#   for semantic ownership.
+# @param ctx Current physical or parser context; restrict all lookups to its inherited scope.
+# @param row One row of physical glyphs or the zero-based row index where applicable.
+# @param footnote Whether the marker belongs to the footnote grammar.
+# @return Marker match object or None if the physical row lacks the required marker evidence.
 def marker_match(ctx,row,footnote=False):
     value=plain(ctx,row)
     # A marker is isolated from the first word; words themselves are not markers.
@@ -1229,6 +1665,12 @@ def marker_match(ctx,row,footnote=False):
 
 
 
+## @brief Prepare legacy or corrected input at the physical/grammar boundary.
+# @details This stage records provisional physical evidence; the grammatical parser remains responsible
+#   for semantic ownership.
+# @param page Physical page record containing original objects and displayed geometry.
+# @param params Central recognition parameters shared by physical and grammatical stages.
+# @return The supplied physical page with current provisional evidence.
 def prepare_page(page,params):
     """Prepare legacy or corrected input at the physical/grammar boundary."""
     if (page.get('geometry_profile')!=1 or page.get('_profiles_invalid') or

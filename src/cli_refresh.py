@@ -18,6 +18,12 @@ import glyph_catalogue as catalogue
 from pdf2json import physical_header, read_page, check_document, write_document
 
 
+## @brief Publish automatic recognition during physical extraction only.
+# @details Refresh registered physical outputs without reopening the original PDF or rerunning OCR.
+# @param db Open SQLite connection for the current catalogue operation.
+# @param document Selected document or registered document record.
+# @param params Central recognition parameters shared by physical and grammatical stages.
+# @return Tuple of the computed values in the order established by the implementation.
 def apply_document(db, document, params=None):
     """Publish automatic recognition during physical extraction only.
 
@@ -50,6 +56,11 @@ def apply_document(db, document, params=None):
         if header.get('format')!='dex-physical' or header.get('source')!=document['source']:
             raise ValueError(f'{path}: document does not match its catalogue')
         changed=changed_pages=0
+        ## @brief Yield physical pages lazily so callers need not build a second full document in memory.
+        # @details Refresh registered physical outputs without reopening the original PDF or rerunning
+        #   OCR.
+        # @return Yields the matching records in traversal order; does not return a materialized
+        #   collection.
         def pages():
             nonlocal changed,changed_pages,params
             for offset in offsets:
@@ -97,6 +108,12 @@ def apply_document(db, document, params=None):
         return changed, changed_pages
 
 
+## @brief Update only registered output documents; return nonzero on failures.
+# @details Refresh registered physical outputs without reopening the original PDF or rerunning OCR.
+# @param directory Directory containing the selected project data or catalogue.
+# @param output Output destination for the requested operation.
+# @param require_v4 Require saved detector evidence instead of silently accepting an absent layout proposal.
+# @return Zero if all requested refresh operations succeeded, otherwise one.
 def refresh(directory, output, require_v4=False):
     """Update only registered output documents; return nonzero on failures.
 

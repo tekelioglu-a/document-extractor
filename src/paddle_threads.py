@@ -11,10 +11,17 @@ WARNING = re.compile(
     r'(?m)^WARNING: OMP_NUM_THREADS set to \d+, not 1\. The computation speed will not be optimized if you use data parallel\. It will fail if this PaddlePaddle binary is compiled with OpenBlas since OpenBlas does not support multi-threads\.\r?\nPLEASE USE OMP_NUM_THREADS WISELY\.\r?\n?')
 
 
+## @brief Determine independent Paddle CPU thread settings.
+# @details Only known-compatible build evidence permits suppression of the targeted warning.
+# @return Mapping of the resulting fields.
 def thread_settings():
     return {k:os.environ.get(k,'4') for k in THREAD_VARS}
 
 
+## @brief Relative file metadata survives relocation; changed builds invalidate the test.
+# @details Only known-compatible build evidence permits suppression of the targeted warning.
+# @param python Path of the intended Python interpreter.
+# @return List of resulting values in the order established by the implementation.
 def identity(python):
     """Relative file metadata survives relocation; changed builds invalidate the test."""
     root=Path(python).parent.parent
@@ -32,6 +39,11 @@ def identity(python):
     return [st.st_size,st.st_mtime_ns,sorted(files)]
 
 
+## @brief Probe the installed Paddle build with a CPU calculation before accepting its threading
+#   capability.
+# @details Only known-compatible build evidence permits suppression of the targeted warning.
+# @param python Path of the intended Python interpreter.
+# @return Paddle compatibility probe result and diagnostic detail.
 def test_build(python):
     settings=thread_settings()
     result=dict(passed=False,status='not tested',threads=settings,build=None,paddle_check_detail='layout Python or identifiable Paddle build missing')
@@ -66,6 +78,11 @@ print(json.dumps({'version':paddle.__version__, 'mkl':str(mkl) if mkl is not Non
     return result
 
 
+## @brief Only check-tools calls this function; preserve other configuration keys.
+# @details Only known-compatible build evidence permits suppression of the targeted warning.
+# @param config Configuration record or path for the operation.
+# @param python Path of the intended Python interpreter.
+# @return Configuration data updated with the verified Paddle build result.
 def record_check(config,python):
     """Only check-tools calls this function; preserve other configuration keys."""
     result=test_build(python)
@@ -86,6 +103,12 @@ def record_check(config,python):
     return result
 
 
+## @brief Determine whether the recorded Paddle compatibility result allows suppressing the targeted
+#   warning.
+# @details Only known-compatible build evidence permits suppression of the targeted warning.
+# @param config Configuration record or path for the operation.
+# @param python Path of the intended Python interpreter.
+# @return Boolean result of the stated condition.
 def can_filter(config,python):
     try:
         saved=json.loads(Path(config).read_text(encoding='utf-8')).get('paddle_thread_check',{})
@@ -95,5 +118,9 @@ def can_filter(config,python):
         return False
 
 
+## @brief Remove only the known Paddle thread warning when compatibility has been established.
+# @details Only known-compatible build evidence permits suppression of the targeted warning.
+# @param stderr Subprocess diagnostic output to filter selectively.
+# @return Subprocess diagnostic text with only the approved warning removed.
 def filter_warning(stderr):
     return WARNING.sub('',stderr)

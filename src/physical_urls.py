@@ -22,11 +22,21 @@ CHAR = re.compile(r"[A-Za-z0-9._~!$&'()*+,;=:@%/?#\[\]–-]")
 SCHEMES = {'http', 'https', 'ftp', 'mailto'}
 
 
+## @brief Map only a printed URI’s typographical en dash to its ASCII hyphen.
+# @details Preserve original physical glyphs and let the validated URI candidate carry corrected text and
+#   destination.
+# @param value Input value to inspect, normalize, serialize or store.
+# @return Normalized candidate URL using the approved physical URI substitution.
 def normalise_printed_url(value):
     """Map only a printed URI’s typographical en dash to its ASCII hyphen."""
     return value.replace("\u2013", "-")
 
 
+## @brief Validate supported URI forms without DNS/network access or rewriting text.
+# @details Preserve original physical glyphs and let the validated URI candidate carry corrected text and
+#   destination.
+# @param value Input value to inspect, normalize, serialize or store.
+# @return Validated link destination or no valid destination.
 def destination(value):
     """Validate supported URI forms without DNS/network access or rewriting text."""
     if not isinstance(value,str) or not value:
@@ -65,6 +75,14 @@ def destination(value):
         return None
 
 
+## @brief Create a character/physical-ID correspondence for URI recognition.
+# @details Preserve original physical glyphs and let the validated URI candidate carry corrected text and
+#   destination.
+# @param ctx Current physical or parser context; restrict all lookups to its inherited scope.
+# @param row One row of physical glyphs or the zero-based row index where applicable.
+# @param word_gap Callable that identifies inferred spaces between physical glyphs.
+# @param glyph_value Callable that returns effective Unicode for each physical glyph.
+# @return Tuple of the computed values in the order established by the implementation.
 def row_chars(ctx,row,word_gap,glyph_value):
     chars=[]; refs=[]
     for i,g in enumerate(row):
@@ -75,6 +93,11 @@ def row_chars(ctx,row,word_gap,glyph_value):
     return ''.join(chars),refs
 
 
+## @brief Contextual punctuation, not a URI syntax restriction. Annotations win.
+# @details Preserve original physical glyphs and let the validated URI candidate carry corrected text and
+#   destination.
+# @param value Input value to inspect, normalize, serialize or store.
+# @return Candidate URI with trailing prose punctuation excluded where appropriate.
 def trim_end(value):
     """Contextual punctuation, not a URI syntax restriction. Annotations win."""
     while value:
@@ -91,6 +114,13 @@ def trim_end(value):
     return value
 
 
+## @brief A line break alone is insufficient to annex the first prose word.
+# @details Preserve original physical glyphs and let the validated URI candidate carry corrected text and
+#   destination.
+# @param value Input value to inspect, normalize, serialize or store.
+# @param token Current lexical candidate or expected source token.
+# @param at_edge Whether the printed URI fragment ends near the permitted column edge.
+# @return Boolean result of the stated condition.
 def continuation(value,token,at_edge):
     """A line break alone is insufficient to annex the first prose word."""
     if not token or START.match(token):
@@ -104,6 +134,15 @@ def continuation(value,token,at_edge):
     return at_edge and (not destination(value) or bool(re.search(r'[/._~%?=#&-]',token.rstrip('.,;:!?'))))
 
 
+## @brief Build complete URI candidates within provisional physical paragraphs.
+# @details Preserve original physical glyphs and let the validated URI candidate carry corrected text and
+#   destination.
+# @param ctx Current physical or parser context; restrict all lookups to its inherited scope.
+# @param columns Provisional physical columns with line and paragraph membership.
+# @param lines Ordered line profiles or semantic lines.
+# @param word_gap Callable that identifies inferred spaces between physical glyphs.
+# @param glyph_value Callable that returns effective Unicode for each physical glyph.
+# @return List of complete physical URI candidates with corrected destination and original glyph IDs.
 def recognise(ctx,columns,lines,word_gap,glyph_value):
     """Build complete URI candidates within provisional physical paragraphs.
 
@@ -137,6 +176,15 @@ def recognise(ctx,columns,lines,word_gap,glyph_value):
         flat=[g for r in rows for g in r]; ids=[g['id'] for g in flat]
         index={k:i for i,k in enumerate(ids)}
         row_of={g['id']:i for i,r in enumerate(rows) for g in r}
+        ## @brief Record a normalized URI candidate with the original physical IDs and annotation
+        #   references.
+        # @details Preserve original physical glyphs and let the validated URI candidate carry corrected
+        #   text and destination.
+        # @param value Input value to inspect, normalize, serialize or store.
+        # @param href Validated clickable URI destination.
+        # @param refs Original occurrence IDs or records supporting the candidate.
+        # @param annotation_ids PDF link annotation identifiers associated with the URI.
+        # @return None; effects are applied to the explicitly provided state or destination.
         def add(value,href,refs,annotation_ids=()):
             refs=list(dict.fromkeys(k for k in refs if k is not None))
             if not refs:

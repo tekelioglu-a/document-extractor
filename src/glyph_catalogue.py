@@ -39,14 +39,26 @@ CREATE TABLE IF NOT EXISTS reference_glyphs (
  glyph_id INTEGER, outline TEXT, PRIMARY KEY(fingerprint, face_index, glyph_id, codepoint));
 """
 
+## @brief Encode a value deterministically for stable catalogue storage.
+# @details Keep recognition evidence, stable identities and document-local review decisions distinct.
+# @param value Input value to inspect, normalize, serialize or store.
+# @return Deterministic serialized representation of the supplied value.
 def packed(value):
     return json.dumps(value, ensure_ascii=False, separators=(',', ':'), sort_keys=True)
 
 
+## @brief Calculate a stable digest for the supplied identity or outline.
+# @details Keep recognition evidence, stable identities and document-local review decisions distinct.
+# @param value Input value to inspect, normalize, serialize or store.
+# @return Stable digest of the supplied identity value.
 def digest(value):
     return hashlib.sha256(packed(value).encode('utf-8')).hexdigest()
 
 
+## @brief Yield the renderer's existing nodes, without interpreting page layout.
+# @details Keep recognition evidence, stable identities and document-local review decisions distinct.
+# @param node Current semantic or scene node to traverse.
+# @return Yields the matching records in traversal order; does not return a materialized collection.
 def walk(node):
     """Yield the renderer's existing nodes, without interpreting page layout."""
     yield node
@@ -54,6 +66,12 @@ def walk(node):
         yield from walk(child)
 
 
+## @brief Retain the actual definition and any external definition dependencies.
+# @details Keep recognition evidence, stable identities and document-local review decisions distinct.
+# @param use Native SVG glyph use record associated with a physical occurrence.
+# @param nodes Ordered collection of semantic or scene nodes.
+# @param svg_ids Mapping of original scene identifiers to stable physical identities.
+# @return Preview image bytes or data representation for the requested glyph.
 def preview(use, nodes, svg_ids):
     """Retain the actual definition and any external definition dependencies."""
     if not use or use.get('definition_id') not in nodes or not use.get('transform'):
@@ -78,6 +96,11 @@ def preview(use, nodes, svg_ids):
                 fill=a.get('fill', '#000000'), stroke=a.get('stroke', 'none'))
 
 
+## @brief Resolve the single persistent dictionary location.
+# @details Keep recognition evidence, stable identities and document-local review decisions distinct.
+# @param directory Directory containing the selected project data or catalogue.
+# @param create Whether a missing local resource may be created.
+# @return Path to the local glyph database.
 def database_path(directory, create=False):
     """Resolve the single persistent dictionary location."""
     directory = Path(directory).resolve()
@@ -86,6 +109,10 @@ def database_path(directory, create=False):
     return directory / 'glyphs.sqlite3'
 
 
+## @brief Accept Unicode characters, ligatures and combining marks, not controls.
+# @details Keep recognition evidence, stable identities and document-local review decisions distinct.
+# @param value Input value to inspect, normalize, serialize or store.
+# @return Boolean result of the stated condition.
 def valid_text(value):
     """Accept Unicode characters, ligatures and combining marks, not controls."""
     return isinstance(value, str) and 1 <= len(value) <= 32 and all(
@@ -93,12 +120,20 @@ def valid_text(value):
         for c in value)
 
 
+## @brief Open a SQLite catalogue connection with the expected row representation.
+# @details Keep recognition evidence, stable identities and document-local review decisions distinct.
+# @param database Path of the persistent glyph reference database.
+# @return Open SQLite connection with the required row factory.
 def connect(database):
     conn = sqlite3.connect(database, timeout=30)
     conn.row_factory = sqlite3.Row
     return conn
 
 
+## @brief Migrate the old mixed database once, preserving a recovery copy.
+# @details Keep recognition evidence, stable identities and document-local review decisions distinct.
+# @param database Path of the persistent glyph reference database.
+# @return None; effects are applied to the explicitly provided state or destination.
 def prepare_reference(database):
     """Migrate the old mixed database once, preserving a recovery copy."""
     from contextlib import closing
@@ -140,6 +175,11 @@ def prepare_reference(database):
         print(f'DEX: migrated document data; recovery archive: {backup}',flush=True)
 
 
+## @brief Locate physical JSON files under an output root, respecting explicit document selection.
+# @details Keep recognition evidence, stable identities and document-local review decisions distinct.
+# @param output Output destination for the requested operation.
+# @param document Selected document or registered document record.
+# @return Sorted paths for the selected physical output documents.
 def physical_paths(output, document=None):
     root=Path(output).resolve()
     paths=sorted(p for p in root.rglob('physical.json')
@@ -154,6 +194,11 @@ def physical_paths(output, document=None):
     return paths
 
 
+## @brief Build a disposable index; never persist document samples or occurrences.
+# @details Keep recognition evidence, stable identities and document-local review decisions distinct.
+# @param output Output destination for the requested operation.
+# @param document Selected document or registered document record.
+# @return Disposable in-memory document index.
 def memory_index(output=None, document=None):
     """Build a disposable index; never persist document samples or occurrences."""
     db=sqlite3.connect(':memory:',check_same_thread=False)
@@ -169,6 +214,11 @@ def memory_index(output=None, document=None):
     return db
 
 
+## @brief Select registered documents belonging to an output directory.
+# @details Keep recognition evidence, stable identities and document-local review decisions distinct.
+# @param db Open SQLite connection for the current catalogue operation.
+# @param output Output destination for the requested operation.
+# @return List of resulting values in the order established by the implementation.
 def catalogued_documents(db, output):
     """Select registered documents belonging to an output directory.
 
@@ -179,6 +229,11 @@ def catalogued_documents(db, output):
             if root in Path(row['path']).parents]
 
 
+## @brief One selection rule for registered-document commands.
+# @details Keep recognition evidence, stable identities and document-local review decisions distinct.
+# @param record Registered document, glyph or dependency record for this operation.
+# @param source Input document, source path or source metadata identifier.
+# @return Boolean result of the stated condition.
 def matches_source(record,source):
     """One selection rule for registered-document commands."""
     path=Path(record['path']).resolve()
@@ -189,6 +244,12 @@ def matches_source(record,source):
             or str(Path(source)).endswith('/'+record['source']))
 
 
+## @brief Replace only the derived byte offsets; never duplicate page contents.
+# @details Keep recognition evidence, stable identities and document-local review decisions distinct.
+# @param db Open SQLite connection for the current catalogue operation.
+# @param doc Input document handle or selected registered document identifier.
+# @param offsets Sequence of offsets locating physical page records.
+# @return None; effects are applied to the explicitly provided state or destination.
 def save_page_index(db, doc, offsets):
     """Replace only the derived byte offsets; never duplicate page contents."""
     db.execute('DELETE FROM glyph_pages WHERE doc=?', (doc,))
@@ -196,6 +257,11 @@ def save_page_index(db, doc, offsets):
                    ((doc, number, start, length) for number, start, length in offsets))
 
 
+## @brief Index pre-upgrade JSON on first access, without invoking PDF extraction.
+# @details Keep recognition evidence, stable identities and document-local review decisions distinct.
+# @param db Open SQLite connection for the current catalogue operation.
+# @param document Selected document or registered document record.
+# @return Physical page byte offsets for the registered document revision.
 def page_index(db, document):
     """Index pre-upgrade JSON on first access, without invoking PDF extraction."""
     import pdf2json as reader
@@ -210,6 +276,14 @@ def page_index(db, document):
     return [tuple(row) for row in rows]
 
 
+## @brief Index one physical document; keep stable identities for local corrections.
+# @details Keep recognition evidence, stable identities and document-local review decisions distinct.
+# @param db Open SQLite connection for the current catalogue operation.
+# @param path File path or physical path record for the current operation.
+# @param offsets Sequence of offsets locating physical page records.
+# @param disabled Recognition switches that disable the named evidence sources.
+# @param identity_path Optional canonical identity path distinct from the actual file location.
+# @return Boolean result of the stated condition.
 def catalogue_document(db, path, offsets=None, disabled=(), identity_path=None):
     """Index one physical document; keep stable identities for local corrections.
 
@@ -307,6 +381,16 @@ def catalogue_document(db, path, offsets=None, disabled=(), identity_path=None):
 
 
 
+## @brief Derive a glyph label and identity from source evidence, stored decisions and enabled
+#   recognisers.
+# @details Keep recognition evidence, stable identities and document-local review decisions distinct.
+# @param doc Input document handle or selected registered document identifier.
+# @param key Stable field or record identifier.
+# @param g Physical glyph or object to inspect.
+# @param fonts Mapping of PDF font references to the extracted font information.
+# @param old Existing recognition records used to recover stable identities.
+# @param disabled Recognition switches that disable the named evidence sources.
+# @return Tuple of the computed values in the order established by the implementation.
 def glyph_label(doc,key,g,fonts,old,disabled=()):
     char=g.get('unicode')
     status=g.get('unicode_source') or ('From document' if char is not None else 'Unidentified')
@@ -322,6 +406,12 @@ def glyph_label(doc,key,g,fonts,old,disabled=()):
     return doc,key,char,status,style.get('bold',bold),style.get('italic',italic)
 
 
+## @brief Retrieve the registered base glyph rows for a document and optional identity subset.
+# @details Keep recognition evidence, stable identities and document-local review decisions distinct.
+# @param db Open SQLite connection for the current catalogue operation.
+# @param document Selected document or registered document record.
+# @param keys Optional subset of stable identities to retrieve.
+# @return Mapping of the resulting fields.
 def base_rows(db, document, keys=None):
     sql="""SELECT g.id,g.scope,g.font,g.gid,g.original,g.preview IS NOT NULL AS has_preview,
                   l.char,l.status,l.bold,l.italic"""
@@ -339,6 +429,10 @@ def base_rows(db, document, keys=None):
 
 class LocalOCR:
     """Recover service availability at document boundaries; never cache a failed answer."""
+    ## @brief Initialize the document OCR client and its connection state.
+    # @details Keep recognition evidence, stable identities and document-local review decisions distinct.
+    # @param self Current instance and its local state.
+    # @return None; effects are applied to the explicitly provided state or destination.
     def __init__(self):
         self.available=True
         self.calls=0
@@ -346,6 +440,10 @@ class LocalOCR:
         self.last_raw=None
         self.last_error=None
 
+    ## @brief Reset document-local OCR state without destroying shared reference data.
+    # @details Keep recognition evidence, stable identities and document-local review decisions distinct.
+    # @param self Current instance and its local state.
+    # @return None; effects are applied to the explicitly provided state or destination.
     def begin_document(self):
         from urllib.request import Request, build_opener, ProxyHandler
         self.last_error=None
@@ -362,6 +460,11 @@ class LocalOCR:
             import sys
             print(f'WARNING: local GLM-OCR unavailable for this document: {self.last_error}',file=sys.stderr)
 
+    ## @brief Perform recognition using the currently enabled evidence sources and acceptance conditions.
+    # @details Keep recognition evidence, stable identities and document-local review decisions distinct.
+    # @param self Current instance and its local state.
+    # @param png Encoded PNG crop of the relevant glyph or region.
+    # @return OCR response for the isolated PNG crop, or no usable result.
     def recognise(self,png):
         import base64
         import sys
@@ -390,6 +493,16 @@ class LocalOCR:
             self.seconds+=time.monotonic()-start
 
 
+## @brief Run the recognition cascade for the catalogue's pending document glyphs.
+# @details Keep recognition evidence, stable identities and document-local review decisions distinct.
+# @param db Open SQLite connection for the current catalogue operation.
+# @param document Selected document or registered document record.
+# @param source Input document, source path or source metadata identifier.
+# @param ocr Configured OCR client for the current recognition run.
+# @param languages Configured OCR language selection.
+# @param tesseract Whether the Tesseract recognizer is enabled, or its supplied client.
+# @param diagnostics Whether detailed recognition diagnostics are enabled.
+# @return Recognition statistics for the requested document.
 def recognise_document(db,document,source,ocr,languages='eng',tesseract=True,diagnostics=False):
     from glyph_attempts import recognise
     import sys
@@ -397,11 +510,22 @@ def recognise_document(db,document,source,ocr,languages='eng',tesseract=True,dia
 
 
 # One document-local owner for edits, revisions and undo.
+## @brief Read a correction file using its file revision as the cache key.
+# @details Keep recognition evidence, stable identities and document-local review decisions distinct.
+# @param path File path or physical path record for the current operation.
+# @param inode File inode included in a revision-sensitive cache identity.
+# @param stamp File modification timestamp used in revision checks.
+# @param size Size value or number of elements supplied by the caller.
+# @return Decoded document-local correction record cached by file identity.
 @lru_cache(maxsize=32)
 def cached_corrections(path, inode, stamp, size):
     return json.loads(path.read_text(encoding='utf-8'))
 
 
+## @brief Load document-local corrections, preserving the empty initial state when none exist.
+# @details Keep recognition evidence, stable identities and document-local review decisions distinct.
+# @param document Selected document or registered document record.
+# @return Decoded document-local correction journal or empty initial correction state.
 def read_corrections(document):
     path=Path(document['path']).with_name('corrections.json')
     try:
@@ -414,15 +538,30 @@ def read_corrections(document):
     return data
 
 
+## @brief Hash the glyph correction state to detect a changed semantic layout.
+# @details Keep recognition evidence, stable identities and document-local review decisions distinct.
+# @param data Structured request, response or persistent record for the operation.
+# @return Digest representing the glyph correction state.
 def correction_digest(data):
     return digest(data['glyphs']) if data['glyphs'] else None
 
 
+## @brief Hash the semantic line corrections separately from glyph corrections.
+# @details Keep recognition evidence, stable identities and document-local review decisions distinct.
+# @param data Structured request, response or persistent record for the operation.
+# @return Digest representing the line correction state.
 def line_digest(data):
     active={(r['sheet'],r['anchor']):r['value'] for r in data.get('line_edits',[]) if not r['undone']}
     return digest(sorted((sheet,anchor,value) for (sheet,anchor),value in active.items())) if active else None
 
 
+## @brief Combine base glyph evidence with the effective document-local correction records.
+# @details Keep recognition evidence, stable identities and document-local review decisions distinct.
+# @param db Open SQLite connection for the current catalogue operation.
+# @param document Selected document or registered document record.
+# @param corrections Effective document-local correction journal.
+# @param keys Optional subset of stable identities to retrieve.
+# @return Mapping of glyph identities to rows including their effective corrections.
 def effective_rows(db,document,corrections=None,keys=None):
     data=read_corrections(document) if corrections is None else corrections
     rows=base_rows(db,document,keys)
@@ -431,6 +570,12 @@ def effective_rows(db,document,corrections=None,keys=None):
     return rows
 
 
+## @brief Resolve saved glyph corrections to exact physical occurrence IDs.
+# @details Keep recognition evidence, stable identities and document-local review decisions distinct.
+# @param db Open SQLite connection for the current catalogue operation.
+# @param document Selected document or registered document record.
+# @param changes Set of explicit changes to apply.
+# @return Mapping of physical occurrence IDs to the corresponding local corrections.
 def occurrence_overrides(db,document,changes):
     result={}
     matched=set()
@@ -443,6 +588,11 @@ def occurrence_overrides(db,document,changes):
     return result
 
 
+## @brief Apply effective glyph labels without disturbing original geometry or physical identities.
+# @details Keep recognition evidence, stable identities and document-local review decisions distinct.
+# @param page Physical page record containing original objects and displayed geometry.
+# @param changes Set of explicit changes to apply.
+# @return None; effects are applied to the explicitly provided state or destination.
 def apply_overrides(page,changes):
     if changes:
         page['_profiles_invalid']=True
@@ -461,6 +611,13 @@ def apply_overrides(page,changes):
                     g['label']['style_corrected']=True
 
 
+## @brief Apply explicit local overrides to temporary parser input.
+# @details Keep recognition evidence, stable identities and document-local review decisions distinct.
+# @param db Open SQLite connection for the current catalogue operation.
+# @param document Selected document or registered document record.
+# @param physical Physical JSON record or document header supplied by the caller.
+# @param corrections Effective document-local correction journal.
+# @return Physical document with effective document-local glyph corrections applied.
 def corrected_physical(db,document,physical,corrections):
     """Apply explicit local overrides to temporary parser input."""
     changes=occurrence_overrides(db,document,corrections['glyphs'])
@@ -469,12 +626,23 @@ def corrected_physical(db,document,physical,corrections):
     return physical
 
 
+## @brief Atomically persist the document-local correction journal.
+# @details Keep recognition evidence, stable identities and document-local review decisions distinct.
+# @param document Selected document or registered document record.
+# @param data Structured request, response or persistent record for the operation.
+# @return None; effects are applied to the explicitly provided state or destination.
 def write_corrections(document,data):
     from emitter import atomic_json
     atomic_json(Path(document['path']).with_name('corrections.json'),data)
     cached_corrections.cache_clear()
 
 
+## @brief Update a glyph correction and advance its optimistic revision.
+# @details Keep recognition evidence, stable identities and document-local review decisions distinct.
+# @param data Structured request, response or persistent record for the operation.
+# @param key Stable field or record identifier.
+# @param value Input value to inspect, normalize, serialize or store.
+# @return None; effects are applied to the explicitly provided state or destination.
 def set_override(data,key,value):
     if value:
         data['glyphs'][key]=value
@@ -483,6 +651,12 @@ def set_override(data,key,value):
     data['revisions'][key]=data['revisions'].get(key,0)+1
 
 
+## @brief Validate all members, then atomically publish one local batch.
+# @details Keep recognition evidence, stable identities and document-local review decisions distinct.
+# @param db Open SQLite connection for the current catalogue operation.
+# @param document Selected document or registered document record.
+# @param entries Explicit batch entries to validate and commit.
+# @return Batch ID and count of successfully saved glyph corrections.
 def mutate(db,document,entries):
     """Validate all members, then atomically publish one local batch."""
     if not isinstance(entries,list) or not 1<=len(entries)<=500:
@@ -522,6 +696,12 @@ def mutate(db,document,entries):
     return dict(batch=batch,count=len(entries))
 
 
+## @brief Reverse an eligible saved correction batch using its recorded prior values.
+# @details Keep recognition evidence, stable identities and document-local review decisions distinct.
+# @param db Open SQLite connection for the current catalogue operation.
+# @param document Selected document or registered document record.
+# @param body Body-region recognition context.
+# @return Result describing the reversed correction batch.
 def undo(db,document,body):
     db.execute('BEGIN IMMEDIATE')
     with db:

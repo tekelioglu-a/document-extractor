@@ -10,6 +10,11 @@ from geometry import script_baseline
 from physical_profiles import plain, maths_rules, script_size, centre, layout_boxes, box_contains_center, operator_prefix, formula_atoms
 
 import physical_brackets as brackets
+## @brief Evaluate positive mathematical evidence without consuming the glyphs.
+# @details This is local evidence for the maths grammar; retain the original physical glyph identities.
+# @param ctx Current physical or parser context; restrict all lookups to its inherited scope.
+# @param token Current lexical candidate or expected source token.
+# @return Boolean result of the stated condition.
 def math_evidence(ctx,token):
     value=plain(ctx,token)
     if not value:
@@ -22,6 +27,11 @@ def math_evidence(ctx,token):
 
 
 
+## @brief Map visual formula proposals to whole native glyphs in this scope.
+# @details This is local evidence for the maths grammar; retain the original physical glyph identities.
+# @param ctx Current physical or parser context; restrict all lookups to its inherited scope.
+# @param gs Physical glyph records belonging to this candidate scope.
+# @return List of physical ID sets in scoped mathematical proposals.
 def neural_math(ctx,gs):
     """Map visual formula proposals to whole native glyphs in this scope."""
     groups=[]
@@ -31,7 +41,8 @@ def neural_math(ctx,gs):
         if ids and ids<=available:
             groups.append(ids)
     for b in layout_boxes(ctx,'inline_formula','display_formula'):
-        group=[g for g in gs if box_contains_center(g,b)]
+        from physical_profiles import formula_members
+        group=formula_members(ctx,gs,b)
         if not group:
             continue
         value=plain(ctx,group).strip()
@@ -55,17 +66,32 @@ def neural_math(ctx,gs):
 
 
 
+## @brief Order available mathematical glyphs for left-to-right operand selection.
+# @details This is local evidence for the maths grammar; retain the original physical glyph identities.
+# @param ctx Current physical or parser context; restrict all lookups to its inherited scope.
+# @return Available glyph records ordered by horizontal position and baseline.
 def maths_order(ctx):
     return sorted(ctx.available('glyphs'),key=lambda g:(g['bbox'][0],geo.baseline(g),g['id']))
 
 
 
+## @brief Test whether the glyph represents an eligible combining or accent symbol.
+# @details This is local evidence for the maths grammar; retain the original physical glyph identities.
+# @param ctx Current physical or parser context; restrict all lookups to its inherited scope.
+# @param g Physical glyph or object to inspect.
+# @return Boolean indicating whether the glyph is a combining mark or configured accent.
 def accent_symbol(ctx,g):
     return all(unicodedata.category(c).startswith('M') or c in ctx.params['maths']['accent_symbols']
                for c in glyph_value(g))
 
 
 
+## @brief Find the local base glyph physically overlapped by the proposed accent.
+# @details This is local evidence for the maths grammar; retain the original physical glyph identities.
+# @param ctx Current physical or parser context; restrict all lookups to its inherited scope.
+# @param accent Candidate combining mark or accent glyph whose base is sought.
+# @param items Physical records in the current inherited scope.
+# @return Best neighbouring base glyph or None if no candidate overlaps.
 def accent_base(ctx,accent,items):
     # PDF accents can have the same nominal baseline as the underlying letter.
     a=accent.get('ink_bbox',accent['bbox'])
@@ -81,11 +107,23 @@ def accent_base(ctx,accent,items):
 
 
 
+## @brief Calculate the effective baseline displacement between a script and its proposed base.
+# @details This is local evidence for the maths grammar; retain the original physical glyph identities.
+# @param ctx Current physical or parser context; restrict all lookups to its inherited scope.
+# @param g Physical glyph or object to inspect.
+# @param root Root or anchor record within the current scope.
+# @return Signed effective-baseline displacement in page units.
 def script_delta(ctx,g,root):
     return script_baseline(ctx,g)-script_baseline(ctx,root)
 
 
 
+## @brief Find nonoverlapping local script or accent slots without crossing a sibling operand.
+# @details This is local evidence for the maths grammar; retain the original physical glyph identities.
+# @param ctx Current physical or parser context; restrict all lookups to its inherited scope.
+# @param base Candidate base glyphs or base semantic node.
+# @param others Other eligible local glyphs or objects, excluding the anchor.
+# @return Mapping of script positions to nonoverlapping physical glyph groups.
 def script_candidates(ctx,base,others):
     b=geo.bounds(base); root=base[-1]; s=geo.size(base)
     p=ctx.params; ymin=p['scripts']['minimum_relative_baseline_displacement']*s
@@ -150,6 +188,10 @@ def script_candidates(ctx,base,others):
 
 
 
+## @brief Resolve the leading base and its attachments to a specific MathML decoration production.
+# @details This is local evidence for the maths grammar; retain the original physical glyph identities.
+# @param ctx Current physical or parser context; restrict all lookups to its inherited scope.
+# @return Tuple of the computed values in the order established by the implementation.
 def decoration(ctx):
     items=maths_order(ctx)
     if len(items)<2:
@@ -186,6 +228,13 @@ def decoration(ctx):
 
 
 
+## @brief Consume the requested glyphs and construct a MathML token with appropriate operator or style
+#   attributes.
+# @details This is local evidence for the maths grammar; retain the original physical glyph identities.
+# @param ctx Current physical or parser context; restrict all lookups to its inherited scope.
+# @param items Physical records in the current inherited scope.
+# @param op Registered mathematical operator evidence, if any.
+# @return MathML token node with the effective Unicode content and applicable attributes.
 def math_leaf(ctx,items,op=None):
     value=''.join(glyph_value(g) for g in items)
     kind='mo' if op or all(unicodedata.category(c).startswith(('S','P')) for c in value) else 'mn' if value.isdecimal() else 'mi'
@@ -204,11 +253,19 @@ def math_leaf(ctx,items,op=None):
 
 
 
+## @brief Serialize a semantic maths subtree as a namespaced MathML document.
+# @details This is local evidence for the maths grammar; retain the original physical glyph identities.
+# @param result Output record or subtree to inspect or serialize.
+# @return Serialized namespaced MathML markup.
 def ElementMath(result):
     return '<math xmlns="http://www.w3.org/1998/Math/MathML">'+tostring(mathml(result),encoding='unicode')+'</math>'
 
 
 
+## @brief Locate the leading radical, its bar, radicand and optional index without consuming them.
+# @details This is local evidence for the maths grammar; retain the original physical glyph identities.
+# @param ctx Current physical or parser context; restrict all lookups to its inherited scope.
+# @return Tuple of the computed values in the order established by the implementation.
 def radical_parts(ctx):
     gs=maths_order(ctx)
     if not gs:
@@ -230,9 +287,13 @@ def radical_parts(ctx):
 
 
 
+## @brief Use complete scoped physical array candidates; no cross-sibling ownership.
+# @details This is local evidence for the maths grammar; retain the original physical glyph identities.
+# @param ctx Current physical or parser context; restrict all lookups to its inherited scope.
+# @return Scoped delimiter and cell plan, or None when no candidate fits.
 def matrix_parts(ctx):
     """Use complete scoped physical array candidates; no cross-sibling ownership."""
-    from table_profiles import mathematical_array_grid
+    from table_profiles import mathematical_array_grid, ArrayGrid
     available={g['id']:g for g in ctx.available('glyphs')}
     for candidate in ctx.page.get('recognition_candidates',{}).get('mathematical_array',[]):
         ids=candidate.get('glyph_ids',[])
@@ -243,7 +304,7 @@ def matrix_parts(ctx):
             continue
         left=(candidate['left_symbol'],[available[k] for k in candidate['left_ids']]) if candidate['left_symbol'] else None
         right=(candidate['right_symbol'],[available[k] for k in candidate['right_ids']]) if candidate['right_symbol'] else None
-        return left,right,[[[available[k] for k in cell] for cell in row] for row in candidate['cells']]
+        return left,right,ArrayGrid([[[available[k] for k in cell] for cell in row] for row in candidate['cells']],candidate.get('spans',[]))
     # Limited native fallback for synthetic or older physical scopes.
     if len(available)>250:
         return None

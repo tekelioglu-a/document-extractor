@@ -108,17 +108,30 @@ figures_rendered figures_skipped_multipage figure_failures attachment_names_adju
 """.split()
 
 
+## @brief Reject invalid input, including when Python is run with -O.
+# @details Preserve source paths and metadata so extraction can resolve the exact document.
+# @param condition Boolean condition required to validate the manifest record.
+# @param message Diagnostic text to show when the validation condition fails.
+# @return None; effects are applied to the explicitly provided state or destination.
 def require(condition, message):
     """Reject invalid input, including when Python is run with -O."""
     if not condition:
         raise ValueError(message)
 
 
+## @brief A document is identified by both replica and universal ID.
+# @details Preserve source paths and metadata so extraction can resolve the exact document.
+# @param record Registered document, glyph or dependency record for this operation.
+# @return Tuple of the computed values in the order established by the implementation.
 def identity(record):
     """A document is identified by both replica and universal ID."""
     return record["replica_id"], record["unid"]
 
 
+## @brief Reassemble the JSON tree without relying on adjacent record order.
+# @details Preserve source paths and metadata so extraction can resolve the exact document.
+# @param path File path or physical path record for the current operation.
+# @return Manifest records decoded from the supplied JSON Lines file.
 def from_jsonl(path):
     """Reassemble the JSON tree without relying on adjacent record order."""
     with path.open(encoding="utf-8-sig") as stream:
@@ -143,6 +156,10 @@ def from_jsonl(path):
     return tree
 
 
+## @brief Flatten the same tree, retaining all record fields and child metadata.
+# @details Preserve source paths and metadata so extraction can resolve the exact document.
+# @param tree Root of the semantic or scene tree to traverse.
+# @return Yields the matching records in traversal order; does not return a materialized collection.
 def to_jsonl(tree):
     """Flatten the same tree, retaining all record fields and child metadata."""
     yield {k: v for k, v in tree.items() if k not in ("documents", "issues", "summary")}
@@ -154,6 +171,10 @@ def to_jsonl(tree):
     yield tree["summary"]
 
 
+## @brief Calculate shared, checkable summary counters from actual records.
+# @details Preserve source paths and metadata so extraction can resolve the exact document.
+# @param tree Root of the semantic or scene tree to traverse.
+# @return Counts of manifest records by the requested grouping.
 def counts(tree):
     """Calculate shared, checkable summary counters from actual records."""
     rows = [child for doc in tree["documents"] for group in GROUPS for child in doc[group]]
@@ -170,6 +191,10 @@ def counts(tree):
     return result
 
 
+## @brief Validate the common schema and refuse duplicate or unsafe ownership.
+# @details Preserve source paths and metadata so extraction can resolve the exact document.
+# @param tree Root of the semantic or scene tree to traverse.
+# @return Validated manifest structure or a rejected input exception.
 def validate(tree):
     """Validate the common schema and refuse duplicate or unsafe ownership."""
     require(isinstance(tree, dict) and tree.get("type") == "database",
@@ -182,6 +207,10 @@ def validate(tree):
     require(all(isinstance(tree[group], list) for group in ("documents", "issues")), "Invalid document/issue list")
     docs, paths = set(), set()
 
+    ## @brief Exported files must have a unique, confined, relative path and size.
+    # @details Preserve source paths and metadata so extraction can resolve the exact document.
+    # @param row One row of physical glyphs or the zero-based row index where applicable.
+    # @return None; effects are applied to the explicitly provided state or destination.
     def check_file(row):
         """Exported files must have a unique, confined, relative path and size."""
         name, size = row["file"], row["actual_bytes"]
@@ -227,6 +256,10 @@ def validate(tree):
     return tree
 
 
+## @brief Inventory ordinary files as schema-11 documents without Notes assertions.
+# @details Preserve source paths and metadata so extraction can resolve the exact document.
+# @param root Root or anchor record within the current scope.
+# @return Generated manifest data for the input directory.
 def generate(root):
     """Inventory ordinary files as schema-11 documents without Notes assertions."""
     replica = sha256(str(root).encode("utf-8")).hexdigest()[:16].upper()
@@ -236,6 +269,10 @@ def generate(root):
                 icon_max_height_px=None, publication_utc_offset=None, render_pdf_figures=False,
                 documents=[], issues=[])
 
+    ## @brief Never silently omit an unreadable directory.
+    # @details Preserve source paths and metadata so extraction can resolve the exact document.
+    # @param error Exception or diagnostic result supplied by the failed operation.
+    # @return None; effects are applied to the explicitly provided state or destination.
     def fail(error):
         """Never silently omit an unreadable directory."""
         raise error
@@ -270,6 +307,10 @@ def generate(root):
     return validate(tree)
 
 
+## @brief Single entry point: reuse, or generate and save both representations.
+# @details Preserve source paths and metadata so extraction can resolve the exact document.
+# @param source Input document, source path or source metadata identifier.
+# @return Validated or newly generated manifest tree.
 def manifest(source):
     """Single entry point: reuse, or generate and save both representations."""
     root = Path(source).resolve()

@@ -10,6 +10,11 @@ from toolchain import (ROOT,SYSTEM_PYTHON,MATH_PYTHON,V4_FILES,V4_REVISION,OS_TO
 from layout_detector import installation
 
 
+## @brief Run a dependency version command and decode its response for check-tools.
+# @details Keep checks and installation repair separate from ordinary extraction.
+# @param name Name or identifier used for the requested lookup.
+# @param flag Specific mask or version argument to inspect.
+# @return Tuple of the computed values in the order established by the implementation.
 def command_version(name,flag):
     if not shutil.which(name):
         return False,'not installed'
@@ -21,9 +26,22 @@ def command_version(name,flag):
         return False,str(exc)
 
 
+## @brief Return one row schema: category, component, required, available, detail, repair.
+# @details Keep checks and installation repair separate from ordinary extraction.
+# @param languages Configured OCR language selection.
+# @return Dependency specification records to be checked by the installer.
 def inventory(languages):
     """Return one row schema: category, component, required, available, detail, repair."""
     rows=[]
+    ## @brief Append a dependency check result and optional repair action to the inventory.
+    # @details Keep checks and installation repair separate from ordinary extraction.
+    # @param category Dependency group or semantic category used for display.
+    # @param name Name or identifier used for the requested lookup.
+    # @param required Whether this dependency is essential rather than optional.
+    # @param ok Whether the current check succeeded.
+    # @param detail Measured version or diagnostic text for the dependency check.
+    # @param repair Optional callable or command to repair the missing dependency.
+    # @return None; effects are applied to the explicitly provided state or destination.
     def add(category,name,required,ok,detail,repair=None):
         rows.append((category,name,required,ok,str(detail).replace('\n',' ')[:140],repair))
     for name,(package,flag) in OS_TOOLS.items():
@@ -73,6 +91,11 @@ def inventory(languages):
     return rows
 
 
+## @brief Print the grouped dependency inventory, keeping required and optional checks distinct.
+# @details Keep checks and installation repair separate from ordinary extraction.
+# @param rows Ordered physical rows, preserving the caller's grouping and order.
+# @param available Available processor capacity or local candidate set as established by the caller.
+# @return None; effects are applied to the explicitly provided state or destination.
 def render(rows, available):
     names = {
         1: 'Required operating system tools',
@@ -94,6 +117,13 @@ def render(rows, available):
     print(f'\nAvailable logical CPUs: {available}')
 
 
+## @brief Check installations against the project tool specification, offer repair and persist the Paddle
+#   test result.
+# @details Keep checks and installation repair separate from ordinary extraction.
+# @param available Available processor capacity or local candidate set as established by the caller.
+# @param languages Configured OCR language selection.
+# @param config Configuration record or path for the operation.
+# @return Command exit status; nonzero when required tooling remains unavailable.
 def check_tools(available,languages='eng',config=None):
     rows=inventory(languages);render(rows,available)
     repairs={r[-1] for r in rows if not r[3] and r[-1]}

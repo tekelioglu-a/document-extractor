@@ -181,6 +181,14 @@ let exampleStart=0, exampleTotal=0;
 let catalogueDoc=null,listRequest=0;
 let all=[],byId=new Map(),displayed=[],selected=null,page=0,sort="char",busy=false,lastBatch=null,paintId=0,detailId=0,contextId=0,serial=0;
 const checked=new Map(),drafts=new Map();
+/**
+ * @brief Send a request to the local review server and reject unsuccessful responses.
+ * @details Work within the selected document and review state; semantic changes require an explicit review action.
+ * @param name Local review API endpoint name.
+ * @param query Query parameters for the API request.
+ * @param body Optional JSON request body.
+ * @return Promise resolving to the parsed successful response.
+ */
 const api=async(name,query={},body=null)=>{
  if(['list','glyph','previews','examples','last-batch'].includes(name))query={doc:$('docSelect').value,...query};
  const r=await fetch('/api/'+name+'?'+new URLSearchParams(query),body===null?{}:{method:'POST',headers:{'Content-Type':'application/json','X-Glyph-Session':token},body:JSON.stringify(body)});
@@ -188,35 +196,136 @@ const api=async(name,query={},body=null)=>{
 };
 // Share page requests between all viewers, including simultaneous contexts.
 const pendingPages = new Map();
+/**
+ * @brief Fetch a physical sheet for the selected document and page number.
+ * @details Work within the selected document and review state; semantic changes require an explicit review action.
+ * @param doc Selected document identifier.
+ * @param page Physical sheet number or page data for this operation.
+ * @return Promise resolving to the registered sheet payload.
+ */
 function loadPage(doc, page) {
  const key=doc+':'+page;
  if(!pendingPages.has(key))pendingPages.set(key,api('page',{doc,page}).finally(()=>pendingPages.delete(key)));
  return pendingPages.get(key);
 }
+/**
+ * @brief Display user feedback and distinguish errors from ordinary status text.
+ * @details Work within the selected document and review state; semantic changes require an explicit review action.
+ * @param id Stable element, document or glyph identifier.
+ * @param value Input Unicode, semantic value or preference.
+ * @param error Whether the message represents an error.
+ * @return No semantic result; updates the applicable UI or rendering state.
+ */
 function msg(id,value,error=false){$(id).textContent=value;$(id).classList.toggle('error',error)}
+/**
+ * @brief Construct a text-bearing DOM element without interpreting the value as HTML.
+ * @details Work within the selected document and review state; semantic changes require an explicit review action.
+ * @param tag DOM element tag name.
+ * @param value Input Unicode, semantic value or preference.
+ * @param cls CSS class name.
+ * @return DOM element containing the supplied text.
+ */
 const text=(tag,value,cls='')=>{const e=document.createElement(tag);e.textContent=value;e.className=cls;return e};
+/**
+ * @brief Translate catalogue status identifiers into the approved reviewer labels.
+ * @details Work within the selected document and review state; semantic changes require an explicit review action.
+ * @param s Input Unicode or status string.
+ * @return User-facing recognition status.
+ */
 const statusLabel=s=>({'From document':'From Document','Reference outline':'Dictionary','Reference raster':'Dictionary','Human verified':'Manually Verified'}[s]||s);
+/**
+ * @brief Create the visually distinct status label for a glyph.
+ * @details Work within the selected document and review state; semantic changes require an explicit review action.
+ * @param r Current glyph row or physical record.
+ * @return DOM status element.
+ */
 const badge=r=>text('span',statusLabel(r.status),'badge '+(r.status==='Unidentified'?'unknown':r.status==='Human verified'?'human':''));
 // The dotted circle is a display aid only; never store it with a mark.
+/**
+ * @brief Test whether the entire supplied value consists of combining marks.
+ * @details Work within the selected document and review state; semantic changes require an explicit review action.
+ * @param s Input Unicode or status string.
+ * @return Boolean indicating whether the entire value is a combining mark sequence.
+ */
 const markOnly=s=>typeof s==='string'&&/^\p{M}+$/u.test(s);
+/**
+ * @brief Remove only the display-only dotted circle from a combining-mark value.
+ * @details Work within the selected document and review state; semantic changes require an explicit review action.
+ * @param s Input Unicode or status string.
+ * @return Stored Unicode text without display-only aid.
+ */
 const rawChar=s=>s.startsWith('◌')&&markOnly(s.slice(1))?s.slice(1):s;
+/**
+ * @brief Add a dotted circle for display without changing persisted Unicode.
+ * @details Work within the selected document and review state; semantic changes require an explicit review action.
+ * @param s Input Unicode or status string.
+ * @return Display-safe Unicode string.
+ */
 const displayChar=s=>markOnly(s)?'◌'+s:s;
+/**
+ * @brief Display the effective glyph label or the visible missing/space marker.
+ * @details Work within the selected document and review state; semantic changes require an explicit review action.
+ * @param r Current glyph row or physical record.
+ * @return Effective visible Unicode string.
+ */
 const character=r=>r.char===null?'□':r.char===' '?'␣':displayChar(r.char);
 let paletteTarget=null;
+/**
+ * @brief Display a combining mark with its dotted-circle editing aid, separate from the stored Unicode.
+ * @details Work within the selected document and review state; semantic changes require an explicit review action.
+ * @param input Editable DOM input containing a glyph correction.
+ * @return No semantic result; updates the applicable UI or rendering state.
+ */
 function formatCorrection(input){const value=rawChar(input.value);const shown=displayChar(value);
  if(shown!==input.value){input.value=shown;input.setSelectionRange(shown.length,shown.length)}
  return value;
 }
+/**
+ * @brief Check that the correction is a supported Unicode sequence.
+ * @details Work within the selected document and review state; semantic changes require an explicit review action.
+ * @param s Input Unicode or status string.
+ * @return Boolean indicating that the correction is acceptable.
+ */
 const valid=s=>typeof s==='string'&&Array.from(s).length>0&&Array.from(s).length<=32&&!/[\p{Cc}\p{Cs}\p{Co}\p{Cn}\uFFFD]/u.test(s);
+/**
+ * @brief Return the current slice of the filtered glyph inventory.
+ * @details Work within the selected document and review state; semantic changes require an explicit review action.
+ * @return Array of glyph rows on the current review page.
+ */
 const visible=()=>displayed.slice(page*size,(page+1)*size);
+/**
+ * @brief Check whether the draft's revision still matches the current glyph.
+ * @details Work within the selected document and review state; semantic changes require an explicit review action.
+ * @param e Value used for the stated operation.
+ * @return Boolean indicating that the revision is still current.
+ */
 const fresh=e=>byId.get(e.id)?.revision===e.revision;
+/**
+ * @brief Construct a correction identity with its optimistic revision.
+ * @details Work within the selected document and review state; semantic changes require an explicit review action.
+ * @param r Current glyph row or physical record.
+ * @return Object with stable glyph ID and current revision.
+ */
 const entry=r=>({id:r.id,revision:r.revision});
 // A draft and a selected mapping retain their original revision until saved.
+/**
+ * @brief Update the selected glyph's draft field without committing a change.
+ * @details Work within the selected document and review state; semantic changes require an explicit review action.
+ * @param r Current glyph row or physical record.
+ * @param key Draft or preference field name.
+ * @param value Input Unicode, semantic value or preference.
+ * @return No semantic result; updates the applicable UI or rendering state.
+ */
 function updateDraft(r,key,value){
  const draft={...(drafts.get(r.id)||entry(r))};
  if(value===undefined)delete draft[key];else draft[key]=value;
  if(['char','bold','italic'].some(k=>k in draft))drafts.set(r.id,draft);else drafts.delete(r.id);
 }
+/**
+ * @brief Synchronize review controls with selected glyphs and outstanding draft values.
+ * @details Work within the selected document and review state; semantic changes require an explicit review action.
+ * @return No semantic result; updates the applicable UI or rendering state.
+ */
 function actions(){
  const es=[...checked.values()],ds=[...drafts.values()],cs=es.filter(e=>drafts.has(e.id)).map(e=>drafts.get(e.id));
  const good=e=>fresh(e)&&(!("char" in e)||valid(e.char))&&("char" in e||"bold" in e||"italic" in e);
@@ -232,6 +341,13 @@ function actions(){
  'Select visible selects this page. Blank draft fields do not change a glyph. Unidentified glyphs can be assigned individually or in batches.';
 }
 // Draw original glyph definitions using the same passive renderer as the JSON browser.
+/**
+ * @brief Draw original glyph ink for visual comparison with the effective character.
+ * @details Work within the selected document and review state; semantic changes require an explicit review action.
+ * @param host DOM container in which the result is displayed.
+ * @param p Current physical page payload.
+ * @return No semantic result; updates the applicable UI or rendering state.
+ */
 function drawInk(host,p){
  host.replaceChildren();if(!p){host.textContent='—';host.title='No uniquely linked graphical definition';return}
  const prefix='ink'+(++serial)+'-',svg=svgNode('svg'),defs=svgNode('defs'),g=svgNode('g');
@@ -242,6 +358,11 @@ function drawInk(host,p){
  if(b.width>0&&b.height>0){svg.setAttribute('viewBox',[b.x-pad,b.y-pad,b.width+2*pad,b.height+2*pad].join(' '))}
  else{host.textContent='—';host.title='No measurable ink'}
 }
+/**
+ * @brief Render the filtered glyph page and preserve its selection and drafts.
+ * @details Work within the selected document and review state; semantic changes require an explicit review action.
+ * @return No semantic result; updates the applicable UI or rendering state.
+ */
 async function paint(){
  const stamp=++paintId,rows=visible();$('rows').replaceChildren();
  for(const r of rows){
@@ -272,6 +393,13 @@ async function paint(){
  try{const p=await api('previews',{ids:rows.map(r=>r.id).join(',')});if(stamp!==paintId)return;for(const tr of $('rows').children)drawInk(tr.ink,p[tr.dataset.id])}
  catch(e){msg('batchMessage',e.message,true)}
 }
+/**
+ * @brief Apply current glyph filters and sort order, optionally resetting pagination.
+ * @details Work within the selected document and review state; semantic changes require an explicit review action.
+ * @param reset Whether to reset the filtered list position.
+ * @param target Optional target glyph or DOM element.
+ * @return No semantic result; updates the applicable UI or rendering state.
+ */
 function filter(reset=true,target=null){
  const q=$('search').value,exact=$('searchMode').value==='exact',status=$('filter').value;
  displayed=all.filter(r=>(!status||r.status===status||(status==='Reference outline'&&r.status==='Reference raster'))&&(!q||(exact?r.char===q:[r.char,r.name,r.font,r.id,r.status,statusLabel(r.status)].join(' ').toLowerCase().includes(q.toLowerCase()))));
@@ -279,6 +407,11 @@ function filter(reset=true,target=null){
  page=target?Math.max(0,Math.floor(displayed.findIndex(r=>r.id===target)/size)):reset?0:Math.min(page,Math.max(0,Math.ceil(displayed.length/size)-1));
  $('count').textContent=displayed.length+' of '+all.length+' unique glyphs · '+all.filter(r=>r.char===null).length+' unidentified';return paint();
 }
+/**
+ * @brief Populate the selector from the registered output revisions.
+ * @details Work within the selected document and review state; semantic changes require an explicit review action.
+ * @return No semantic result; updates the applicable UI or rendering state.
+ */
 async function loadDocuments(){
  if($('docSelect').options.length)return;
  const docs=await api('documents');
@@ -289,6 +422,12 @@ async function loadDocuments(){
  }
 }
 const documentIndexes=new Map();
+/**
+ * @brief Share a pending indexing request instead of starting duplicate work.
+ * @details Work within the selected document and review state; semantic changes require an explicit review action.
+ * @param doc Selected document identifier.
+ * @return No semantic result; updates the applicable UI or rendering state.
+ */
 async function ensureIndex(doc){
  const notice=$('indexNotice');
  if(!documentIndexes.has(doc)){
@@ -299,6 +438,11 @@ async function ensureIndex(doc){
  try{await documentIndexes.get(doc)}
  finally{if(doc===$('docSelect').value)notice.hidden=true}
 }
+/**
+ * @brief Reload the selected glyph inventory and reset document-specific selection state.
+ * @details Work within the selected document and review state; semantic changes require an explicit review action.
+ * @return No semantic result; updates the applicable UI or rendering state.
+ */
 async function refresh(){
  await loadDocuments();
  const doc=$('docSelect').value,stamp=++listRequest;
@@ -314,9 +458,22 @@ async function refresh(){
  filter(false);
  if(selected)await choose(selected.id,false);
 }
+/**
+ * @brief Clear the active glyph and obsolete example state.
+ * @details Work within the selected document and review state; semantic changes require an explicit review action.
+ * @return No semantic result; updates the applicable UI or rendering state.
+ */
 function clearGlyphSelection(){
  paletteTarget=null;++detailId;++contextId;selected=null;$('empty').hidden=false;$('editpanel').hidden=true;
 }
+/**
+ * @brief Select the requested glyph and load its usage evidence, optionally focusing its correction field.
+ * @details Work within the selected document and review state; semantic changes require an explicit review action.
+ * @param id Stable element, document or glyph identifier.
+ * @param showContext Value used for the stated operation.
+ * @param focus Optional requested focus target.
+ * @return No semantic result; updates the applicable UI or rendering state.
+ */
 async function choose(id,showContext=true,focus=null){
  const stamp=++detailId;if(showContext)++contextId;try{
   const r=await api('glyph',{id});if(stamp!==detailId)return;if(!r.reviewable){clearGlyphSelection();actions();return}selected=r;
@@ -330,6 +487,16 @@ async function choose(id,showContext=true,focus=null){
  }catch(e){msg('batchMessage',e.message,true)}
 }
 // Display up to three contextual samples, all reconstructed from physical JSON.
+/**
+ * @brief Render one source occurrence with enough surrounding context to identify the glyph.
+ * @details Work within the selected document and review state; semantic changes require an explicit review action.
+ * @param r Current glyph row or physical record.
+ * @param p Current physical page payload.
+ * @param occ Physical occurrence identifier or record.
+ * @param host DOM container in which the result is displayed.
+ * @param stamp Request revision used to reject stale asynchronous responses.
+ * @return No semantic result; updates the applicable UI or rendering state.
+ */
 async function exampleCard(r,p,occ,host,stamp) {
  const card=text('div','','example'), heading=text('div',p.source+' · page '+p.page+' · '+occ,'details');
  const full=text('button','Show full page'), view=text('div','');
@@ -351,6 +518,12 @@ async function exampleCard(r,p,occ,host,stamp) {
   if(!glyph.visual_id)heading.append(' · native trace bounds');
  }catch(e){view.textContent=e.message;full.disabled=true}
 }
+/**
+ * @brief Load the selected glyph's recorded occurrences and render source evidence.
+ * @details Work within the selected document and review state; semantic changes require an explicit review action.
+ * @param focus Optional requested focus target.
+ * @return No semantic result; updates the applicable UI or rendering state.
+ */
 async function showExamples(focus=null){
  const r=selected;if(!r)return;
  const stamp=++contextId, host=$('context');
@@ -365,6 +538,14 @@ async function showExamples(focus=null){
   await Promise.all(rows.map(p=>exampleCard(r,p,p.occurrence,host,stamp)));
  }catch(e){if(stamp===contextId)$('contextInfo').textContent=e.message}
 }
+/**
+ * @brief Select a requested usage example only while the same glyph remains selected.
+ * @details Work within the selected document and review state; semantic changes require an explicit review action.
+ * @param r Current glyph row or physical record.
+ * @param p Current physical page payload.
+ * @param occ Physical occurrence identifier or record.
+ * @return No semantic result; updates the applicable UI or rendering state.
+ */
 function showOccurrence(r,p,occ){if(selected?.id===r.id)showExamples({...p,occurrence:occ})}
 $('examplePrev').onclick=()=>{exampleStart=Math.max(0,exampleStart-3);showExamples()};
 $('exampleNext').onclick=()=>{exampleStart+=3;showExamples()};
@@ -372,20 +553,55 @@ $('exampleNext').onclick=()=>{exampleStart+=3;showExamples()};
 // Document review: the physical JSON scene supplies placement and non-text
 // graphics. Unicode mode uses current dictionary decisions as a live preview.
 let documentData=null, documentRequest=0, navigation=null, viewNumber=1, focusGlyph=null, returnState=null;
+/**
+ * @brief Return the current logical page view.
+ * @details Work within the selected document and review state; semantic changes require an explicit review action.
+ * @return Current logical view or undefined.
+ */
 const currentView=()=>navigation?.views[viewNumber-1];
+/**
+ * @brief Extract a physical glyph occurrence number from its stable ID.
+ * @details Work within the selected document and review state; semantic changes require an explicit review action.
+ * @param id Stable element, document or glyph identifier.
+ * @return Numeric physical occurrence ordinal.
+ */
 const ordinal=id=>Number(id.split('-g').pop());
+/**
+ * @brief Switch between Document Review and Glyph Review while preserving applicable navigation state.
+ * @details Work within the selected document and review state; semantic changes require an explicit review action.
+ * @param glyph Whether to enter Glyph Review, or the physical glyph record where applicable.
+ * @return No semantic result; updates the applicable UI or rendering state.
+ */
 function mode(glyph){
  $('glyphMode').hidden=!glyph;$('documentMode').hidden=glyph;$('docControls').hidden=glyph;$('originalControl').hidden=glyph;
  $('pageIndex').hidden=true;
  $('glyphModeButton').classList.toggle('primary',glyph);$('documentModeButton').classList.toggle('primary',!glyph);
  $('returnDocument').hidden=!glyph||!returnState;
 }
+/**
+ * @brief Update the JSON inspector for the selected semantic object.
+ * @details Work within the selected document and review state; semantic changes require an explicit review action.
+ * @param value Input Unicode, semantic value or preference.
+ * @return No semantic result; updates the applicable UI or rendering state.
+ */
 function inspectDocument(value){
  $('docInfo').textContent=JSON.stringify(value,null,2);$('docEdit').replaceChildren();
 }
+/**
+ * @brief Determine the effective displayed character of a physical glyph.
+ * @details Work within the selected document and review state; semantic changes require an explicit review action.
+ * @param g Physical glyph record.
+ * @return Effective Unicode value.
+ */
 function documentValue(g){
  return effectiveGlyph(g,documentData.labels?.[documentData.identities[g.id]]);
 }
+/**
+ * @brief Open the correction workflow for a glyph clicked in Document Review.
+ * @details Work within the selected document and review state; semantic changes require an explicit review action.
+ * @param g Physical glyph record.
+ * @return No semantic result; updates the applicable UI or rendering state.
+ */
 function editOccurrence(g){
  const id=documentData.identities[g.id];
  if(!id){inspectDocument({glyph:g,error:'No dictionary identity for this occurrence'});return}
@@ -405,6 +621,13 @@ function editOccurrence(g){
  }).catch(e=>msg('batchMessage',e.message,true));
  window.scrollTo(0,0);
 }
+/**
+ * @brief Highlight an occurrence and optionally scroll it into view.
+ * @details Work within the selected document and review state; semantic changes require an explicit review action.
+ * @param g Physical glyph record.
+ * @param scroll Whether navigation should scroll the occurrence into view.
+ * @return No semantic result; updates the applicable UI or rendering state.
+ */
 function selectOccurrence(g,scroll=false){
  $('physicalDetails').open=true;focusGlyph=g.id;
  const svg=$('paper').querySelector('svg');if(!svg)return;
@@ -423,6 +646,13 @@ function selectOccurrence(g,scroll=false){
 // through the existing authenticated localhost reviewer.
 const splitter=$('paneSplitter'), panes=$('documentMode');
 let paneWidth=61;
+/**
+ * @brief Apply the reviewer pane width and persist it only when requested.
+ * @details Work within the selected document and review state; semantic changes require an explicit review action.
+ * @param width Requested pane or region width.
+ * @param save Whether to persist the preference.
+ * @return No semantic result; updates the applicable UI or rendering state.
+ */
 function resizePanes(width,save=false){
  paneWidth=Math.max(25,Math.min(75,width));
  panes.style.setProperty('--left',paneWidth+'%');
@@ -436,16 +666,31 @@ splitter.onkeydown=e=>{if(['ArrowLeft','ArrowRight'].includes(e.key)){e.preventD
 api('pane-width').then(p=>resizePanes(p.width)).catch(e=>msg('layoutStatus',e.message,true));
 let layoutPrefs={}, layoutSave=Promise.resolve();
 const pastels={'White':'#FFFFFF','Light grey':'#E0E0E0','Sand':'#E8D5B5','Rose':'#EAB8C5','Turquoise':'#A6DFD9','Green':'#BCE0B0','Cobalt':'#A8BFF0','Lilac':'#D4BCE8'};
+/**
+ * @brief Synchronize the master layout checkbox with individual enabled classes.
+ * @details Work within the selected document and review state; semantic changes require an explicit review action.
+ * @return No semantic result; updates the applicable UI or rendering state.
+ */
 function updateLayoutAll(){
  const values=Object.values(layoutPrefs),n=values.filter(v=>v.enabled).length;
  $('layoutAll').checked=values.length>0&&n===values.length;
  $('layoutAll').indeterminate=n>0&&n<values.length;
  $('layoutToggle').textContent='Document Structure ('+n+'/'+values.length+') ▾';
 }
+/**
+ * @brief Persist the user's overlay styles without modifying semantic content.
+ * @details Work within the selected document and review state; semantic changes require an explicit review action.
+ * @return No semantic result; updates the applicable UI or rendering state.
+ */
 function saveLayoutPreferences(){
  const snapshot=JSON.parse(JSON.stringify(layoutPrefs));
  layoutSave=layoutSave.catch(()=>{}).then(()=>api('layout-preferences',{},snapshot)).catch(e=>msg('layoutStatus','Preferences not saved: '+e.message,true));
 }
+/**
+ * @brief Refresh the visible layout overlays after preferences change.
+ * @details Work within the selected document and review state; semantic changes require an explicit review action.
+ * @return No semantic result; updates the applicable UI or rendering state.
+ */
 function refreshLayout(){
  updateLayoutAll();
  const svg=$('paper').querySelector('svg');
@@ -460,6 +705,11 @@ function* treeRows(nodes,prefix=''){
   yield* treeRows(n.children,next);
  }
 }
+/**
+ * @brief Construct the layout class, colour, pattern and opacity controls.
+ * @details Work within the selected document and review state; semantic changes require an explicit review action.
+ * @return No semantic result; updates the applicable UI or rendering state.
+ */
 function buildLayoutOptions(){
  $('layoutClasses').replaceChildren();
  for(const [name,branch] of treeRows(layoutTree)){
@@ -476,11 +726,24 @@ function buildLayoutOptions(){
   opacity.setAttribute('aria-label','Colour opacity for '+name);
   const amount=text('span',value.opacity+'%'),opacityLabel=text('label','','layoutOpacity');
   opacityLabel.append(document.createTextNode('Colour opacity'),opacity,amount);
+  /**
+   * @brief Create a style sample control with the supplied preference callback.
+   * @details Work within the selected document and review state; semantic changes require an explicit review action.
+   * @param label Displayed label or effective glyph label.
+   * @param container Parent DOM container.
+   * @param apply Callback applying the selected preference.
+   * @return No semantic result; updates the applicable UI or rendering state.
+   */
   function sampleButton(label,container,apply){
    const b=text('button','');b.type='button';b.title=label;b.setAttribute('aria-label',label+' for '+name);b.onclick=()=>{apply();preview();refreshLayout()};container.append(b);return b;
   }
   const colorButtons=Object.entries(pastels).map(([label,color])=>[color,sampleButton(label,colors,()=>value.color=color)]);
   const patternButtons=['none',...Object.keys(layoutPatterns)].map(pattern=>[pattern,sampleButton(pattern==='none'?'No pattern':pattern.replaceAll('-',' ').replace(/^./,c=>c.toUpperCase()),patterns,()=>value.pattern=pattern)]);
+  /**
+   * @brief Update the style preview from the currently selected settings.
+   * @details Work within the selected document and review state; semantic changes require an explicit review action.
+   * @return No semantic result; updates the applicable UI or rendering state.
+   */
   function preview(){
    swatch.replaceChildren(layoutSwatch(value));
    for(const [color,b] of colorButtons){b.replaceChildren(layoutSwatch({color,pattern:'none',opacity:100}));b.setAttribute('aria-pressed',String(color.toLowerCase()===value.color.toLowerCase()))}
@@ -507,13 +770,27 @@ $('layoutAll').onchange=()=>{for(const v of Object.values(layoutPrefs))v.enabled
 api('layout-preferences').then(p=>{layoutPrefs=p;buildLayoutOptions();if(documentData)renderDocument()}).catch(e=>msg('layoutStatus',e.message,true));
 
 // The readable tree is a projection of the saved JSON, not a second parser.
+/**
+ * @brief Compute the textual branch prefix used to show parent-child hierarchy.
+ * @details Work within the selected document and review state; semantic changes require an explicit review action.
+ * @param prefix Inherited tree or SVG identifier prefix.
+ * @param index Zero-based position of the child.
+ * @param count Number of sibling children.
+ * @return Pair of tree prefix strings.
+ */
 function treeBranch(prefix,index,count){
  const last=index===count-1;
  return [prefix+(last?'└─ ':'├─ '),prefix+(last?'   ':'│  ')];
 }
 let ragRequest=0,ragFullData=null,ragFullDoc=null,ragValue=null,ragSheet=null,openAfterEdit=new Set(),lineBusy=false;
 const mathTags=new Set('mi mn mo mtext mspace mrow msub msup msubsup mmultiscripts mprescripts none mover munder munderover mfrac msqrt mroot mtable mtr mtd'.split(' '));
-const mathAttributes=new Set('stretchy largeop movablelimits fence separator mathvariant columnalign rowalign columnlines rowlines'.split(' '));
+const mathAttributes=new Set('stretchy largeop movablelimits fence separator mathvariant columnalign rowalign columnlines rowlines rowspan columnspan width minsize'.split(' '));
+/**
+ * @brief Build a namespaced MathML element from the semantic node, including approved span attributes.
+ * @details Work within the selected document and review state; semantic changes require an explicit review action.
+ * @param n Current scene or semantic JSON node.
+ * @return MathML DOM element representing the given semantic node.
+ */
 function mathPreview(n){
  const e=document.createElementNS('http://www.w3.org/1998/Math/MathML',mathTags.has(n.type)?n.type:'mrow');
  if(n.value!=null)e.textContent=String(n.value);
@@ -521,16 +798,35 @@ function mathPreview(n){
  for(const c of n.children||[])e.append(mathPreview(c));
  return e;
 }
+/**
+ * @brief Render a logical table's semantic cells and optional fences as a MathML preview.
+ * @details Work within the selected document and review state; semantic changes require an explicit review action.
+ * @param host DOM container in which the result is displayed.
+ * @param n Current scene or semantic JSON node.
+ * @return No semantic result; updates the applicable UI or rendering state.
+ */
 function previewTruthTable(host,n){
  const ns='http://www.w3.org/1998/Math/MathML',make=t=>document.createElementNS(ns,t);
  const math=make('math'),row=make('mrow'),table=make('mtable');
  const rows=n.children.filter(c=>c.type==='table_row');
+ /**
+  * @brief Append a stretchy fence operator to the current MathML expression.
+  * @details Work within the selected document and review state; semantic changes require an explicit review action.
+  * @param v Delimiter Unicode value.
+  * @return No semantic result; updates the applicable UI or rendering state.
+  */
  function delim(v){const e=make('mo');e.textContent=v;e.setAttribute('stretchy','true');e.setAttribute('fence','true');row.append(e)}
  if(n.delimiters?.[0])delim(n.delimiters[0]);
  for(const r of rows){
   const tr=make('mtr');
   for(const c of r.children){
    const td=make('mtd'),group=make('mrow');
+   /**
+    * @brief Recursively project a table cell's semantic text and maths into its preview.
+    * @details Work within the selected document and review state; semantic changes require an explicit review action.
+    * @param q Semantic child node.
+    * @return No semantic result; updates the applicable UI or rendering state.
+    */
    function cell(q){if(q.type==='mathml_expression'){for(const x of q.children)group.append(mathPreview(x))}
     else if(q.value!=null){const m=make('mtext');m.textContent=String(q.value);group.append(m)}
     else for(const x of q.children||[])cell(x)}
@@ -543,6 +839,13 @@ function previewTruthTable(host,n){
  }
  row.append(table);if(n.delimiters?.[1])delim(n.delimiters[1]);math.append(row);host.append(math);
 }
+/**
+ * @brief Render the selected semantic content as text, MathML, or a truth-table preview.
+ * @details Work within the selected document and review state; semantic changes require an explicit review action.
+ * @param host DOM container in which the result is displayed.
+ * @param n Current scene or semantic JSON node.
+ * @return No semantic result; updates the applicable UI or rendering state.
+ */
 function previewContent(host,n){
  if(n.type==='table'&&n.table_kind==='truth_table')previewTruthTable(host,n);
  else if(n.type==='mathml_expression'){
@@ -565,11 +868,27 @@ function previewContent(host,n){
   previewContent(host,c);
  }
 }
+/**
+ * @brief Build an action button for the current semantic line or region.
+ * @details Work within the selected document and review state; semantic changes require an explicit review action.
+ * @param label Displayed label or effective glyph label.
+ * @param action Requested action or callback for the control.
+ * @return No semantic result; updates the applicable UI or rendering state.
+ */
 function reviewButton(label,action){
  const b=text('button',label);b.type='button';
  b.onclick=e=>{e.preventDefault();e.stopPropagation();return action()};
  return b;
 }
+/**
+ * @brief Create navigation to the physical bounds of a semantic selection.
+ * @details Work within the selected document and review state; semantic changes require an explicit review action.
+ * @param summary Semantic summary element.
+ * @param box Physical bounds in the displayed coordinate system.
+ * @param sheet Physical sheet number.
+ * @param logical Logical view identifier within the sheet.
+ * @return No semantic result; updates the applicable UI or rendering state.
+ */
 function locateButton(summary,box,sheet,logical){
  const select=reviewButton('Locate',async()=>{
   const i=navigation.views.findIndex(v=>v.page===sheet&&(logical!==null?v.logical===logical:v.bbox&&box[0]<v.bbox[2]&&box[2]>v.bbox[0]));
@@ -583,18 +902,53 @@ function locateButton(summary,box,sheet,logical){
  });
  select.title='Highlight this region on the PDF';return select;
 }
+/**
+ * @brief Collect the original physical occurrence IDs throughout a semantic subtree.
+ * @details Work within the selected document and review state; semantic changes require an explicit review action.
+ * @param n Current scene or semantic JSON node.
+ * @return Array of original occurrence identifiers.
+ */
 function sourceIds(n){return [...(n.objects||[]),...(n.children||[]).flatMap(sourceIds)]}
+/**
+ * @brief Group paragraph children into editable semantic lines using line-break nodes.
+ * @details Work within the selected document and review state; semantic changes require an explicit review action.
+ * @param children Ordered semantic children.
+ * @return Array of semantic line node groups.
+ */
 function lineGroups(children){
  const groups=[[]];
  for(const c of children)c.type==='line_break'?groups.push([]):groups.at(-1).push(c);
  return groups.filter(g=>g.length);
 }
+/**
+ * @brief Serialize an editable line while preserving embedded MathML and join boundaries.
+ * @details Work within the selected document and review state; semantic changes require an explicit review action.
+ * @param line Semantic line nodes.
+ * @return Editable string containing text and MathML.
+ */
 function lineValue(line){return line.map((n,i)=>(i&&!n.join_previous?' ':'')+(n.type==='mathml_expression'?n.mathml:n.value??'')).join('')}
+/**
+ * @brief Calculate the physical bounding union of the selected semantic line.
+ * @details Work within the selected document and review state; semantic changes require an explicit review action.
+ * @param line Semantic line nodes.
+ * @return Physical bounding rectangle of the line.
+ */
 function lineBounds(line){
  const boxes=line.map(n=>n.bbox).filter(Boolean);
  return boxes.length?[Math.min(...boxes.map(b=>b[0])),Math.min(...boxes.map(b=>b[1])),
  Math.max(...boxes.map(b=>b[2])),Math.max(...boxes.map(b=>b[3]))]:null;
 }
+/**
+ * @brief Submit an explicit semantic line correction for the selected output revision.
+ * @details Work within the selected document and review state; semantic changes require an explicit review action.
+ * @param action Requested action or callback for the control.
+ * @param sheet Physical sheet number.
+ * @param logical Logical view identifier within the sheet.
+ * @param line Semantic line nodes.
+ * @param value Input Unicode, semantic value or preference.
+ * @param parent Parent semantic node or DOM container.
+ * @return No semantic result; updates the applicable UI or rendering state.
+ */
 async function lineAction(action,sheet=null,logical=null,line=null,value=null,parent=null){
  if(lineBusy)return false;
  lineBusy=true;
@@ -615,10 +969,21 @@ async function lineAction(action,sheet=null,logical=null,line=null,value=null,pa
  }catch(e){msg('lineMessage',e.message,true);return false}
  finally{lineBusy=false}
 }
+/**
+ * @brief Collapse the expanded descendants of a document structure branch.
+ * @details Work within the selected document and review state; semantic changes require an explicit review action.
+ * @param element DOM branch to expand or collapse.
+ * @return No semantic result; updates the applicable UI or rendering state.
+ */
 function closeDescendants(element){
  for(const child of element.querySelectorAll('details[open]'))child.open=false;
 }
 // Pin only the innermost expanded parent crossing the tree's scroll edge.
+/**
+ * @brief Synchronize the sticky review controls with current state.
+ * @details Work within the selected document and review state; semantic changes require an explicit review action.
+ * @return No semantic result; updates the applicable UI or rendering state.
+ */
 function updateSticky(){
  const tree=$('ragTree'),pin=$('ragSticky'),top=tree.getBoundingClientRect().top;
  const parent=[...tree.querySelectorAll('details[open]')].filter(e=>{
@@ -642,6 +1007,14 @@ function updateSticky(){
 }
 $('ragTree').addEventListener('scroll',updateSticky);
 $('ragTree').addEventListener('toggle',()=>queueMicrotask(updateSticky),true);
+/**
+ * @brief Expand or collapse a structure branch, building its contents on demand.
+ * @details Work within the selected document and review state; semantic changes require an explicit review action.
+ * @param element DOM branch to expand or collapse.
+ * @param open Requested expansion state.
+ * @param build Callback constructing branch content.
+ * @return No semantic result; updates the applicable UI or rendering state.
+ */
 function expandBranch(element,open,build){
  element.ontoggle=()=>{
   if(!element.open){closeDescendants(element);return}
@@ -652,6 +1025,16 @@ function expandBranch(element,open,build){
  element.open=open;
  if(open)element.ontoggle();
 }
+/**
+ * @brief Create a semantic line entry with its preview and review controls.
+ * @details Work within the selected document and review state; semantic changes require an explicit review action.
+ * @param parent Parent semantic node or DOM container.
+ * @param line Semantic line nodes.
+ * @param i Zero-based position within the current sequence.
+ * @param sheet Physical sheet number.
+ * @param logical Logical view identifier within the sheet.
+ * @return No semantic result; updates the applicable UI or rendering state.
+ */
 function lineBranch(parent,line,i,sheet,logical){
  const element=document.createElement('details');element.className='jsonNode lineGroup';
  const summary=document.createElement('summary');element.append(summary);
@@ -681,6 +1064,15 @@ function lineBranch(parent,line,i,sheet,logical){
  });
  return element;
 }
+/**
+ * @brief Create a lazy tree branch for the selected semantic JSON node.
+ * @details Work within the selected document and review state; semantic changes require an explicit review action.
+ * @param value Input Unicode, semantic value or preference.
+ * @param sheet Physical sheet number.
+ * @param open Requested expansion state.
+ * @param logical Logical view identifier within the sheet.
+ * @return No semantic result; updates the applicable UI or rendering state.
+ */
 function jsonBranch(value,sheet=null,open=false,logical=null){
  const children=value.children||[], expandable=children.length>0;
  const element=document.createElement(expandable?'details':'div');
@@ -706,6 +1098,11 @@ function jsonBranch(value,sheet=null,open=false,logical=null){
  });
  return element;
 }
+/**
+ * @brief Display the RAG structure associated with the current document.
+ * @details Work within the selected document and review state; semantic changes require an explicit review action.
+ * @return No semantic result; updates the applicable UI or rendering state.
+ */
 function renderRag(){
  const host=$('ragTree');host.replaceChildren();updateSticky();
  $('ragCollapse').disabled=!ragValue||ragValue.format==='dex-rag'||$('ragRaw').checked;
@@ -713,6 +1110,11 @@ function renderRag(){
  if(ragValue.format==='dex-rag'||$('ragRaw').checked)host.append(text('pre',JSON.stringify(ragValue,null,2)));
  else host.append(jsonBranch(ragValue.document||ragValue,ragSheet,true));
 }
+/**
+ * @brief Select the exported logical page matching the current navigation.
+ * @details Work within the selected document and review state; semantic changes require an explicit review action.
+ * @return No semantic result; updates the applicable UI or rendering state.
+ */
 function showRagPage(){
  ++ragRequest;
  const sheet=documentData?.layout,pg=sheet?.children.find(c=>c.number===currentView()?.logical);
@@ -744,10 +1146,22 @@ $('ragExport').onclick=async()=>{
   if(request===ragRequest&&doc===$('docSelect').value){ragValue=data;ragSheet=null;renderRag()}
  }catch(e){if(request===ragRequest)host.textContent=e.message}
 };
+/**
+ * @brief Produce the displayable destination of a recorded PDF link.
+ * @details Work within the selected document and review state; semantic changes require an explicit review action.
+ * @param link Recorded PDF hyperlink.
+ * @return Human-readable link destination.
+ */
 function linkDestination(link){
  const d=link.destination;
  return d.uri||[d.file,d.page>0?'page '+d.page:null,d.nameddest||d.name].filter(Boolean).join(' — ')||JSON.stringify(d);
 }
+/**
+ * @brief Navigate to an internal link or open a validated external destination.
+ * @details Work within the selected document and review state; semantic changes require an explicit review action.
+ * @param link Recorded PDF hyperlink.
+ * @return No semantic result; updates the applicable UI or rendering state.
+ */
 function linkAction(link){
  const d=link.destination;
  if(link.kind_name==='internal'&&d.page>0){
@@ -764,6 +1178,13 @@ function linkAction(link){
  }
  return null;
 }
+/**
+ * @brief Draw clickable PDF link regions in the active logical viewport.
+ * @details Work within the selected document and review state; semantic changes require an explicit review action.
+ * @param page Physical sheet number or page data for this operation.
+ * @param box Physical bounds in the displayed coordinate system.
+ * @return No semantic result; updates the applicable UI or rendering state.
+ */
 function renderLinks(page,box){
  const host=$('documentLinks');host.replaceChildren();
  const links=(page.links||[]).filter(l=>Math.min(box[2],l.bbox[2])>Math.max(box[0],l.bbox[0])&&Math.min(box[3],l.bbox[3])>Math.max(box[1],l.bbox[1]));
@@ -778,6 +1199,11 @@ function renderLinks(page,box){
  }
  if(!links.length)host.textContent=page.links?'No hyperlinks on this logical page.':'Hyperlinks not extracted; rerun dex run.';
 }
+/**
+ * @brief Render the physical scene and active semantic layout for the selected logical page.
+ * @details Work within the selected document and review state; semantic changes require an explicit review action.
+ * @return No semantic result; updates the applicable UI or rendering state.
+ */
 function renderDocument(){
  if(!documentData)return;
  const d=documentData,p=d.page, glyphById=new Map(p.glyphs.map(g=>[g.id,g])),
@@ -812,11 +1238,23 @@ function renderDocument(){
   physical_associated:p.glyphs.filter(g=>g.association==='matched').length});
 }
 // Every disabled link is visible, keyboard-inactive and has no click action.
+/**
+ * @brief Bind a navigation control to its requested action.
+ * @details Work within the selected document and review state; semantic changes require an explicit review action.
+ * @param id Stable element, document or glyph identifier.
+ * @param action Requested action or callback for the control.
+ * @return No semantic result; updates the applicable UI or rendering state.
+ */
 function navLink(id,action){
  const a=$(id);a.setAttribute('aria-disabled',String(!action));a.tabIndex=action?0:-1;
  if(action)a.href='#';else a.removeAttribute('href');
  a.onclick=e=>{e.preventDefault();if(action)action()};
 }
+/**
+ * @brief Synchronize page and glyph navigation controls with the active document.
+ * @details Work within the selected document and review state; semantic changes require an explicit review action.
+ * @return No semantic result; updates the applicable UI or rendering state.
+ */
 function updateNavigation(){
  if(!documentData||!navigation)return;
  const p=viewNumber, rows=navigation.occurrences, n=focusGlyph?ordinal(focusGlyph):null;
@@ -834,6 +1272,15 @@ function updateNavigation(){
   ' ('+c.unique_unknown+' unique unresolved) · Document: '+(total-rows.length)+' identified, '+rows.length+' unresolved / '+total+
   ' ('+navigation.distinct+' unique unresolved) · Dictionary preview; refresh updates affected JSON.';
 }
+/**
+ * @brief Load the requested logical view while avoiding stale asynchronous responses.
+ * @details Work within the selected document and review state; semantic changes require an explicit review action.
+ * @param number Requested logical view number.
+ * @param occurrence Optional requested physical glyph occurrence.
+ * @param refreshNav Whether to reload navigation data.
+ * @param keepJson Whether to retain the current JSON selection.
+ * @return No semantic result; updates the applicable UI or rendering state.
+ */
 async function navigateDocument(number,occurrence=null,refreshNav=false,keepJson=false){
  const stamp=++documentRequest, doc=$('docSelect').value;if(!doc)return;
  $('docError').textContent='Loading page…';$('pageIndex').hidden=true;
@@ -858,11 +1305,22 @@ async function navigateDocument(number,occurrence=null,refreshNav=false,keepJson
   if(occurrence){const g=d.page.glyphs.find(g=>g.id===occurrence);if(g)selectOccurrence(g,true)}
  }catch(e){if(stamp===documentRequest)$('docError').textContent=e.message}
 }
+/**
+ * @brief Navigate Document Review to the selected glyph occurrence.
+ * @details Work within the selected document and review state; semantic changes require an explicit review action.
+ * @param r Current glyph row or physical record.
+ * @return No semantic result; updates the applicable UI or rendering state.
+ */
 async function jumpGlyph(r){
  if(r.view!==viewNumber)await navigateDocument(r.view,r.occurrence);
  else{const g=documentData.page.glyphs.find(g=>g.id===r.occurrence);if(g)selectOccurrence(g,true)}
 }
 $('glyphModeButton').onclick=()=>{returnState=null;mode(true);refresh().catch(e=>msg('batchMessage',e.message,true))};
+/**
+ * @brief Load the selected output revision and initialize its navigation.
+ * @details Work within the selected document and review state; semantic changes require an explicit review action.
+ * @return No semantic result; updates the applicable UI or rendering state.
+ */
 async function openDocument(){
  mode(false);
  try{
@@ -870,6 +1328,11 @@ async function openDocument(){
   if($('docSelect').value)await navigateDocument(navigation?.doc===$('docSelect').value?viewNumber:1,null,true);
  }catch(e){$('docError').textContent=e.message}
 }
+/**
+ * @brief Restore the previous Document Review state after glyph inspection.
+ * @details Work within the selected document and review state; semantic changes require an explicit review action.
+ * @return No semantic result; updates the applicable UI or rendering state.
+ */
 async function returnDocument(){
  const state=returnState;returnState=null;
  if(!state){await openDocument();return}
@@ -895,6 +1358,13 @@ $('docIndex').onclick=e=>{
  if(!host.hidden)navigation.views.forEach((v,i)=>{const a=text('a','Page '+v.label);a.href='#';a.onclick=e=>{e.preventDefault();navigateDocument(i+1)};host.append(a)})
 };
 // Save only document-local overrides. Refresh updates dependent outputs.
+/**
+ * @brief Submit explicit glyph correction entries or a batch undo request.
+ * @details Work within the selected document and review state; semantic changes require an explicit review action.
+ * @param entries Explicit correction batch, or null for an undo operation.
+ * @param undo Optional batch undo request.
+ * @return No semantic result; updates the applicable UI or rendering state.
+ */
 async function save(entries=null,undo=null){
  if(busy||catalogueDoc!==$('docSelect').value)return;busy=true;$('docSelect').disabled=true;actions();
  try{
@@ -933,10 +1403,24 @@ const palettes={
  ligatures:['ff','fi','fl','ffi','ffl','ſt','st','æ','œ','ß'],
  latin:[...'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789']
 };
+/**
+ * @brief Show Unicode character names and hexadecimal code points, including ligature sequences.
+ * @details Work within the selected document and review state; semantic changes require an explicit review action.
+ * @param value Input Unicode, semantic value or preference.
+ * @param names Mapping of Unicode characters to names.
+ * @return Unicode name and code-point description.
+ */
 function paletteTooltip(value,names={}){
  return [...value].map(c=>[names[c],'U+'+c.codePointAt(0).toString(16).toUpperCase().padStart(4,'0')].filter(Boolean).join(' — ')).join('; ');
 }
 let clipboardTimer,clipboardRequest=0;
+/**
+ * @brief Place the actual Unicode value into the active glyph correction field and copy it.
+ * @details Work within the selected document and review state; semantic changes require an explicit review action.
+ * @param value Input Unicode, semantic value or preference.
+ * @param button Palette button activated by the user.
+ * @return No semantic result; updates the applicable UI or rendering state.
+ */
 async function copyPalette(value,button){
  // Insert into the last active correction field, or selected glyph's
  // draft field, and copy only the actual Unicode value to the clipboard.
