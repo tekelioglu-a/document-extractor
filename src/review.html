@@ -274,8 +274,9 @@ function uiAttr(element,name,key,values={}){
  element.setAttribute('data-i18n-'+name,key);element.setAttribute(name,t(key,values));
 }
 /** @brief Apply locale to existing interface nodes in place.
- * @details Do not rebuild the catalogue, tree, input fields or glyph examples;
- *   pending edits, selection, scroll and expanded branches survive.
+ * @details Translate existing controls in place; refresh an active general
+ *   search only because translated status labels participate in matching.
+ *   Retained rows, pending edits, selection and expanded branches survive.
  * @param code Validated language code.
  * @return No result. */
 function applyLanguage(code){
@@ -293,6 +294,8 @@ function applyLanguage(code){
  for(const b of document.querySelectorAll('[data-language]'))b.setAttribute('aria-pressed',String(b.dataset.language===code));
  $('toolbarTip').hidden=true;
  if($('fileDialog').open)paintFiles();
+ // The searchable translated status changes, but retained rows keep their controls.
+ if(!$('glyphMode').hidden&&$('search').value&&$('searchMode').value!=='exact')filter(false);
 }
 /** @brief Retrieve the external dictionary and persisted preference once.
  * @return Promise resolving after the initial locale is applied. */
@@ -558,72 +561,165 @@ function combinedEntries(){
 function roomFor(id){
  return drafts.has(id)||checked.has(id)||combinedEntries().length<limit;
 }
-// Draw original glyph definitions using the same passive renderer as the JSON browser.
-/**
- * @brief Draw original glyph ink for visual comparison with the effective character.
- * @details Work within the selected document and review state; semantic changes require an explicit review action.
- * @param host DOM container in which the result is displayed.
- * @param p Current physical page payload.
- * @return No semantic result; updates the applicable UI or rendering state.
- */
-function drawInk(host,p){
- host.replaceChildren();if(!p){host.textContent='—';uiAttr(host,'title','No uniquely linked graphical definition');return}
+// Cache preview JSON and measured viewBoxes, never SVG DOM or prefixed IDs.
+const PREVIEW_LIMIT=200, PREVIEW_BYTES=8*1024*1024;
+const previewCache=new Map(), pendingPreviews=new Map();
+let previewGeneration=0, previewBytes=0;
+function invalidatePreviews(){
+ ++previewGeneration;previewCache.clear();pendingPreviews.clear();previewBytes=0;
+ for(const tr of $('rows').children){tr.previewReady=false;tr.ink.replaceChildren()}
+}
+function cachePreview(id,entry){
+ if(entry.bytes>PREVIEW_BYTES)return;
+ previewCache.set(id,entry);previewBytes+=entry.bytes;
+ while(previewCache.size>PREVIEW_LIMIT||previewBytes>PREVIEW_BYTES){
+  const oldest=previewCache.keys().next().value;
+  previewBytes-=previewCache.get(oldest).bytes;previewCache.delete(oldest);
+ }
+}
+// Only request missing IDs, sharing any overlapping in-flight batch. A
+// refreshed catalogue or switched document cannot publish old responses.
+function loadPreviews(ids){
+ const doc=$('docSelect').value,generation=previewGeneration,missing=ids.filter(id=>!previewCache.has(id)&&!pendingPreviews.has(id));
+ if(missing.length){
+  const batch=api('previews',{doc,ids:missing.join(',')}).then(result=>{
+   const entries=new Map();
+   for(const id of missing){
+    const payload=result[id]??null,entry={payload,bytes:2*JSON.stringify(payload).length};
+    entries.set(id,entry);
+    if(generation===previewGeneration&&doc===$('docSelect').value)cachePreview(id,entry);
+   }
+   return entries;
+  }).finally(()=>{
+   for(const id of missing)if(pendingPreviews.get(id)===batch)pendingPreviews.delete(id);
+  });
+  for(const id of missing)pendingPreviews.set(id,batch);
+ }
+ return Promise.all(ids.map(id=>{
+  if(previewCache.has(id)){
+   const entry=previewCache.get(id);previewCache.delete(id);previewCache.set(id,entry);return entry;
+  }
+  return pendingPreviews.get(id).then(entries=>entries.get(id));
+ }));
+}
+// Build all missing previews first, measure all uncached bounds next, and only
+// then write viewBoxes. Don't force SVG layout once per interleaved insertion.
+function drawInk(host,entry){
+ host.replaceChildren();const p=entry.payload;
+ if(!p){host.textContent='—';uiAttr(host,'title','No uniquely linked graphical definition');return null}
  const prefix='ink'+(++serial)+'-',svg=svgNode('svg'),defs=svgNode('defs'),g=svgNode('g');
  for(const d of p.definitions)defs.append(buildScene(d,null,prefix));
  const u=svgNode('use',{href:'#'+prefix+p.name,transform:'matrix('+p.transform.concat([0,0]).join(' ')+')',fill:p.fill,stroke:p.stroke});
- g.append(u);svg.append(defs,g);host.append(svg);
- let b;try{b=g.getBBox()}catch{host.textContent='—';return}const pad=Math.max(b.width,b.height)*.12;
- if(b.width>0&&b.height>0){svg.setAttribute('viewBox',[b.x-pad,b.y-pad,b.width+2*pad,b.height+2*pad].join(' '))}
- else{host.textContent='—';uiAttr(host,'title','No measurable ink')}
+ g.append(u);svg.append(defs,g);
+ if(entry.viewBox)svg.setAttribute('viewBox',entry.viewBox);
+ host.append(svg);
+ return entry.viewBox?null:{host,svg,g,entry};
 }
-/**
- * @brief Render the filtered glyph page and preserve its selection and drafts.
- * @details Work within the selected document and review state; semantic changes require an explicit review action.
- * @return No semantic result; updates the applicable UI or rendering state.
- */
-async function paint(){
- const stamp=++paintId,rows=visible();$('rows').replaceChildren();
- for(const r of rows){
-  const tr=document.createElement('tr');tr.dataset.id=r.id;tr.classList.toggle('selected',selected?.id===r.id);
+function measureInk(item){
+ try{
+  const b=item.g.getBBox(),pad=Math.max(b.width,b.height)*.12;
+  return b.width>0&&b.height>0?[b.x-pad,b.y-pad,b.width+2*pad,b.height+2*pad].join(' '):null;
+ }catch{return undefined}
+}
+function finishInk(item,viewBox){
+ if(viewBox===undefined){item.host.textContent='—';return false}
+ if(viewBox){item.entry.viewBox=viewBox;item.svg.setAttribute('viewBox',viewBox)}
+ else{item.host.textContent='—';uiAttr(item.host,'title','No measurable ink')}
+ return true;
+}
+function createGlyphRow(r){
+  const tr=document.createElement('tr');tr.dataset.id=r.id;tr.glyphRow=r;
   const add=e=>{const td=document.createElement('td');td.append(e);tr.append(td);return td};
-  const cb=document.createElement('input');cb.type='checkbox';cb.checked=checked.has(r.id);uiAttr(cb,'aria-label','Select {name}',{name:r.name});
-  cb.onclick=e=>e.stopPropagation();cb.onchange=()=>{if(cb.checked&&roomFor(r.id))checked.set(r.id,entry(r));else{if(cb.checked)msg('batchMessage','Select at most 500 glyphs per batch.',true);checked.delete(r.id);cb.checked=false}actions()};add(cb);
+  const cb=document.createElement('input');cb.type='checkbox';uiAttr(cb,'aria-label','Select {name}',{name:r.name});
+  cb.onclick=e=>e.stopPropagation();cb.onchange=()=>{if(cb.checked&&roomFor(r.id))checked.set(r.id,entry(r));else{if(cb.checked)msg('batchMessage','Select at most 500 glyphs per batch.',true);checked.delete(r.id);cb.checked=false}actions()};add(cb);tr.selectionBox=cb;
   const ink=text('div','','ink');add(ink);tr.ink=ink;
   add(text('span',character(r))).className='big';add(text('span',r.name)).className='unicode-name';
-  const input=document.createElement('input');input.className='inline-char';input.value=displayChar(drafts.get(r.id)?.char||'');uiAttr(input,'aria-label','New character for {name}',{name:r.name});input.classList.toggle('pending',drafts.has(r.id));input.onclick=e=>e.stopPropagation();input.onfocus=()=>{paletteTarget=input;if(selected?.id!==r.id)choose(r.id)};
-  input.oninput=()=>{const value=formatCorrection(input);if(!updateDraft(r,'char',value||undefined))input.value=displayChar(drafts.get(r.id)?.char||'');input.classList.toggle('pending',drafts.has(r.id));actions()};add(input);
+  const input=document.createElement('input');input.className='inline-char';uiAttr(input,'aria-label','New character for {name}',{name:r.name});input.onclick=e=>e.stopPropagation();input.onfocus=()=>{paletteTarget=input;if(selected?.id!==r.id)choose(r.id)};
+  input.oninput=()=>{const value=formatCorrection(input);if(!updateDraft(r,'char',value||undefined))input.value=displayChar(drafts.get(r.id)?.char||'');input.classList.toggle('pending',drafts.has(r.id));actions()};add(input);tr.correction=input;
   add(badge(r));add(text('span',r.uses));
   add(text('span',r.font,'details'));
-  const styles=text('span','','details');
+  const styles=text('span','','details');tr.styleBoxes={};
   for(const [key,title] of [['bold','Bold'],['italic','Italic']]){
    const label=text('label',''),styleName=uiText('span',title),box=document.createElement('input');box.type='checkbox';
-   const stored=drafts.get(r.id)?.[key]??r[key];
-   box.checked=stored===true||stored===1;box.indeterminate=stored==null;
+   tr.styleBoxes[key]=box;
    uiAttr(box,'aria-label',title+' — {name}',{name:r.name});
    label.append(box,styleName);label.onclick=e=>e.stopPropagation();
    box.onchange=()=>{if(!updateDraft(r,key,box.checked)){const old=drafts.get(r.id)?.[key]??r[key];box.checked=old===true||old===1;box.indeterminate=old==null}input.classList.toggle('pending',drafts.has(r.id));actions()};
    styles.append(label);
   }
-  add(styles);tr.onclick=()=>input.focus();$('rows').append(tr);
- }
- $('pageinfo').textContent=(page+1)+' / '+Math.max(1,Math.ceil(displayed.length/size));$('back').disabled=page===0;$('forward').disabled=(page+1)*size>=displayed.length;actions();
- if(!rows.length)return;
- try{const p=await api('previews',{ids:rows.map(r=>r.id).join(',')});if(stamp!==paintId)return;for(const tr of $('rows').children)drawInk(tr.ink,p[tr.dataset.id])}
- catch(e){msg('batchMessage',e.message,true)}
+  add(styles);tr.onclick=()=>input.focus();return tr;
 }
-/**
- * @brief Apply current glyph filters and sort order, optionally resetting pagination.
- * @details Work within the selected document and review state; semantic changes require an explicit review action.
- * @param reset Whether to reset the filtered list position.
- * @param target Optional target glyph or DOM element.
- * @return No semantic result; updates the applicable UI or rendering state.
- */
+function syncGlyphRow(tr){
+ const r=tr.glyphRow,draft=drafts.get(r.id),input=tr.correction;
+ tr.classList.toggle('selected',selected?.id===r.id);
+ tr.selectionBox.checked=checked.has(r.id);
+ const value=displayChar(draft?.char||'');
+ if(input.value!==value)input.value=value;
+ input.classList.toggle('pending',Boolean(draft));
+ for(const [key,box] of Object.entries(tr.styleBoxes)){
+  const stored=draft?.[key]??r[key];
+  box.checked=stored===true||stored===1;box.indeterminate=stored==null;
+ }
+}
+/** Reconcile visible rows by identity. Retained controls retain their focus,
+ * correction caret and preview; fresh catalogue records get fresh handlers. */
+async function paint(){
+ const stamp=++paintId,rows=visible(),host=$('rows'),old=new Map([...host.children].map(tr=>[tr.dataset.id,tr]));
+ const focused=document.activeElement,retainFocus=host.contains(focused);
+ const caret=retainFocus&&focused.selectionStart!=null?[focused.selectionStart,focused.selectionEnd,focused.selectionDirection]:null;
+ const wanted=new Set(rows);
+ for(const tr of old.values())if(!wanted.has(tr.glyphRow))tr.remove();
+ for(let i=0;i<rows.length;i++){
+  const r=rows[i],existing=old.get(r.id),tr=existing?.glyphRow===r?existing:createGlyphRow(r);
+  syncGlyphRow(tr);
+  if(host.children[i]!==tr)host.insertBefore(tr,host.children[i]||null);
+ }
+ if(retainFocus&&host.contains(focused)&&document.activeElement!==focused){focused.focus({preventScroll:true});if(caret)focused.setSelectionRange(...caret)}
+ $('pageinfo').textContent=(page+1)+' / '+Math.max(1,Math.ceil(displayed.length/size));$('back').disabled=page===0;$('forward').disabled=(page+1)*size>=displayed.length;actions();
+ if($('glyphMode').hidden)return;
+ const pending=[...host.children].filter(tr=>!tr.previewReady);
+ if(!pending.length)return;
+ try{
+  const entries=await loadPreviews(pending.map(tr=>tr.dataset.id));
+  if(stamp!==paintId||$('glyphMode').hidden)return;
+  const measurements=[];
+  for(let i=0;i<pending.length;i++){
+   const tr=pending[i],item=drawInk(tr.ink,entries[i]);
+   if(item)measurements.push({tr,item});else tr.previewReady=true;
+  }
+  const bounds=measurements.map(({item})=>measureInk(item));
+  measurements.forEach(({tr,item},i)=>{tr.previewReady=finishInk(item,bounds[i])});
+ }catch(e){if(stamp===paintId&&!$('glyphMode').hidden)msg('batchMessage',e.message,true)}
+}
+// Cache normalized search fields and the current sort order for this exact
+// inventory and language. Search still uses the original matching/sort rules.
+let catalogueIndex=null,searchTimer=0;
+function indexedCatalogue(searchNeeded){
+ if(!catalogueIndex||catalogueIndex.rows!==all||catalogueIndex.language!==reviewLanguage||catalogueIndex.translations!==translations){
+  catalogueIndex={rows:all,language:reviewLanguage,translations,unknown:all.filter(r=>r.char===null).length};
+ }
+ if(searchNeeded&&!catalogueIndex.search){
+  const labels=new Map();
+  catalogueIndex.search=new Map(all.map(r=>{
+   if(!labels.has(r.status))labels.set(r.status,t(statusLabel(r.status)));
+   return [r,[r.char,r.name,r.font,r.id,r.status,statusLabel(r.status),labels.get(r.status)].join(' ').toLowerCase()];
+  }));
+ }
+ if(catalogueIndex.sort!==sort){
+  catalogueIndex.ordered=[...all].sort((a,b)=>(sort==='uses'?b.uses-a.uses:String((sort==='status'?statusLabel(a.status):a[sort])??'\uffff').localeCompare(String((sort==='status'?statusLabel(b.status):b[sort])??'\uffff')))||a.id.localeCompare(b.id));
+  catalogueIndex.sort=sort;
+ }
+ return catalogueIndex;
+}
+function cancelSearch(){clearTimeout(searchTimer);searchTimer=0}
+function scheduleSearch(){cancelSearch();searchTimer=setTimeout(()=>filter(),120)}
+/** Apply current glyph filters and sort order, optionally resetting pagination. */
 function filter(reset=true,target=null){
- const q=$('search').value,exact=$('searchMode').value==='exact',status=$('filter').value;
- displayed=all.filter(r=>(!status||r.status===status||(status==='Reference outline'&&r.status==='Reference raster'))&&(!q||(exact?r.char===q:[r.char,r.name,r.font,r.id,r.status,statusLabel(r.status),t(statusLabel(r.status))].join(' ').toLowerCase().includes(q.toLowerCase()))));
- displayed.sort((a,b)=>(sort==='uses'?b.uses-a.uses:String((sort==='status'?statusLabel(a.status):a[sort])??'\uffff').localeCompare(String((sort==='status'?statusLabel(b.status):b[sort])??'\uffff')))||a.id.localeCompare(b.id));
+ cancelSearch();
+ const q=$('search').value,needle=q.toLowerCase(),exact=$('searchMode').value==='exact',status=$('filter').value,index=indexedCatalogue(Boolean(q)&&!exact);
+ displayed=index.ordered.filter(r=>(!status||r.status===status||(status==='Reference outline'&&r.status==='Reference raster'))&&(!q||(exact?r.char===q:index.search.get(r).includes(needle))));
  page=target?Math.max(0,Math.floor(displayed.findIndex(r=>r.id===target)/size)):reset?0:Math.min(page,Math.max(0,Math.ceil(displayed.length/size)-1));
- setUi($('count'),'{shown} of {total} unique glyphs · {unknown} unidentified',{shown:displayed.length,total:all.length,unknown:all.filter(r=>r.char===null).length});return paint();
+ setUi($('count'),'{shown} of {total} unique glyphs · {unknown} unidentified',{shown:displayed.length,total:all.length,unknown:index.unknown});return paint();
 }
 /**
  * @brief Populate the selector from the registered output revisions.
@@ -743,12 +839,12 @@ async function refresh(){
  await loadDocuments();
  const doc=$('docSelect').value,stamp=++listRequest;
  if(!doc){filter();return}
- if(catalogueDoc!==doc){checked.clear();drafts.clear();clearGlyphSelection();all=[];byId.clear();lastBatch=null;filter();catalogueDoc=doc}
+ if(catalogueDoc!==doc){invalidatePreviews();checked.clear();drafts.clear();clearGlyphSelection();all=[];byId.clear();lastBatch=null;filter();catalogueDoc=doc}
  await ensureIndex(doc);
  if(stamp!==listRequest||doc!==$('docSelect').value)return;
  const [rows,batch]=await Promise.all([api('list',{doc}),api('last-batch',{doc})]);
  if(stamp!==listRequest||doc!==$('docSelect').value)return;
- all=rows;byId=new Map(all.map(r=>[r.id,r]));lastBatch=batch.batch;
+ invalidatePreviews();all=rows;byId=new Map(all.map(r=>[r.id,r]));lastBatch=batch.batch;
  for(const pending of [checked,drafts])for(const id of pending.keys())if(!byId.has(id))pending.delete(id);
  if(selected&&!byId.has(selected.id))clearGlyphSelection();
  filter(false);
@@ -869,6 +965,7 @@ const ordinal=id=>Number(id.split('-g').pop());
  * @return No semantic result; updates the applicable UI or rendering state.
  */
 function mode(glyph){
+ if(!glyph){cancelSearch();++paintId}
  $('glyphMode').hidden=!glyph;$('documentMode').hidden=glyph;$('docControls').hidden=glyph;$('glyphControls').hidden=!glyph;$('originalControl').hidden=glyph;
  $('saveAll').hidden=!glyph;$('undoBatch').hidden=!glyph;$('lineUndo').hidden=glyph;$('docZoom').hidden=glyph;
  $('glyphModeButton').setAttribute('aria-pressed',String(glyph));$('documentModeButton').setAttribute('aria-pressed',String(!glyph));
@@ -1660,7 +1757,7 @@ $('docSelect').onchange=()=>{
  for(const id of ['paper','ragTree','docStats','glyphCount','documentLinks','linkCount','docInfo','docEdit']){const e=$(id);delete e.dataset.i18n;textBindings.delete(e);e.replaceChildren()}
  $('docPage').value='';$('docPage').disabled=$('docGo').disabled=true;$('ragSticky').hidden=true;setUi($('docError'),'');$('indexNotice').hidden=true;
  for(const id of ['docPrev','docNext','glyphFirst','glyphPrev','glyphNext','glyphLast'])navLink(id,null);
- ++listRequest;++paintId;clearGlyphSelection();checked.clear();drafts.clear();all=[];byId.clear();lastBatch=null;catalogueDoc=null;filter();
+ ++listRequest;++paintId;invalidatePreviews();clearGlyphSelection();checked.clear();drafts.clear();all=[];byId.clear();lastBatch=null;catalogueDoc=null;filter();
  if($('glyphMode').hidden)navigateDocument(1);else refresh().catch(e=>msg('batchMessage',e.message,true));
 };
 /** @brief Navigate by exact logical page label, never by a guessed ordinal.
@@ -1701,8 +1798,8 @@ async function save(entries=null,undo=null){
 $('saveAll').onclick=()=>save(combinedEntries());
 $('undoBatch').onclick=()=>save(null,{batch:lastBatch});
 $('selectPage').onchange=e=>togglePageSelection(e.target.checked);
-$('search').oninput=()=>filter();$('searchMode').onchange=$('filter').onchange=()=>filter();
-$('back').onclick=()=>{page--;paint()};$('forward').onclick=()=>{page++;paint()};
+$('search').oninput=scheduleSearch;$('searchMode').onchange=$('filter').onchange=()=>filter();
+$('back').onclick=()=>{if(searchTimer)filter();else{page--;paint()}};$('forward').onclick=()=>{if(searchTimer)filter();else{page++;paint()}};
 for(const b of document.querySelectorAll('[data-sort]'))b.onclick=()=>{sort=b.dataset.sort;filter()};
 $('statusHelp').onclick=()=>$('statusDialog').showModal();
 $('statusDialog').onclick=e=>{

@@ -10,6 +10,14 @@ const allowed = new Set('svg defs g path use image clipPath mask rect circle ell
  * @return SVG element reconstructed from the scene tree.
  */
 function buildScene(n, inspect = null, prefix = "") {
+    const targets=inspect?new WeakMap():null;
+    const svg=reconstructScene(n,prefix,targets,null);
+    if(inspect)bindSceneClicks(svg,targets,inspect,null);
+    return svg;
+}
+// Register original object identity while creating nodes, rather than scanning
+// the completed DOM or attaching one event listener per physical object.
+function reconstructScene(n,prefix,targets,nodes) {
     const tag = n.tag.split('}').pop();
     if (!allowed.has(tag)) return document.createElementNS(ns, 'g');
     const e = document.createElementNS(ns, tag);
@@ -30,14 +38,31 @@ function buildScene(n, inspect = null, prefix = "") {
     }
     e.setAttribute('data-scene-id', n.id);
     if (n.text) e.textContent = n.text;
-    for (const c of n.children) e.append(buildScene(c, inspect, prefix));
-    if (inspect) e.addEventListener('click', ev => {
-        ev.stopPropagation();
-        inspect(n, e);
-    });
+    if(targets)targets.set(e,n);
+    if(nodes)nodes.set(String(n.id),e);
+    for (const c of n.children) e.append(reconstructScene(c,prefix,targets,nodes));
     return e;
 }
 
+
+// One listener follows the nearest registered ancestor (including SVG use
+// retargeting). Original graphics and corrected glyphs share this dispatch.
+function bindSceneClicks(svg,targets,inspect,recognition){
+    svg.addEventListener('click',ev=>{
+        for(let e=ev.target;e;e=e.parentNode){
+            const hit=targets.get(e);
+            if(hit){
+                ev.stopPropagation();
+                if(hit.tag)inspect(hit,e);
+                else if(hit.glyph)recognition.select(hit.glyph);
+                else if(hit.candidates.length===1)recognition.select(hit.candidates[0]);
+                else recognition.ambiguous(hit.use,hit.candidates);
+                return;
+            }
+            if(e===svg)break;
+        }
+    });
+}
 
 // Both review modes build a page from the same authoritative scene.
 let sceneSerial = 0;
@@ -52,9 +77,12 @@ let sceneSerial = 0;
  */
 function renderPage(host, page, inspect = null, recognition = null) {
     const prefix='page'+(++sceneSerial)+'-';
-    const svg = buildScene(page.scene, inspect, prefix);
+    const targets=inspect||recognition?new WeakMap():null;
+    const nodes=recognition?new Map():null;
+    const svg=reconstructScene(page.scene,prefix,inspect?targets:null,nodes);
     host.replaceChildren(svg);
-    if (recognition) recognisedScene(svg,page,recognition);
+    if(recognition)recognisedScene(svg,page,recognition,nodes,targets);
+    if(targets)bindSceneClicks(svg,targets,inspect,recognition);
     return svg;
 }
 /**
@@ -145,15 +173,19 @@ function unicodeInk(g, value, size=1) {
  * @details Keep rendered objects tied to the original physical IDs and displayed coordinates.
  * @param svg Active SVG scene.
  * @param page Physical sheet number or page data for this operation.
- * @param select Value used for the stated operation.
- * @param options Callbacks for effective value, selection and ambiguity.
+ * @param recognition Effective glyph value callback.
+ * @param nodes Original scene IDs indexed during reconstruction.
+ * @param targets Weakly held delegated click targets.
  * @return No semantic result; updates the applicable UI or rendering state.
  */
-function recognisedScene(svg,page,{value,select,ambiguous}) {
+function recognisedScene(svg,page,{value},nodes,targets) {
     const glyphs=new Map(page.glyphs.map(g=>[g.id,g]));
-    const nodes=new Map([...svg.querySelectorAll('[data-scene-id]')].map(e=>[e.getAttribute('data-scene-id'),e]));
     const type3=new Set((page.fonts||[]).filter(f=>f[2]==='Type3').map(f=>f[0]));
-    const covered=new Set(), items=[];
+    const covered=new Set(), items=[], bitmapDefinitions=new Map();
+    function bitmapDefinition(id){
+        if(!bitmapDefinitions.has(id))bitmapDefinitions.set(id,Boolean(nodes.get(id)?.querySelector('mask,image')));
+        return bitmapDefinitions.get(id);
+    }
     for(const u of page.glyph_uses||[]){
         const original=nodes.get(u.scene_id);if(!original)continue;
         const candidates=(u.glyph_id_ref?[u.glyph_id_ref]:u.candidates||[]).map(id=>glyphs.get(id)).filter(Boolean);
@@ -172,14 +204,14 @@ function recognisedScene(svg,page,{value,select,ambiguous}) {
         const g=candidates[0]||{flags:0};
         const values=candidates.map(value);
         // Coincident traces can display consensus only, not a guessed ID.
-        const v=values.length&&values.every(x=>JSON.stringify(x)===JSON.stringify(values[0]))?values[0]:{char:null,bold:false,italic:false};
+        const v=values.length&&values.every(x=>x.char===values[0].char&&x.bold===values[0].bold&&x.italic===values[0].italic)?values[0]:{char:null,bold:false,italic:false};
         if(v.char==null && (g.empty_ink || !candidates.length && b && !(b.width>0 && b.height>0)))continue;
         const group=svgNode('g',{'data-scene-id':u.scene_id});
         // Copy already-sanitised DOM attributes (including prefixed clipping),
         // except use-only attributes. Do not copy an outline reference.
         for(const a of original.attributes)if(['transform','fill','fill-opacity','opacity','clip-path','mask'].includes(a.name))group.setAttribute(a.name,a.value);
         const [a,c,d,f]=u.transform||[1,0,0,-1], flip=a*f-c*d<0?-1:1;
-        const arbitrary=type3.has(g.font_xref)||!candidates.length||Boolean(nodes.get(u.definition_id)?.querySelector('mask,image'));
+        const arbitrary=type3.has(g.font_xref)||!candidates.length||bitmapDefinition(u.definition_id);
         const verticalScale=Math.hypot(d,f)||1;
         const ink=unicodeInk(g,v,arbitrary?Math.max((b?.height||0)/.75,v.char==null?5/verticalScale:0,1):1);
         // For bitmap glyphs align the replacement with visible ink, not the
@@ -189,7 +221,7 @@ function recognisedScene(svg,page,{value,select,ambiguous}) {
         const placement=svgNode('g',{transform:'translate('+px+' '+py+') scale(1 '+flip+')'});
         placement.append(ink);group.append(placement);
         if(b&&b.width>0&&b.height>0)group.append(svgNode('rect',{x:b.x,y:b.y,width:b.width,height:b.height,fill:'transparent',stroke:'none'}));
-        group.addEventListener('click',ev=>{ev.stopPropagation();if(candidates.length===1)select(g);else ambiguous(u,candidates)});
+        targets.set(group,{use:u,candidates});
         original.replaceWith(group);
     }
     // Trace-only visible glyphs use native placement; invisible OCR layers
@@ -201,7 +233,7 @@ function recognisedScene(svg,page,{value,select,ambiguous}) {
         const e=unicodeInk(g,v,Math.max(g.size||1,v.char==null?5:0));
         e.setAttribute('transform','matrix('+[a,b,-b,a,x,y].join(' ')+')');
         if(v.char!=null&&Array.isArray(g.color)&&g.color.length===3)e.setAttribute('fill','rgb('+g.color.map(x=>Math.round(x*255)).join(',')+')');
-        e.addEventListener('click',ev=>{ev.stopPropagation();select(g)});group.append(e);
+        targets.set(e,{glyph:g});group.append(e);
     }
     svg.append(group);
 }

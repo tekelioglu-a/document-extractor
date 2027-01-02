@@ -2939,3 +2939,53 @@ page-layout.json, so an externally refreshed or replaced layout does not reuse a
 Semantic line updates operate on a private deep copy before atomic publication and explicitly
 clear the layout cache. The renderer, grammar, catalogue and revision validation remain the
 only authorities for their respective data. Browser profiling requires local browser access.
+
+## Reviewer performance: delegated SVG interaction and incremental catalogue (v0.4.3)
+
+Stage D uses one click listener for each interactive SVG rather than one
+listener per scene object and recognised glyph. The reconstruction registers
+physical scene IDs as it creates nodes, so recognised mode does not need a
+separate scan of the SVG. The nearest registered target determines whether
+an original object is inspected, a uniquely associated glyph is selected,
+or ambiguous associations are presented for review. Passive examples and
+ink previews install no click listener. The SVG allowlist, local reference
+prefixes, clipping, original glyph geometry, Type 3/bitmap handling and
+legacy bounds fallback are retained. Shared bitmap definitions are inspected
+at most once per recognised scene. Coincident traces still require agreement
+on the effective character, bold and italic values.
+
+Stage E prepares searchable fields lazily, once per catalogue and interface
+language; it retains the current sorted inventory instead of sorting the
+filtered subset again on every keypress. Text input is debounced by 120 ms;
+explicit search-mode, status and sort changes and exact document-to-glyph
+navigation apply immediately. General search retains the original fields,
+including the English and translated status labels; exact character search
+remains case-sensitive. A change of document or catalogue replaces the index.
+
+The table retains overlapping rows and their existing correction inputs,
+selection, style controls and ink when the inventory records are unchanged.
+New inventory records receive fresh row handlers so optimistic revisions
+cannot become stale silently. Selection, clearing and pagination still
+operate on the same 50-row page and 500-entry atomic batch limit. Pending
+drafts and checked entries retain their original revisions. The five external
+UTF-8 language files and English fallback are unchanged.
+
+Only missing original ink preview IDs are requested from the existing
+document-scoped API; overlapping pending requests share the same response.
+A bounded LRU retains up to 200 preview payloads and successful viewBoxes
+within an approximate 8 MiB serialized UTF-16 payload budget (not a heap
+limit). The current visible rows and outstanding requests are separate from
+that budget. A fresh catalogue or document switch discards cached previews
+and invalidates late responses; save and undo reload the catalogue. Hidden
+Glyph Review does not measure previews. Missing graphical definitions are
+cached as such; failed or zero SVG-bounds measurements are not cached as
+successful geometry. Each displayed preview is reconstructed with a fresh
+local SVG prefix, and all newly needed measurements are collected before
+writing their viewBoxes. No cached SVG DOM is shared between rows.
+
+Stages B/C remain in place. No changes to extraction, evidence preprocessing,
+grammar, parser, glyph recognition, semantic layout, persistence, palette,
+translations, export formats or Python Reviewer API are introduced by D/E.
+There is no new runtime dependency or user setting. The JSON tree is outside
+this stage. Benchmark results are sensitive to the document and browser;
+structural work counts are distinct from actual browser rendering timings.
