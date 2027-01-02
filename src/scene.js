@@ -229,7 +229,7 @@ let layoutPatternSerial=0;
  * @return SVG fill reference for the requested style.
  */
 function layoutFill(defs,pref){
-    const opacity=(pref.opacity??60)/100;
+    const opacity=(pref.opacity??35)/100;
     // Blend against white, keeping the hierarchy opaque so children replace
     // their parent's tint rather than accumulating it.
     const color='#'+[1,3,5].map(i=>Math.round(255-(255-parseInt(pref.color.slice(i,i+2),16))*opacity).toString(16).padStart(2,'0')).join('');

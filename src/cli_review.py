@@ -23,11 +23,52 @@ from contextlib import closing
 from urllib.parse import parse_qs, urlsplit
 
 import glyph_catalogue as catalogue
-from pdf2json import read_page, check_document
+from pdf2json import read_page, check_document, physical_header
 import line_review
 
 # All dictionary access uses the common catalogue.
 packed = catalogue.packed
+
+
+## @brief Load independent UTF-8 interface catalogues, English first.
+def load_translations(directory):
+    translations={}
+    for path in sorted(directory.glob('*.json'), key=lambda p: (p.stem!='en',p.stem)):
+        if not re.fullmatch(r'[a-z]{2,3}(?:-[A-Za-z0-9]+)*',path.stem):
+            continue
+        values=json.loads(path.read_text(encoding='utf-8'))
+        if not isinstance(values,dict) or not all(isinstance(k,str) and isinstance(v,str) for k,v in values.items()):
+            raise ValueError(f'Invalid interface catalogue: {path.name}')
+        translations[path.stem]=values
+    if 'en' not in translations:
+        raise ValueError('English interface catalogue is missing')
+    return translations
+
+
+## @brief List the real server-side output revisions without indexing glyphs.
+# @details Read only the compact physical header and file stat. The original
+#   PDF name can repeat, but the relative physical path uniquely selects a run.
+#   Files outside the enumerated output tree are never exposed.
+# @param root Resolved server-side output directory.
+# @param paths Mapping of allowed relative identifiers to physical JSON paths.
+# @return Directory and document records with byte size and epoch modification time.
+def document_listing(root, paths):
+    documents=[]
+    for key,path in paths.items():
+        try:
+            if not path.resolve().is_relative_to(root):
+                continue
+            stat=path.stat()
+            header,_=physical_header(path,offsets=[])
+            source=header.get('source') if isinstance(header,dict) else None
+            if not isinstance(source,str) or not source:
+                continue
+            documents.append(dict(id=key,source=source,date=stat.st_mtime,
+                                  size=stat.st_size,revision=path.parent.relative_to(root).as_posix()))
+        except (OSError,ValueError,TypeError):
+            # A run may still be writing its header or have been removed.
+            continue
+    return dict(directory=str(root),documents=documents)
 
 
 ## @brief Describe a Unicode value using character names rather than visual guesses.
@@ -196,7 +237,8 @@ def layout_tree(grammar, classes):
 def review(directory, output, config_path=None, document=None):
     """Discover paths at startup; index only requested documents in memory."""
     root=Path(output).resolve()
-    paths={p.relative_to(root).as_posix():p for p in catalogue.physical_paths(root,document)}
+    paths={p.relative_to(root).as_posix():p for p in catalogue.physical_paths(root,document)
+           if p.resolve().is_relative_to(root)}
     if not paths:
         raise ValueError('No physical documents in this output; run dex run first')
     catalogue.prepare_reference(catalogue.database_path(directory,create=True))
@@ -219,8 +261,8 @@ def review(directory, output, config_path=None, document=None):
                 for name,value in old.items():
                     reviewer.setdefault('document_structure',{}).setdefault(name,value)
             classes=reviewer.get('document_structure',{})
-            # Rename saved palette keys once; retain the user's colours,
-            # patterns, opacity and enabled state, not a new default.
+            # Migrate legacy class keys; preserve compatible colours,
+            # patterns and enabled states.
             for old,new in (('layout_region','region'),('subfigure','image'),('figure_caption','caption'),('table_note','caption')):
                 if old in classes:
                     classes.setdefault(new,classes.pop(old))
@@ -233,8 +275,6 @@ def review(directory, output, config_path=None, document=None):
                 if isinstance(value,dict) and value.get('pattern')=='broken-pinstripe':
                     value['pattern']='none'
                     renamed=True
-            if renamed:
-                atomic_json(config_path,config)
             ## @brief Normalize a reviewer input for consistent lookup.
             # @details Keep reviewer actions tied to the selected document and its current physical
             #   revision.
@@ -243,13 +283,16 @@ def review(directory, output, config_path=None, document=None):
             def normalized(value):
                 if not isinstance(value,dict) or not {'enabled','color'}<=set(value) or set(value)-{'enabled','color','pattern','opacity'}:
                     raise ValueError('Invalid layout preference')
-                value={'pattern':'none','opacity':60,**value}
+                value={'pattern':'none','opacity':35,**value}
                 if type(value['enabled']) is not bool or not re.fullmatch(r'#[0-9a-fA-F]{6}',str(value['color'])):
                     raise ValueError('Invalid layout preference')
-                if min(int(value['color'][i:i+2],16) for i in (1,3,5))<150:
-                    raise ValueError('Select a light colour')
                 if value['pattern'] not in ('none','dots','circles','herringbone','pinstripe','diagonal','broken-diagonal','crosses') or type(value['opacity']) is not int or not 0<=value['opacity']<=100:
                     raise ValueError('Invalid layout pattern or opacity')
+                # Old clients may send a valid historical opacity, but both
+                # reads and writes now enforce the approved fixed tint.
+                value['opacity']=35
+                if value['color'].upper()=='#E0E0E0':
+                    value['color']='#E8E8E8'
                 return value
             if update is not None:
                 if not isinstance(update,dict) or set(update)!=set(classes):
@@ -257,7 +300,11 @@ def review(directory, output, config_path=None, document=None):
                 classes={name:normalized(value) for name,value in update.items()}
                 config.setdefault('reviewer',{})['document_structure']=classes
                 atomic_json(config_path,config)
-            return {name:normalized(value) for name,value in classes.items()}
+            result={name:normalized(value) for name,value in classes.items()}
+            if update is None and (renamed or result!=classes):
+                reviewer['document_structure']=result
+                atomic_json(config_path,config)
+            return result
     ## @brief Read or update the saved review pane width.
     # @details Keep reviewer actions tied to the selected document and its current physical revision.
     # @param update Optional replacement settings; omitted to read current settings.
@@ -273,7 +320,26 @@ def review(directory, output, config_path=None, document=None):
                 prefs['document_pane_width']=width
                 atomic_json(config_path,config)
             return dict(width=prefs.get('document_pane_width',61))
+    ## @brief Read or persist the interface language, independently of OCR languages.
+    # @details Share the preferences lock so a language update cannot overwrite
+    #   a concurrent palette or pane-width update. Reject unsupported codes.
+    # @param update Optional object containing the selected language code.
+    # @return Mapping with the persisted language code.
+    def language(update=None):
+        with config_lock:
+            config=json.loads(config_path.read_text(encoding='utf-8'))
+            prefs=config.setdefault('reviewer',{})
+            if update is not None:
+                code=update.get('language') if isinstance(update,dict) else None
+                if not isinstance(code,str) or code not in translations:
+                    raise ValueError('Unsupported interface language')
+                prefs['language']=code
+                atomic_json(config_path,config)
+            code=prefs.get('language','en')
+            return dict(language=code if isinstance(code,str) and code in translations else 'en')
+
     source=Path(__file__).parent
+    translations=load_translations(source/'i18n')
     tree=layout_tree((source.parent/'grammar.md').read_text(encoding='utf-8'),preferences())
     html=(source/'review.html').read_text(encoding='utf-8').replace('__LAYOUT_TREE__',json.dumps(tree)).replace('__SCENE_JS__',(source/'scene.js').read_text(encoding='utf-8')).replace('__TOKEN__',token)
 
@@ -315,9 +381,17 @@ def review(directory, output, config_path=None, document=None):
                 q={k:v[0] for k,v in parse_qs(url.query).items()}
                 if not post and url.path=='/':
                     self.reply(html,kind='text/html; charset=utf-8');return
-                if not post and url.path=='/api/documents':
-                    self.reply([dict(id=key,source=(str(p.parent.relative_to(root)) if p.parent!=root else root.name)+'.pdf')
-                                for key,p in paths.items()]);return
+                if not post and url.path in ('/api/documents','/api/file-selector'):
+                    # Rediscover newly published runs, preserving the existing
+                    # selected-document restriction and serialized index access.
+                    with request_lock:
+                        paths.update({p.relative_to(root).as_posix():p
+                                      for p in catalogue.physical_paths(root,document)
+                                      if p.resolve().is_relative_to(root)})
+                        listing=document_listing(root,paths)
+                    self.reply(listing['documents'] if url.path=='/api/documents' else listing);return
+                if not post and url.path=='/api/i18n':
+                    self.reply(translations);return
                 if not post and url.path=='/api/unicode-names':
                     chars=q.get('chars','')
                     if len(chars)>1024:
@@ -332,6 +406,8 @@ def review(directory, output, config_path=None, document=None):
                     def selected_document(doc):
                         if doc in paths:
                             path=paths[doc]
+                            if not path.resolve().is_relative_to(root):
+                                raise ValueError('Unknown document in this output')
                             row=db.execute('SELECT * FROM glyph_documents WHERE path=?',(str(path),)).fetchone()
                             if row is None:
                                 catalogue.catalogue_document(db,path)
@@ -353,6 +429,7 @@ def review(directory, output, config_path=None, document=None):
                         elif url.path=='/api/undo': result=catalogue.undo(db,selected_document(body['doc']),body)
                         elif url.path=='/api/layout-preferences': result=preferences(body)
                         elif url.path=='/api/pane-width': result=pane_width(body)
+                        elif url.path=='/api/language': result=language(body)
                         elif url.path=='/api/line-review':
                             row=selected_document(body['doc'])
                             db.execute('BEGIN IMMEDIATE')
@@ -365,6 +442,8 @@ def review(directory, output, config_path=None, document=None):
                         result=preferences()
                     elif url.path == '/api/pane-width':
                         result=pane_width()
+                    elif url.path == '/api/language':
+                        result=language()
                     elif url.path == '/api/select':
                         row=selected_document(q['doc'])
                         result=dict(id=row['id'],source=row['source'])

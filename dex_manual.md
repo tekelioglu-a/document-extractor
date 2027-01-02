@@ -203,7 +203,7 @@ The former WSL key is obsolete and ignored for compatibility. The font
 importer detects native Linux, WSL (including WSL2) and native Windows.
 Configuration paths are relative to dex.conf;
 command-line paths are relative to the working directory. The optional
-reviewer object retains colours, patterns, opacity and enabled state in
+reviewer object retains colours, patterns, fixed 35-percent opacity and enabled state in
 `document_structure`, and the left pane width in `document_pane_width`
 (25–75 percent). Older layout_classes preferences and the layout_region key
 are migrated automatically; retain your original configuration.
@@ -377,8 +377,8 @@ unselected documents are not indexed. Glyph Review hides blanks,
 provides status filtering, representative ink and contextual samples.
 Uses sorts descending and other supported columns ascending, including
 Name and Font. The yellow question-mark help describes recognition status.
-The glyph correction tools are in the left catalogue, including Mark selected
-unknown and Undo batch. The right pane shows source usage examples above
+The glyph catalogue search, search mode, status filter and help, glyph count,
+Undo batch and actionable messages are in the full-width sticky toolbar. The right pane shows source usage examples above
 the Unicode palettes. It remains sticky below the header while the catalogue
 scrolls; examples occupy two-thirds of the available pane height and the
 palettes one-third, with independent scrolling. Palette headings are bold
@@ -398,25 +398,28 @@ Review only). The DEX title precedes the document selector. Original PDF
 follows Document Review. Each of the two navigation groups retains its bold
 vertical separator when the toolbar wraps. The page-index list opens below
 the toolbar. Zoom runs vertically beside the full-height document viewport,
-from 25% to 250%; Glyph boxes and Hyperlinks overlay toggles are retired.
+from 31.25% to 301.25% (slider positions 25–241); Glyph boxes and Hyperlinks overlay toggles are retired.
 The separate hyperlink list and Locate controls remain. The orange dashed Locate rectangle shows
 the selected object. Drag the pane divider horizontally (or use its left
 and right arrow keys); its width is saved on release.
 
 The right pane provides editable content and **Document Structure**. The
 selector follows the grammar hierarchy, with All and a combined colour
-and pattern preview for each class. The expanded picker has eight aligned
-colour cells above eight pattern cells, separated by a horizontal line.
-Colours: White #FFFFFF, Light grey #E0E0E0, Sand #E8D5B5, Rose #EAB8C5,
+and pattern preview for each class. The expanded picker has two aligned rows of eight colour cells, above
+eight pattern cells separated by a horizontal line.
+Upper row: White #FFFFFF, Amber #FFE29A, Sand #E8D5B5, Rose #EAB8C5,
 Turquoise #A6DFD9, Green #BCE0B0, Cobalt #A8BFF0, Lilac #D4BCE8.
+Lower row: Grey #E8E8E8, Dark amber #E8B54D, Dark sand #CBB38D,
+Dark rose #D397A7, Dark turquoise #7FC4BD, Dark green #96C68A,
+Dark cobalt #4E76CC, Dark lilac #B69BCF.
 Patterns: No pattern, Dots, Circles, Herringbone, Pinstripe, Diagonal,
-Broken diagonal, Crosses. Hover over any cell for its name. The default
-colour opacity is 60%; the slider adjusts only the colour tint, without
-accumulating colour between parents and children. Pattern ink is always fully opaque.
-Click outside to close. Existing custom light colours, enabled states and
-opacity values are preserved when retaining dex.conf; obsolete Broken
-pinstripe preferences are migrated to No pattern. The bundled configuration
-uses only the new palette. No re-extraction, OCR or re-parsing is necessary
+Broken diagonal, Crosses. Hover over any cell for its translated name.
+Colour opacity is fixed at 35%; there is no opacity slider. The overlay
+does not accumulate colour between parents and children. Pattern ink
+remains fully opaque. Click outside to close. Existing valid custom
+colours, patterns and enabled states are preserved; legacy #E0E0E0 is
+mapped to #E8E8E8, legacy opacity values are normalized to 35%, and
+obsolete Broken pinstripe preferences are migrated to No pattern. No re-extraction, OCR or re-parsing is necessary
 for the reviewer-only changes.
 Only the page expands initially; collapsed parents reopen with collapsed
 children. Collapse all reduces clutter. Figure captions are displayed
@@ -2729,3 +2732,94 @@ original defect using the previous source and confirms both figures in
 the revised source. It verifies physical ownership, surrounding paragraphs,
 crop rectangles and RAG structure, as well as the actual printed-page
 location. The independent mathematical-baseline regression remains intact.
+
+## Reviewer toolbar and interface languages (0.4.0)
+
+The reviewer opens at its existing local address and does not require an
+additional package. The folder icon opens the **server-side** output
+selector: it never invokes a browser upload dialog. The absolute output
+directory is shown above the table. Each row identifies an original PDF
+filename and, beneath it, its unique output revision directory. This is how
+different timestamped runs of the same document remain distinguishable.
+The date is the physical.json modification time recorded by the server;
+the size is the byte length of that file, displayed in B/KiB/MiB/GiB.
+Filename ordering is ascending, with identical filenames newest first;
+Date always orders newest first, and Size always orders smallest first.
+Repeated clicks do not reverse these specified directions. Double-click a
+row, or select it and click OK; Cancel or Escape leaves the current document
+unchanged. The selector refreshes its listing when opened. A single available
+document opens automatically at startup; multiple documents open the selector.
+Switching to a different document with unsaved glyph edits asks for confirmation.
+
+The document and glyph review icons show the active review mode. In
+Document Review, the editable **Pages:** field accepts the exact logical page
+label, including labels such as 10-b; Enter or Go navigates to that page.
+The arrow buttons navigate one logical page at a time. The **Glyphs:**
+controls navigate first, previous, next and last unresolved occurrence,
+and the counter indicates its position in the document-wide unresolved list
+(0 if no occurrence is focused). The vertical zoom slider starts at its midpoint, position 133 in the 25–241
+range. The previous scale is multiplied by 1.25, so the initial document
+scale is 166.25% and the full range is 31.25–301.25%. Original PDF and
+reconstructed content use the same scale. The icon tooltips use a yellow background and follow
+the chosen interface language.
+
+The sticky line spans the entire application window. Open, Save and approve
+(Glyph Review), the current filename, Original PDF, page/glyph navigation
+and language selection remain in their original toolbar positions. Only
+Document Review and Glyph Review move to the existing vertical zoom bar
+at the left, immediately below the sticky line. The zoom slider shares
+that same bar in Document Review; in Glyph Review the bar remains and the
+slider is hidden. No additional vertical toolbar is used. During indexing,
+the yellow notice covers the entire sticky line and the mode controls are hidden.
+
+In Glyph Review, the first table heading is a master selection checkbox.
+Check it to select all glyphs on the current visible page (subject to the
+500-glyph batch limit); uncheck it to clear all checked glyphs, including
+those on other catalogue pages. Individual row checkboxes still operate
+independently; a partially selected page shows a mixed state. Pending
+character/style edits are retained when selection is cleared. The separate
+selection buttons, selected/unsaved counter and explanatory paragraph have
+been removed; actionable warnings remain. The save icon in the sticky line
+combines all pending
+character/style corrections and checked glyph approvals. A glyph which is
+both corrected and checked is included only once. An unknown glyph must
+have its character assigned before approval. The existing server validates
+every revision and writes a single atomic correction batch; a failed request
+leaves the pending entries and checks available for retry. The existing
+server limit of 500 distinct glyphs per batch is enforced in the reviewer,
+and Undo batch uses the Option A (Lucide undo) icon in the sticky line.
+The search field, search mode, status filter, status help, catalogue count
+and actionable notices also move from beneath Catalogue into that same
+full-width sticky line. The Catalogue title and glyph table remain in the
+main pane. Document Review uses the identical icon within its document-content
+toolbar for Undo line correction. The two operations remain
+separate and retain their existing server actions. Saving corrections does not itself run
+the extraction or refresh pipeline.
+
+The language icon selects English (`en`), Turkish (`tr`), French (`fr`),
+Italian (`it`) or Spanish (`es`). The reviewer persists the choice as
+`reviewer.language` in `dex.conf` (default `en`).
+Changing language translates visible interface strings, accessibility labels
+and tooltips in place; it does not change the current document, page,
+catalogue filter, pending entries, or expanded document structure. Turkish
+navigation labels are **Sayfa:** and **Glyph:**; Footer is **Sayfa Altlığı**.
+Interface strings are stored independently in UTF-8 JSON catalogues under
+`src/i18n/`, one file per language (e.g. `en.json`, `tr.json`). Each file
+uses the English UI strings as stable keys. The menu is generated from the
+available catalogues at reviewer startup; English is required and is the
+fallback for missing keys or an unknown stored language. To add a language,
+copy the English catalogue to an appropriately named language-code JSON file,
+translate the values (preserving template placeholders), and restart the
+reviewer. Source document text,
+Unicode character names, MathML, raw JSON and technical details from the
+backend are deliberately left unchanged. Interface language is unrelated
+to recognition/OCR language options.
+
+The server exposes `GET /api/file-selector` (resolved directory and file
+metadata), `GET /api/i18n` (translation dictionary), and
+`GET/POST /api/language` (interface preference). POST uses the existing
+review session token. The pre-existing `/api/documents` array is retained,
+with additional size, date and revision metadata. Opening the selector
+does not catalogue the documents or run OCR; selection uses the existing
+lazy index. No grammar, extraction, output-publication, or dependency
+behaviour is changed by this release.
