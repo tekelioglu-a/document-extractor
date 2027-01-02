@@ -738,89 +738,185 @@ def visible_ink(g):
 
 
 
-## @brief Intersect central whitespace corridors across all landscape sheets.
+## @brief Detect persistent centred pair/quad corridors by physical-sheet orientation.
 # @details This stage records provisional physical evidence; the grammatical parser remains responsible
 #   for semantic ownership.
 # @param sources Physical sheet records from the input document.
 # @param params Central recognition parameters shared by physical and grammatical stages.
-# @return Tuple of the computed values in the order established by the implementation.
+# @return Per-sheet (rows, columns) arrangements and scanned raster ink evidence.
 def spread_document(sources,params):
-    """Intersect central whitespace corridors across all landscape sheets."""
-    left,right=0,1
-    minimum=0
-    occupied=False
-    rasters={}
+    """Select persistent centred gutters for each physical-page orientation.
+
+    A pair reverses orientation (landscape: left/right; portrait: top/bottom).
+    A quad preserves orientation. Only evidence found on *every occupied sheet*
+    of the same orientation is accepted. Return per-sheet grid arrangements and
+    optional scanned-page raster envelopes; no semantic page rules live here.
+    """
+    by_orientation={True:[],False:[]}
     for source in sources:
+        by_orientation[source['width']>source['height']].append(source)
+    arrangements={}; rasters={}
+    min_fraction=params['geometry']['imposition_min_gutter_fraction']
+
+    def evidence(source,arrangement):
         w,h=source['width'],source['height']
-        if w<=h:
-            continue
-        if w/2>=h:
-            return False,{}
-        items=[g for g in PhysicalContext(source,params).objects.values() if visible_ink(g)]
-        minimum=max(minimum,params['geometry']['column_gutter_em']*
-                    geo.size([g for g in items if g['kind']=='glyphs'])/w)
-        for g in items:
-            boxes=[g.get('ink_bbox',g['bbox'])]
-            if len(items)==1 and g['kind']=='images' and boxes[0][0]<w/2<boxes[0][2]:
-                # A scanned spread is one image occurrence, not one
-                # necessarily continuous ink rectangle.
-                measured=geo.raster_halves(source,g,params['geometry']['raster_white_fraction'])
-                if measured is not None:
-                    rasters[source['number']]=(g,measured)
-                    boxes=[b for b in measured if b is not None]
-            for x,y,X,Y in boxes:
-                if X<=0 or x>=w or Y<=0 or y>=h:
-                    continue
-                occupied=True
-                if X<w/2:
-                    left=max(left,X/w)
-                elif x>w/2:
-                    right=min(right,x/w)
-                else:
-                    return False,{}
-    split=occupied and right-left>=minimum
-    return split,rasters if split else {}
-
-
-
-## @brief Physical-page viewport candidates; no grammatical classification.
-# @details This stage records provisional physical evidence; the grammatical parser remains responsible
-#   for semantic ownership.
-# @param ctx Current physical or parser context; restrict all lookups to its inherited scope.
-# @param split Whether persistent spread geometry supports two logical pages.
-# @param raster Detected full-page image or spread evidence.
-# @return Logical page contexts and physical objects belonging only to the sheet.
-def logical_scopes(ctx,split,raster=None):
-    """Physical-page viewport candidates; no grammatical classification."""
-    w,h=ctx.page['width'],ctx.page['height']
-    if not split or w<=h:
-        return [ctx],[]
-    mid=w/2
-    groups=[[],[]]; sheet_only=[]
-    for g in ctx.objects.values():
-        x,y,X,Y=g['bbox']
-        if (raster and g['id']==raster[0]['id']) or (x<mid<X and not visible_ink(g)):
-            sheet_only.append(g)
+        objects=list(PhysicalContext(source,params).objects.values())
+        items=[g for g in objects if visible_ink(g)]
+        raster=None
+        if len(items)==1 and items[0]['kind']=='images':
+            measured=geo.raster_grid(source,items[0],
+                            params['geometry']['raster_white_fraction'],arrangement)
+            if measured is not None:
+                raster=(items[0],measured)
+                boxes=[b for b in measured if b is not None]
+            else:
+                boxes=[items[0].get('ink_bbox',items[0]['bbox'])]
         else:
-            b=g.get('ink_bbox',g['bbox'])
-            groups[int((b[0]+b[2])/2>mid)].append(g)
+            boxes=[g.get('ink_bbox',g['bbox']) for g in items]
+        glyphs=[g for g in items if g['kind']=='glyphs']
+        return boxes,raster,geo.size(glyphs),glyphs,items
+
+    def persistent(group,arrangement):
+        rows,columns=arrangement
+        axes=[(0,columns),(1,rows)]
+        corridors={axis:[0.,1.] for axis,count in axes if count==2}
+        occupied=set(); scanned={}; active=False; minimum=0.
+        substantive=[False,False] if arrangement==(2,1) else None
+        for source in group:
+            w,h=source['width'],source['height']
+            boxes,raster,em,glyphs,items=evidence(source,arrangement)
+            if not boxes:
+                continue  # A wholly blank sheet is not positive evidence.
+            active=True
+            if raster is not None:
+                scanned[source['number']]=raster
+            if substantive is not None:
+                # Portrait sheets can have a large body/footer gap. A genuine
+                # vertical pair needs independent substantial content on both
+                # halves, not a running header or isolated page number.
+                if raster is not None:
+                    for half,box in enumerate(raster[1]):
+                        if (box and
+                                box[2]-box[0]>w*params['geometry']['imposition_raster_min_width_fraction'] and
+                                box[3]-box[1]>h*params['geometry']['imposition_raster_min_height_fraction']):
+                            substantive[half]=True
+                else:
+                    by_line={}
+                    for g in glyphs:
+                        b=g.get('ink_bbox',g['bbox'])
+                        mid=(b[1]+b[3])/2
+                        half=int(mid>=h/2)
+                        key=(half,round(mid/max(1.,em*.7)))
+                        by_line.setdefault(key,[]).append(g)
+                    for half in (0,1):
+                        if sum(len(members)>=params['geometry']['imposition_min_line_glyphs']
+                               for (group,_),members in by_line.items()
+                               if group==half)>=params['geometry']['imposition_min_substantive_lines']:
+                            substantive[half]=True
+                    # Graphical-only logical pages are also possible; a
+                    # substantial independently bounded native image counts.
+                    for g in items:
+                        if g['kind']!='images':
+                            continue
+                        b=g.get('ink_bbox',g['bbox'])
+                        half=int((b[1]+b[3])/2>=h/2)
+                        if (half*h/2<=b[1] and b[3]<=(half+1)*h/2 and
+                                b[2]-b[0]>w*params['geometry']['imposition_raster_min_width_fraction'] and
+                                b[3]-b[1]>h*params['geometry']['imposition_raster_min_height_fraction']):
+                            substantive[half]=True
+            for axis,(left,right) in corridors.items():
+                dimension=(w,h)[axis]
+                minimum=max(minimum,min_fraction,
+                    params['geometry']['column_gutter_em']*em/dimension)
+                for b in boxes:
+                    a,z=b[axis]/dimension,b[axis+2]/dimension
+                    if z<=0 or a>=1:
+                        continue
+                    if a<.5<z:
+                        return None
+                    if z<=.5:
+                        left=max(left,z)
+                    else:
+                        right=min(right,a)
+                corridors[axis]=[left,right]
+            for b in boxes:
+                x=(b[0]+b[2])/2/w
+                y=(b[1]+b[3])/2/h
+                occupied.add((int(y>=.5) if rows==2 else 0,
+                              int(x>=.5) if columns==2 else 0))
+        # A 2x2 sheet need not populate all four slots. Evidence from both
+        # rows and both columns suffices to establish the grid; a lone
+        # occupied row/column is indistinguishable from a simpler layout.
+        enough=(len({r for r,c in occupied})==2 and len({c for r,c in occupied})==2
+                if arrangement==(2,2) else len(occupied)==rows*columns)
+        if (not active or not enough or
+                (substantive is not None and not all(substantive)) or
+                any(right-left<minimum or not left<=.5<=right
+                    for left,right in corridors.values())):
+            return None
+        return scanned
+
+    for landscape,group in by_orientation.items():
+        if not group:
+            continue
+        quad=persistent(group,(2,2))
+        if quad is not None:
+            chosen=(2,2); scanned=quad
+        else:
+            pair=(1,2) if landscape else (2,1)
+            # The child pages must have the opposite orientation.
+            if any((s['width']/pair[1]>s['height']/pair[0])==landscape
+                   for s in group):
+                continue
+            scanned=persistent(group,pair)
+            if scanned is None:
+                continue
+            chosen=pair
+        for source in group:
+            arrangements[source['number']]=chosen
+            if source['number'] in scanned:
+                rasters[source['number']]=scanned[source['number']]
+    return arrangements,rasters
+
+
+def logical_scopes(ctx,arrangement,raster=None):
+    """One disjoint, rectangular logical scope per occupied grid cell."""
+    w,h=ctx.page['width'],ctx.page['height']
+    rows,columns=arrangement
+    if (rows,columns)==(1,1):
+        return [ctx],[]
+    groups=[[] for _ in range(rows*columns)]
+    sheet_only=[]
+    for g in ctx.objects.values():
+        if raster and g['id']==raster[0]['id']:
+            sheet_only.append(g)
+            continue
+        x,y,X,Y=g.get('ink_bbox',g['bbox'])
+        # Objects crossing a recognised centre must never be given to
+        # multiple logical pages. Non-ink PDF scaffolding belongs to the sheet.
+        if (columns==2 and x<w/2<X) or (rows==2 and y<h/2<Y):
+            sheet_only.append(g)
+            continue
+        col=min(columns-1,max(0,int((x+X)/2/w*columns)))
+        row=min(rows-1,max(0,int((y+Y)/2/h*rows)))
+        groups[row*columns+col].append(g)
     scopes=[]
     for i,items in enumerate(groups):
+        row,col=divmod(i,columns)
+        left,right=w*col/columns,w*(col+1)/columns
+        top,bottom=h*row/rows,h*(row+1)/rows
         box=raster[1][i] if raster else None
-        occupied=box is not None or any(visible_ink(g) and g['bbox'][2]>i*mid and
-                     g['bbox'][0]<(i+1)*mid and g['bbox'][3]>0 and
-                     g['bbox'][1]<h for g in items)
+        occupied=box is not None or any(visible_ink(g) for g in items)
         if not occupied:
             sheet_only.extend(items)
             continue
-        offset=i*mid
-        scope=ctx.logical_page(items,offset,offset+mid,ctx.page['number'])
-        scope.page['offset']=offset
+        scope=ctx.logical_page(items,left,right,ctx.page['number'],top,bottom)
+        scope.page['offset']=[left,top]
+        scope.page['logical_slot']=i
         if box is not None:
-            scope.page['raster_bbox']=[box[0]-offset,box[1],box[2]-offset,box[3]]
+            scope.page['raster_bbox']=[box[0]-left,box[1]-top,box[2]-left,box[3]-top]
         scopes.append(scope)
     return (scopes,sheet_only) if scopes else ([ctx],[])
-
 
 
 ## @brief Return the centre coordinate of a physical glyph or object.

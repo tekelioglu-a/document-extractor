@@ -421,33 +421,30 @@ def measure_glyphs(page):
             g['layout_size']=scale
 
 
-## @brief Measure a single axis-aligned scanned sheet's two ink envelopes.
+## @brief Measure independent ink envelopes in scanned single/pair/quad viewports.
 # @details Measurements are in the displayed page coordinate system unless a transformation is explicitly
 #   requested.
 # @param page Physical page record containing original objects and displayed geometry.
 # @param image Image evidence to inspect or process.
 # @param white_fraction Required fraction of a candidate gap that is blank.
 # @return Evidence of the two raster halves of a spread, or no match.
-def raster_halves(page,image,white_fraction):
-    """Measure a single axis-aligned scanned sheet's two ink envelopes.
+def raster_grid(page,image,white_fraction,arrangement=(1,2)):
+    """Ink envelopes within a 1x2, 2x1 or 2x2 scanned-sheet grid.
 
-    Use the original embedded raster, not its enclosing image rectangle.
-    Reject ambiguous scene associations or transforms conservatively.
+    Analyse the single embedded raster without attributing its physical image
+    occurrence to multiple logical pages. Cross-gutter ink remains detectable
+    because adjacent cropped envelopes touch the grid boundary.
     """
     import base64
     from io import BytesIO
     from PIL import Image
 
-    ## @brief Collect image elements from the scene rather than treating all glyphs as graphics.
-    # @details Measurements are in the displayed page coordinate system unless a transformation is
-    #   explicitly requested.
-    # @param n Current tree node or local record under examination.
-    # @return Yields the matching records in traversal order; does not return a materialized collection.
     def images(n):
         if n['tag'].rsplit('}',1)[-1]=='image':
             yield n['attributes']
         for c in n.get('children',()):
             yield from images(c)
+
     if len(page.get('images',[]))!=1 or not page.get('scene') or not image.get('transform'):
         return None
     candidates=[a for a in images(page['scene']) if a.get('width')==str(image['width'])
@@ -469,15 +466,27 @@ def raster_halves(page,image,white_fraction):
     except (OSError,ValueError):
         return None
     w,h=ink.size
-    mid=round((page['width']/2-x)/(X-x)*w)
-    if not 0<mid<w:
+    rows,columns=arrangement
+    xs=[round((page['width']*c/columns-x)/(X-x)*w) for c in range(columns+1)]
+    ys=[round((page['height']*r/rows-y)/(Y-y)*h) for r in range(rows+1)]
+    xs[0],xs[-1]=max(0,xs[0]),min(w,xs[-1])
+    ys[0],ys[-1]=max(0,ys[0]),min(h,ys[-1])
+    if not all(0<=a<b<=limit for values,limit in ((xs,w),(ys,h))
+               for a,b in zip(values,values[1:])):
         return None
     boxes=[]
-    for lo,hi in ((0,mid),(mid,w)):
-        box=ink.crop((lo,0,hi,h)).getbbox()
-        boxes.append([x+(lo+box[0])*(X-x)/w,y+box[1]*(Y-y)/h,
-                      x+(lo+box[2])*(X-x)/w,y+box[3]*(Y-y)/h] if box else None)
+    for r in range(rows):
+        for c in range(columns):
+            left,top,right,bottom=xs[c],ys[r],xs[c+1],ys[r+1]
+            box=ink.crop((left,top,right,bottom)).getbbox()
+            boxes.append([x+(left+box[0])*(X-x)/w,y+(top+box[1])*(Y-y)/h,
+                          x+(left+box[2])*(X-x)/w,y+(top+box[3])*(Y-y)/h] if box else None)
     return boxes
+
+
+def raster_halves(page,image,white_fraction):
+    """Compatibility wrapper for existing horizontal scanned spreads."""
+    return raster_grid(page,image,white_fraction,(1,2))
 
 
 ## @brief Read the central recognition parameters and prepare derived lookup indexes.

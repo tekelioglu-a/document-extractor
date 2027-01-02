@@ -2823,3 +2823,96 @@ with additional size, date and revision metadata. Opening the selector
 does not catalogue the documents or run OCR; selection uses the existing
 lazy index. No grammar, extraction, output-publication, or dependency
 behaviour is changed by this release.
+
+## Physical-page imposition: single, paired, and quad logical pages (v0.4.1)
+
+`physical_page` recognises a single page, an opposite-orientation pair, or a
+four-page grid in that priority order. The authoritative grammar is:
+
+```antlr
+physical_page
+    : {quad_evidence} page page? page? page?
+    | {pair_evidence} page page?
+    | page
+    ;
+```
+
+These predicates are non-consuming evidence tests. `page` and all subordinate
+productions retain their existing grammar and source-occurrence ownership. The
+physical-to-logical transformation is performed before PAGE parsing, using the
+same implementation for all arrangements:
+
+| Arrangement | Physical page | Logical page | Grid | Central gutter(s) |
+|---|---|---|---|---|
+| Single | Portrait or landscape | Same orientation | 1 x 1 | None |
+| Pair | Landscape | Portrait | 1 x 2 | Vertical |
+| Pair | Portrait | Landscape | 2 x 1 | Horizontal |
+| Quad | Portrait | Portrait | 2 x 2 | Vertical and horizontal |
+| Quad | Landscape | Landscape | 2 x 2 | Vertical and horizontal |
+
+Evidence is collected across *all occupied physical sheets of the same
+orientation* in the document. A centre-aligned, uninterrupted whitespace
+corridor must be supported on every such sheet; for quads both corridors are
+required. The minimum corridor width is the greater of the original
+`column_gutter_em` threshold and
+`geometry.imposition_min_gutter_fraction` (default 0.012 of sheet dimension).
+Any ink crossing a required centre line vetoes that arrangement. The
+recogniser tries the four-page arrangement first, then the orientation-
+appropriate pair, then preserves a single page. It does not interpret
+arbitrary off-centre gaps as logical-page boundaries. If the document mixes
+portrait and landscape physical sheets, persistent evidence is assessed
+separately for those two orientation cohorts, preserving existing
+landscape-spread/portrait-single document behaviour. A different layout
+within one cohort invalidates that cohort's proposed split; mixed layouts
+within the same orientation are not yet supported automatically.
+
+Portrait stacked-pair recognition additionally requires independent
+substantial content in both halves on at least one sheet of the cohort;
+this protects ordinary documents from false splits at persistent body/footer
+gaps. For text this means at least two substantial text lines in each half,
+with at least six visible glyph occurrences in each line. Alternatively,
+each half can contain a substantial native image or raster ink envelope
+wider than 6% of the physical width and taller than 3% of its height.
+These thresholds are maintained only in `src/params.json` under `geometry`:
+`imposition_min_substantive_lines`, `imposition_min_line_glyphs`,
+`imposition_raster_min_width_fraction`, and
+`imposition_raster_min_height_fraction`.
+
+A sheet may contain only some of its permitted logical cells. Two occupied
+diagonal quadrants (or three occupied quadrants) can establish a quad when
+both central gutters persist. A single occupied quadrant alone cannot prove
+the grid, but may be recognised once other same-orientation sheets establish
+it. Empty cells are omitted but do not change the indices of occupied cells. A physical sheet
+contains `arrangement: [rows, columns]`, and every emitted logical page in
+a split contains `logical_slot`, numbered in row-major order from zero.
+The Reviewer renders these as **1-a**, **1-b**, **1-c**, **1-d** on a
+fully occupied quad, then **2-a**, **2-b**, etc. for the next physical sheet.
+A partially occupied quad containing only top-left and bottom-right pages
+is labelled 1-a and 1-d, not 1-a and 1-b. The sequential internal logical
+`number` field remains independent of the physical-page suffix.
+
+For every candidate cell, the physical viewport is translated into local
+coordinates on both X and Y axes. Its original physical IDs never change.
+All descendant bounding boxes, typography boxes, page-local table/figure
+proposals and native scene crops are translated consistently. A common
+scanned-sheet image belongs to the parent physical sheet only, while the
+OCR/recognition regions use disjoint raster ink envelopes. The original
+image is not duplicated among logical pages. RAG image crops are always
+recorded in the physical scene coordinate system. Existing 1 x 2 spread
+coordinates, single-page outputs, and the full physical scene are preserved.
+
+Run the focused tests with:
+
+```bash
+python -m unittest tests.test_imposition -v
+python -m unittest tests.test_page_layout.LayoutTests.test_physical_and_logical_pages -v
+```
+
+The coverage includes both pair orientations, both quad orientations,
+partial occupancy, centred-gutter vetoes, a normal unsplit two-column page,
+scanned four-up sheets, original-object ownership, coordinates, and reviewer
+navigation. Run the complete regression suite before deploying new code.
+The interactive Chromium test and end-to-end CLI subprocesses additionally
+require a supported browser/network environment and complete local Python
+runtime dependencies. This change does not add a neural model, a dependency,
+a new Reviewer control, or modify grammar productions below `page`.

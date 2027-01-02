@@ -156,7 +156,13 @@ def review_navigation(db, document):
             box=page['bbox'] if page else None
             label=str(number)
             if page and box!=sheet['bbox']:
-                label+='-b' if box[0]>=(sheet['bbox'][0]+sheet['bbox'][2])/2 else '-a'
+                rows,columns=sheet.get('arrangement',(1,2))
+                slot=page.get('logical_slot')
+                if slot is None:
+                    col=int(box[0]>=(sheet['bbox'][0]+sheet['bbox'][2])/2) if columns==2 else 0
+                    row=int(box[1]>=(sheet['bbox'][1]+sheet['bbox'][3])/2) if rows==2 else 0
+                    slot=row*columns+col
+                label+='-'+chr(ord('a')+slot)
             if len(pages)>1:
                 owners.update(((number,g),len(views)) for g in occurrences(page))
             views.append(dict(page=number,label=label,bbox=box,logical=page['number'] if page else None,

@@ -105,8 +105,14 @@ def validate(root):
     if not sheets or len(sheets)!=len(root['children'])-1:
         raise ValueError('Document requires physical pages')
     for sheet in sheets:
-        if not 1<=len(sheet['children'])<=2 or any(p['type']!='page' for p in sheet['children']):
+        arrangement=tuple(sheet.get('arrangement',(1,2) if len(sheet['children'])>1 else (1,1)))
+        if (arrangement not in ((1,1),(1,2),(2,1),(2,2)) or
+                not 1<=len(sheet['children'])<=arrangement[0]*arrangement[1] or
+                any(p['type']!='page' for p in sheet['children'])):
             raise ValueError('Invalid physical page production')
+        slots=[p.get('logical_slot',i) for i,p in enumerate(sheet['children'])]
+        if slots!=sorted(set(slots)) or any(not 0<=s<arrangement[0]*arrangement[1] for s in slots):
+            raise ValueError('Invalid logical-page slots')
         seen=set();walk(sheet,seen)
         unassigned=sheet['unassigned']
         if len(set(unassigned))!=len(unassigned) or seen.intersection(unassigned) or len(seen)+len(unassigned)!=sheet['physical_object_count']:

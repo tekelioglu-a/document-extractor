@@ -56,11 +56,11 @@ def document(physical,params):
     sources=physical.get('pages')
     if not sources:
         raise ValueError('document requires at least one page')
-    split,rasters=spread_document(sources,params)
+    arrangements,rasters=spread_document(sources,params)
     support=Counter()
     for source in sources:
         ctx=ParserContext(source,params)
-        scopes,_=logical_scopes(ctx,split,rasters.get(source['number']))
+        scopes,_=logical_scopes(ctx,arrangements.get(source['number'],(1,1)),rasters.get(source['number']))
         keys={key for scope in scopes for top in (True,False)
               for key in margin_observation(scope,top)[3]}
         support.update(keys)
@@ -68,42 +68,45 @@ def document(physical,params):
     number=1
     for source in sources:
         ctx=ParserContext(source,params)
-        sheet=physical_page(ctx,split,number,rasters.get(source['number']),support)
+        sheet=physical_page(ctx,arrangements.get(source['number'],(1,1)),number,rasters.get(source['number']),support)
         result['children'].append(sheet)
         number+=len(sheet['children'])
     return result
 
 
 
-## @brief PHYSICAL_PAGE: one logical page, or two portrait pages left-to-right.
+## @brief PHYSICAL_PAGE: single, opposite-orientation pair, or same-orientation quad.
 # @details Recognition is scoped by the grammar; commit only the physical IDs belonging to the accepted
 #   production.
 # @param ctx Current physical or parser context; restrict all lookups to its inherited scope.
-# @param split Whether persistent spread geometry supports two logical pages.
+# @param arrangement Persistent centred grid geometry (rows, columns).
 # @param number Physical or logical page number as defined by the caller.
 # @param raster Detected full-page image or spread evidence.
 # @param support Repeated margin evidence collected across the document.
 # @return Recognized semantic node; a failed production may raise NoMatch.
-def physical_page(ctx,split,number,raster=None,support=None):
-    """PHYSICAL_PAGE: one logical page, or two portrait pages left-to-right."""
+def physical_page(ctx,arrangement,number,raster=None,support=None):
+    """PHYSICAL_PAGE: logical pages in a persistent centred grid."""
     w,h=ctx.page['width'],ctx.page['height']
     physical_number=ctx.page['number']
-    scopes,sheet_only=logical_scopes(ctx,split,raster)
+    scopes,sheet_only=logical_scopes(ctx,arrangement,raster)
     children=[]
     for child_ctx in scopes:
         child_ctx.margin_support=support or {}
         child_ctx.page=dict(child_ctx.page,number=number+len(children))
         child=finish_page(child_ctx,page(child_ctx),physical_number)
-        offset=child_ctx.page.get('offset',0)
-        if offset:
+        offset=child_ctx.page.get('offset',(0,0))
+        if any(offset):
             translate_page_node(child,offset)
+        if 'logical_slot' in child_ctx.page:
+            child['logical_slot']=child_ctx.page['logical_slot']
         children.append(child)
-    # A scanned spread has one physical image shared by two viewports.
+    # A scanned imposed sheet has one image occurrence shared by its viewports.
     # Its ID belongs to the sheet, never twice to sibling logical pages.
     sheet_items=[g for g in sheet_only if raster and g['id']==raster[0]['id']]
     sheet_only=[g for g in sheet_only if g not in sheet_items]
     unassigned=[g['id'] for g in sheet_only]+[k for c in children for k in c['unassigned']]
     return node('physical_page',children,items=sheet_items,number=physical_number,bbox=[0,0,w,h],
+                arrangement=[*arrangement],
                 physical_object_count=len(ctx.objects),unassigned=unassigned,
                 unassigned_glyphs=[g['id'] for g in sheet_only if g['kind']=='glyphs']+
                     [k for c in children for k in c['unassigned_glyphs']],
@@ -955,8 +958,8 @@ def image(ctx,left,right,guided=None):
         # Ensure nondegenerate crops, bounded by the logical viewport.
         left=max(0,left); right=min(ctx.page['width'],right)
         y=max(0,y);Y=min(ctx.page['height'],Y)
-    offset=ctx.page.get('offset',0)
-    return node('image',items=items,bbox=[left,y,right,Y],scene_crop=[left+offset,y,right+offset,Y])
+    dx,dy=ctx.page.get('offset',(0,0))
+    return node('image',items=items,bbox=[left,y,right,Y],scene_crop=[left+dx,y+dy,right+dx,Y+dy])
 
 
 

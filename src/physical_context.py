@@ -37,52 +37,55 @@ class PhysicalContext:
     # @param left Left boundary, delimiter or starting coordinate of the scoped object.
     # @param right Right boundary, delimiter or ending coordinate of the scoped object.
     # @param number Physical or logical page number as defined by the caller.
+    # @param top Top viewport boundary (defaults to the physical sheet top).
+    # @param bottom Bottom viewport boundary (defaults to physical sheet bottom).
     # @return New context with translated viewport coordinates, preserving original IDs.
-    def logical_page(self,items,left,right,number):
-        """One disjoint viewport; work locally, keep original occurrence IDs."""
+    def logical_page(self,items,left,right,number,top=0,bottom=None):
+        """Translate a disjoint rectangular scope while retaining physical IDs."""
+        if bottom is None:
+            bottom=self.page['height']
+        def local(b,clip=False):
+            x,y,X,Y=b
+            if clip:
+                x,y,X,Y=max(left,x),max(top,y),min(right,X),min(bottom,Y)
+            return [x-left,y-top,X-left,Y-top]
+
         objects=[]
         for g in items:
-            q=dict(g)
-            x,y,X,Y=q['bbox']
-            q['bbox']=[x-left,y,X-left,Y]
+            q=dict(g,bbox=local(g['bbox']))
             if q.get('ink_bbox'):
-                a,b,A,B=q['ink_bbox']; q['ink_bbox']=[a-left,b,A-left,B]
+                q['ink_bbox']=local(q['ink_bbox'])
             if 'origin' in q:
-                q['origin']=[q['origin'][0]-left,q['origin'][1]]
+                q['origin']=[q['origin'][0]-left,q['origin'][1]-top]
             objects.append(q)
-        info=dict(number=number,width=right-left,height=self.page['height'])
-        if 'layout_proposals' in self.page:
-            info['layout_proposals']=[dict(q,bbox=[max(left,b[0])-left,b[1],min(right,b[2])-left,b[3]])
-                for q in self.page['layout_proposals'] for b in [q['bbox']]
-                if left<=(b[0]+b[2])/2<right]
-        if 'native_figure_entities' in self.page:
-            ids={g['id'] for g in objects}
-            info['native_figure_entities']=[dict(q,bbox=[max(left,q['bbox'][0])-left,q['bbox'][1],min(right,q['bbox'][2])-left,q['bbox'][3]],native_ids=[k for k in q['native_ids'] if k in ids])
-                 for q in self.page['native_figure_entities'] if ids.intersection(q['native_ids'])]
-        if 'table_profiles' in self.page:
-            ids={g['id'] for g in objects}
-            ## @brief Convert page-space geometry into the current logical viewport.
-            # @details Keep original object IDs stable while exposing only the requested displayed
-            #   subset.
-            # @param b Second input object, bounding box or scalar for the comparison.
-            # @return List of resulting values in the order established by the implementation.
-            def local(b):
-                return [b[0]-left,b[1],b[2]-left,b[3]]
-            info['table_profiles']=[dict(q,bbox=local(q['bbox']),
-                 rows=[[dict(c,bbox=local(c['bbox'])) for c in r] for r in q['rows']],
-                 column_anchors=[dict(a,x=a['x']-left) for a in q.get('column_anchors',[])],
-                 caption_candidates=[dict(c,bbox=local(c['bbox'])) for c in q['caption_candidates']])
-                 for q in self.page['table_profiles'] if q['rows'] and set(q['glyph_ids']+q['rule_ids'])<=ids]
         ids={g['id'] for g in objects}
-        # Preserve the sheet's table-rule reservation in each logical viewport.
+        info=dict(number=number,width=right-left,height=bottom-top)
+        def in_view(b):
+            return left<=(b[0]+b[2])/2<right and top<=(b[1]+b[3])/2<bottom
+        if 'layout_proposals' in self.page:
+            info['layout_proposals']=[dict(q,bbox=local(q['bbox'],True))
+                for q in self.page['layout_proposals'] if in_view(q['bbox'])]
+        if 'native_figure_entities' in self.page:
+            info['native_figure_entities']=[dict(q,bbox=local(q['bbox'],True),
+                native_ids=[k for k in q['native_ids'] if k in ids])
+                for q in self.page['native_figure_entities'] if ids.intersection(q['native_ids'])]
+        if 'table_profiles' in self.page:
+            info['table_profiles']=[dict(q,bbox=local(q['bbox']),
+                rows=[[dict(c,bbox=local(c['bbox'])) for c in r] for r in q['rows']],
+                column_anchors=[dict(a,x=a['x']-left) for a in q.get('column_anchors',[])],
+                caption_candidates=[dict(c,bbox=local(c['bbox'])) for c in q['caption_candidates']])
+                for q in self.page['table_profiles'] if q['rows']
+                and set(q['glyph_ids']+q['rule_ids'])<=ids]
         info['shared_table_rule_ids']=[k for k in self.page.get('shared_table_rule_ids',[]) if k in ids]
-        info['recognition_candidates']={'figure':[dict(q,bbox=[q['bbox'][0]-left,q['bbox'][1],q['bbox'][2]-left,q['bbox'][3]])
-                                            for q in self.page.get('recognition_candidates',{}).get('figure',[])
-                                            if q.get('glyph_ids') and set(q['glyph_ids']+q['graphic_ids'])<=ids],
-                                        'url':[q for q in self.page.get('recognition_candidates',{}).get('url',[])
-                                               if set(q['glyph_ids'])<=ids],
-                                        'mathematical_array':[dict(q,bbox=[q['bbox'][0]-left,q['bbox'][1],q['bbox'][2]-left,q['bbox'][3]])
-                                            for q in self.page.get('recognition_candidates',{}).get('mathematical_array',[]) if set(q.get('glyph_ids',[]))<=ids and q.get('glyph_ids')]}
+        candidates=self.page.get('recognition_candidates',{})
+        info['recognition_candidates']={
+            'figure':[dict(q,bbox=local(q['bbox'])) for q in candidates.get('figure',[])
+                if q.get('glyph_ids') and set(q['glyph_ids']+q['graphic_ids'])<=ids],
+            'url':[dict(q,bbox=local(q['bbox'])) if 'bbox' in q else dict(q)
+                for q in candidates.get('url',[]) if set(q['glyph_ids'])<=ids],
+            'mathematical_array':[dict(q,bbox=local(q['bbox']))
+                for q in candidates.get('mathematical_array',[])
+                if q.get('glyph_ids') and set(q.get('glyph_ids',[]))<=ids]}
         return type(self)(info,self.params,objects)
 
     ## @brief Return unconsumed physical objects within the inherited scope, optionally filtered by kind.

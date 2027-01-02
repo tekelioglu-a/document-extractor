@@ -140,16 +140,18 @@ def ordinary_glyph(ctx):
 # @details Keep non-production utilities separate from the grammar and preserve inherited physical
 #   scopes.
 # @param n Current tree node or local record under examination.
-# @param offset Byte position or coordinate offset in the current record.
+# @param offset X and Y coordinates of the logical viewport on the physical sheet.
 # @return None; effects are applied to the explicitly provided state or destination.
 def translate_page_node(n,offset):
-    """Translate one logical page subtree into its original sheet coordinates."""
+    """Translate semantic geometry from a logical viewport to physical XY."""
+    dx,dy=offset if isinstance(offset,(tuple,list)) else (offset,0)
     if 'bbox' in n:
-        b=n['bbox'];n['bbox']=[b[0]+offset,b[1],b[2]+offset,b[3]]
+        b=n['bbox'];n['bbox']=[b[0]+dx,b[1]+dy,b[2]+dx,b[3]+dy]
     if 'typography' in n and n['typography']['bbox'] is not None:
-        b=n['typography']['bbox'];n['typography']['bbox']=[b[0]+offset,b[1],b[2]+offset,b[3]]
+        b=n['typography']['bbox']
+        n['typography']['bbox']=[b[0]+dx,b[1]+dy,b[2]+dx,b[3]+dy]
     for child in n['children']:
-        translate_page_node(child,offset)
+        translate_page_node(child,(dx,dy))
 
 
 ## @brief Extract the requested metadata subfield as a sequence.

@@ -52,9 +52,14 @@ email
 
 ```antlr
 physical_page
-    : page
-    | page page
+    : {quad_evidence} page page? page? page?
+    | {pair_evidence} page page?
+    | page
     ;
+
+// Imposition evidence is document-wide and non-consuming. The optional PAGE
+// occurrences represent vacant quadrants or halves; original grid slots
+// remain in the semantic records for stable a/b/c/d Reviewer numbering.
 
 page
     : header?
